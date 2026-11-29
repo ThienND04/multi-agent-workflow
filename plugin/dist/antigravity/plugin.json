@@ -2,5 +2,5 @@
   "name": "workflow",
   "displayName": "Workflow multi-agent",
   "description": "Workflow multi-agent: Master, Coder, Tester phối hợp qua file trong workflow/. Cài, cập nhật bộ khởi đầu, chặn lệnh git nguy hiểm, lệnh /workflow:*.",
-  "version": "0.5.0"
+  "version": "0.6.0"
 }
