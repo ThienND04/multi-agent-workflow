@@ -285,7 +285,9 @@ sh workflow/watch.sh
   - thỉnh thoảng một người hiện bong bóng việc mình đang làm (như "T-03: Giới hạn số lần thử");
   - Master chờ bạn có huy hiệu ⏱ đã chờ bao lâu (xanh, vàng, đỏ); mục "Cần bạn" cũng ghi đã chờ bao lâu;
   - trời ngoài cửa sổ theo giờ thật (ngày, chiều tà, đêm; xem thử bằng `?gio=21` cuối địa chỉ trang);
-  - lâu lâu có tên trộm thò đầu qua cửa sổ, có lúc lẻn vào lấy bánh; chó thấy thì đuổi, bấm vào trộm cũng đuổi được (chỉ là trò vui);
+  - lâu lâu có tên trộm thò đầu qua cửa sổ, có lúc lẻn vào lấy bánh; chó thấy thì đuổi, bấm vào trộm cũng đuổi được (chỉ là trò vui, có biển đếm số lần đuổi trong ngày);
+  - nhiều đồ vật bấm được: bể cá, máy cà phê, máy bán nước, poster SHIP IT, cửa sổ (đổi thời tiết), đèn tường, chậu cây, TV phòng chờ (kênh tin mới), đồng hồ, bảng trắng, bát ăn của chó, hang chuột, bàn bi lắc và bóng bàn (rủ người rảnh ra chơi); xem đủ ở nút ❔ CHÚ THÍCH;
+  - trang trí theo mùa: Noel trong tháng 12, Tết quanh mùng 1 (xem thử bằng `?mua=noel`, `?mua=tet`);
   - bàn "BẠN" (giữa phòng chờ và các phòng ban, có thảm đỏ chạy xuống) là của bạn: có việc chờ bạn thì hiện `!`, bấm vào để tới mục "Cần bạn". Thỉnh thoảng bạn rời bàn đi một vòng văn phòng (chó có khi đi theo) rồi về.
 - **Xem thử giao diện** mà không cần dự án: `node workflow/monitor.js --demo --port 4321`. Dữ liệu giả nằm trong thư mục tạm, cứ 9 giây đổi một cảnh (đi bộ, pháo giấy, tắt đèn).
 - **Bấm vào một agent** để xem file đang chờ nó và log gần nhất. Bấm vào một **Master** thì thấy thêm Master đó đang làm gì (đã chờ bạn bao lâu), các tính năng nó phụ trách với tiến độ từng việc, câu hỏi và lỗi còn mở, ai đang chạy, và việc nào đang chờ bạn kèm câu cần nói.
