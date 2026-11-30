@@ -94,10 +94,36 @@ setTimeout(() => {
 }, sleepMs);
 `;
 
+  const mockOpencode = `#!/usr/bin/env node
+const fs = require('fs');
+const crypto = require('crypto');
+const args = process.argv.slice(2);
+const logFile = process.env.MOCK_CALL_LOG;
+
+function argVal(flag) {
+  const idx = args.indexOf(flag);
+  if (idx !== -1 && idx + 1 < args.length) return args[idx + 1];
+  const pref = args.find(a => a.startsWith(flag + '='));
+  return pref ? pref.slice(flag.length + 1) : null;
+}
+
+const resumeId = argVal('--session') || argVal('-s');
+const sessionId = resumeId || ('ses_' + crypto.randomUUID().slice(0, 8));
+fs.appendFileSync(logFile, JSON.stringify({ tool: 'opencode', args, sessionId, resumed: Boolean(resumeId) }) + '\\n');
+
+// Định dạng thật của \`opencode run --format json\`: { type, timestamp, sessionID, part }.
+const emit = (type, part) => console.log(JSON.stringify({ type, timestamp: Date.now(), sessionID: sessionId, part }));
+emit('step_start', { type: 'step-start' });
+emit('text', { type: 'text', text: 'opencode ok ' + sessionId });
+emit('step_finish', { type: 'step-finish', reason: 'stop', cost: 0.01 });
+`;
+
   const claudeBin = path.join(binDir, 'claude');
   const agyBin = path.join(binDir, 'agy');
+  const opencodeBin = path.join(binDir, 'opencode');
   fs.writeFileSync(claudeBin, mockClaude, { mode: 0o755 });
   fs.writeFileSync(agyBin, mockAgy, { mode: 0o755 });
+  fs.writeFileSync(opencodeBin, mockOpencode, { mode: 0o755 });
 
   // Tạo sẵn một file task mẫu trong workflow/.
   const featDir = path.join(repoDir, 'workflow', 'F-001-demo');
@@ -443,4 +469,81 @@ test('monitor.js UI API: thêm agent, đánh thức, tạo phiên mới, đổi 
   const del = await httpReq(port, 'POST', '/api/agents/delete', { id: 'coder-03' }, { 'X-UI-Token': uiToken });
   assert.equal(del.status, 200, del.body);
   assert.ok(!JSON.parse(del.body).state.agents.some(a => a.id === 'coder-03'));
+});
+
+test('opencode: tạo coder/tester qua monitor API, resume đúng --session và watch.sh --once đánh thức được', async t => {
+  const { repoDir, callLog, env } = createTempProject(t);
+  const port = await freePort();
+  const mon = cp.spawn('node', [path.join(repoDir, 'workflow', 'monitor.js'), '--port', String(port)], {
+    cwd: repoDir,
+    env,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  t.after(() => {
+    try { mon.kill('SIGTERM'); } catch {}
+  });
+
+  let html = '';
+  for (let i = 0; i < 30; i++) {
+    try {
+      const r = await httpReq(port, 'GET', '/');
+      if (r.status === 200) { html = r.body; break; }
+    } catch {}
+    await new Promise(r => setTimeout(r, 100));
+  }
+  assert.ok(html.includes('<option value="opencode">opencode</option>'), 'UI phải có option opencode');
+  const uiToken = html.match(/const UI_TOKEN='([0-9a-f]+)'/)[1];
+
+  // Tạo coder-03 và tester-03 dùng opencode qua API.
+  const addCoder = await httpReq(port, 'POST', '/api/agents', {
+    id: 'coder-03',
+    role: 'coder',
+    mode: 'auto',
+    tool: 'opencode',
+    model: 'openrouter/deepseek/deepseek-chat',
+  }, { 'X-UI-Token': uiToken });
+  assert.equal(addCoder.status, 200, addCoder.body);
+  assert.ok(JSON.parse(addCoder.body).state.agents.some(a => a.id === 'coder-03' && a.cliTool === 'opencode'));
+
+  const addTester = await httpReq(port, 'POST', '/api/agents', {
+    id: 'tester-03',
+    role: 'tester',
+    mode: 'auto',
+    tool: 'opencode',
+    model: 'openrouter/deepseek/deepseek-r1',
+  }, { 'X-UI-Token': uiToken });
+  assert.equal(addTester.status, 200, addTester.body);
+  assert.ok(JSON.parse(addTester.body).state.agents.some(a => a.id === 'tester-03' && a.cliTool === 'opencode'));
+
+  // Đánh thức lần 1 (tạo session mới).
+  const r1 = run('sh', ['workflow/agent.sh', 'run', 'coder-03', '--msg', 'Làm thử', '--json'], { cwd: repoDir, env });
+  assert.equal(r1.status, 0, r1.stderr);
+  const out1 = JSON.parse(r1.stdout);
+  assert.equal(out1.tool, 'opencode');
+  assert.equal(out1.mode, 'new');
+  assert.ok(out1.sessionId && out1.sessionId.startsWith('ses_'));
+
+  // Đánh thức lần 2 qua watch.sh --once cho tester-03 (đổi task sang to: tester-03) và resume coder-03.
+  const r2 = run('sh', ['workflow/agent.sh', 'run', 'coder-03', '--msg', 'Làm tiếp', '--json'], { cwd: repoDir, env });
+  assert.equal(r2.status, 0, r2.stderr);
+  const out2 = JSON.parse(r2.stdout);
+  assert.equal(out2.mode, 'resumed');
+  assert.equal(out2.sessionId, out1.sessionId);
+
+  const taskPath = path.join(repoDir, 'workflow', 'F-001-demo', 'tasks', 'T-01.md');
+  fs.writeFileSync(taskPath, '---\nid: T-01\ntitle: Kiem thu\nstatus: in_test\nto: tester-03\nassignee: coder-03\ntester: tester-03\n---\n', 'utf8');
+  const wOnce = run('sh', ['workflow/watch.sh', '--once'], { cwd: repoDir, env });
+  assert.equal(wOnce.status, 0, wOnce.stderr || wOnce.stdout);
+  const waitTester = run('sh', ['workflow/agent.sh', 'wait', 'tester-03'], { cwd: repoDir, env });
+  assert.equal(waitTester.status, 0, waitTester.stderr);
+
+  const calls = readCalls(callLog).filter(c => c.tool === 'opencode');
+  assert.equal(calls.length, 3);
+  assert.equal(calls[0].args[0], 'run');
+  assert.equal(calls[0].resumed, false);
+  assert.equal(calls[1].resumed, true);
+  assert.ok(calls[1].args.includes('--session'));
+  assert.ok(calls[1].args.includes(out1.sessionId));
+  assert.equal(calls[2].resumed, false);
+  assert.ok(calls[2].args.includes('openrouter/deepseek/deepseek-r1'));
 });

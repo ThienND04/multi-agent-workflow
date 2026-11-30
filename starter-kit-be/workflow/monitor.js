@@ -204,7 +204,7 @@ function detectCliTool(mode, note) {
   const parts = String(note || '').trim().split(/\s+/);
   for (const p of parts) {
     const base = path.basename(p);
-    if (base === 'claude' || base === 'agy') return base;
+    if (base === 'claude' || base === 'agy' || base === 'opencode') return base;
   }
   return '';
 }
@@ -374,8 +374,12 @@ function buildAgentLine(body) {
       if (model) args.push('--model', model);
       if (effort) args.push('--effort', effort);
       rest = args.join(' ');
+    } else if (tool === 'opencode') {
+      const args = ['opencode'];
+      if (model) args.push('--model', model);
+      rest = args.join(' ');
     } else {
-      throw new Error('Chế độ auto chỉ hỗ trợ công cụ claude hoặc agy.');
+      throw new Error('Chế độ auto chỉ hỗ trợ công cụ claude, agy hoặc opencode.');
     }
   } else if (!rest) {
     rest = tool && tool !== 'terminal' ? `phiên ${tool}` : 'phiên mở tay';
@@ -661,7 +665,7 @@ td:last-child{white-space:nowrap}
 <label>Vai<select id="fRole"><option value="coder">coder</option><option value="tester">tester</option><option value="master">master</option></select></label>
 <label>ID<input id="fId" size="11" placeholder="coder-03" required></label>
 <label>Chế độ<select id="fMode"><option value="auto">auto (ngầm)</option><option value="manual">manual (terminal)</option></select></label>
-<label>Công cụ<select id="fTool"><option value="claude">claude</option><option value="agy">agy</option><option value="terminal">terminal</option></select></label>
+<label>Công cụ<select id="fTool"><option value="claude">claude</option><option value="agy">agy</option><option value="opencode">opencode</option><option value="terminal">terminal</option></select></label>
 <label>Model<input id="fModel" size="12" placeholder="mặc định"></label>
 <label>Effort<select id="fEffort"><option value="">mặc định</option><option value="low">low</option><option value="medium">medium</option><option value="high">high</option><option value="max">max</option></select></label>
 <button type="submit" class="btn pri">+ Thêm Agent</button>
@@ -2605,7 +2609,7 @@ function renderMgr(){
    actWrap.append(bWake,bNew);
    if(a.running){const bStop=el('button','btn bad','Dừng');bStop.type='button';bStop.onclick=async()=>{showMgrMsg('');try{const r=await apiPost('/api/agent/stop',{id:a.id});showMgrMsg(r.msg||'Đã dừng '+a.id,false)}catch(err){showMgrMsg(err.message,true)}};actWrap.append(bStop)}
   }else if(a.role==='master'&&a.mode==='manual'){
-   const hint=el('span','muted','Terminal: ');const code=el('code',null,'claude / agy');actWrap.append(hint,code);
+   const hint=el('span','muted','Terminal: ');const code=el('code',null,'claude / agy / opencode');actWrap.append(hint,code);
   }
   const bDel=el('button','btn','Xoá');bDel.type='button';bDel.disabled=a.running;
   bDel.onclick=async()=>{if(!confirm('Xoá '+a.id+' khỏi workflow/agents.txt?'))return;showMgrMsg('');try{await apiPost('/api/agents/delete',{id:a.id});showMgrMsg('Đã xoá '+a.id,false)}catch(err){showMgrMsg(err.message,true)}};
@@ -2643,7 +2647,7 @@ function buildSessionBox(a){
   if(a.running){const bStop=el('button','btn bad','Dừng');bStop.type='button';bStop.onclick=async()=>{try{await apiPost('/api/agent/stop',{id:a.id})}catch(err){stMsg.textContent=err.message;stMsg.className='msgStatus err';stMsg.hidden=false}};row.append(bStop)}
   box.append(ta,chkLbl,row,stMsg);
  }else if(a.role==='master'){
-  box.append(el('p','muted','Master này mở thủ công ở terminal (claude hoặc agy). Muốn điều khiển từ web, tạo hoặc sửa sang chế độ auto trong Quản lý Agent.'));
+  box.append(el('p','muted','Master này mở thủ công ở terminal (claude, agy hoặc opencode). Muốn điều khiển từ web, tạo hoặc sửa sang chế độ auto trong Quản lý Agent.'));
  }
  return box;
 }

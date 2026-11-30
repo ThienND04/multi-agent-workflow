@@ -210,9 +210,9 @@ function detectToolConfig(agent) {
 
   const bin = tokens[idx] || '';
   const baseBin = path.basename(bin);
-  if (baseBin !== 'claude' && baseBin !== 'agy') {
+  if (baseBin !== 'claude' && baseBin !== 'agy' && baseBin !== 'opencode') {
     fail(
-      `Agent '${agent.id}' (mode: ${agent.mode}) không cấu hình CLI 'claude' hoặc 'agy' trong workflow/agents.txt (hiện có: '${agent.cmdLine || '(trống)'}').`,
+      `Agent '${agent.id}' (mode: ${agent.mode}) không cấu hình CLI 'claude', 'agy' hoặc 'opencode' trong workflow/agents.txt (hiện có: '${agent.cmdLine || '(trống)'}').`,
       EXIT_ENV
     );
   }
@@ -353,23 +353,53 @@ function acquireAgentLock(id) {
 // Chuẩn hoá cờ từ agents.txt để tránh đụng với cờ resume/session/output-format/print do script quản lý.
 function stripManagedArgs(tool, rawArgs, overrides) {
   const cleaned = [];
-  const skipWithVal = new Set(['--output-format', '--resume', '-r', '--conversation', '--session-id']);
-  if (overrides.model) skipWithVal.add('--model');
-  if (overrides.effort) skipWithVal.add('--effort');
-  if (tool === 'claude') skipWithVal.add('--permission-mode');
-  if (tool === 'agy') skipWithVal.add('--mode');
+  // Các cờ do agent.js tự quản lý, loại khỏi rawArgs của từng tool
+  const skipWithVal = new Set();
+  if (tool === 'claude') {
+    skipWithVal.add('--output-format');
+    skipWithVal.add('--resume');
+    skipWithVal.add('-r');
+    skipWithVal.add('--session-id');
+    if (overrides.model) skipWithVal.add('--model');
+    if (overrides.effort) skipWithVal.add('--effort');
+  } else if (tool === 'agy') {
+    skipWithVal.add('--output-format');
+    skipWithVal.add('--resume');
+    skipWithVal.add('-r');
+    skipWithVal.add('--conversation');
+    if (overrides.model) skipWithVal.add('--model');
+    if (overrides.effort) skipWithVal.add('--effort');
+  } else if (tool === 'opencode') {
+    skipWithVal.add('--format');
+    skipWithVal.add('--session');
+    skipWithVal.add('-s');
+    skipWithVal.add('--continue');
+    skipWithVal.add('-c');
+    if (overrides.model) {
+      skipWithVal.add('--model');
+      skipWithVal.add('-m');
+    }
+  }
 
   let hasPermFlag = false;
   let permFlagArgs = [];
 
   for (let i = 0; i < rawArgs.length; i++) {
     const a = rawArgs[i];
-    if (a === '-p' || a === '--print' || a === '-i' || a === '--prompt-interactive' || a === '-c' || a === '--continue' || a === '--verbose') {
-      continue;
+
+    // -c/--continue: resume do agent.js tự quản, loại với mọi tool.
+    if (a === '-c' || a === '--continue') continue;
+
+    // Cờ print/prompt chỉ có ở claude và agy; opencode dùng `run` nên không cần loại.
+    if (tool !== 'opencode') {
+      if (a === '-p' || a === '--print' || a === '-i' || a === '--prompt-interactive' || a === '--verbose') {
+        continue;
+      }
+      if (a.startsWith('-p=') || a.startsWith('--print=') || a.startsWith('--prompt=')) {
+        continue;
+      }
     }
-    if (a.startsWith('-p=') || a.startsWith('--print=') || a.startsWith('--prompt=')) {
-      continue;
-    }
+
     if (tool === 'claude' && (a === '--permission-mode' || a === '--dangerously-skip-permissions')) {
       hasPermFlag = true;
       if (a === '--permission-mode' && i + 1 < rawArgs.length) {
@@ -392,6 +422,7 @@ function stripManagedArgs(tool, rawArgs, overrides) {
       }
       continue;
     }
+
     const eqKey = a.includes('=') ? a.slice(0, a.indexOf('=')) : null;
     if (eqKey && skipWithVal.has(eqKey)) continue;
     if (skipWithVal.has(a)) {
@@ -401,15 +432,18 @@ function stripManagedArgs(tool, rawArgs, overrides) {
     cleaned.push(a);
   }
 
-  if (!hasPermFlag) {
-    permFlagArgs = tool === 'claude'
-      ? ['--permission-mode', 'acceptEdits']
-      : ['--mode', 'accept-edits'];
+  // claude / agy: gắn cờ permission mặc định nếu user chưa khai
+  if (tool === 'claude' && !hasPermFlag) {
+    permFlagArgs = ['--permission-mode', 'acceptEdits'];
+  } else if (tool === 'agy' && !hasPermFlag) {
+    permFlagArgs = ['--mode', 'accept-edits'];
   }
-  if (overrides.model) cleaned.push('--model', overrides.model);
-  if (overrides.effort) cleaned.push('--effort', overrides.effort);
 
-  return [...permFlagArgs, ...cleaned];
+  if (overrides.model) cleaned.push('--model', overrides.model);
+  // opencode không có cờ --effort.
+  if (overrides.effort && tool !== 'opencode') cleaned.push('--effort', overrides.effort);
+
+  return tool === 'opencode' ? cleaned : [...permFlagArgs, ...cleaned];
 }
 
 function buildToolInvocation(toolCfg, sessionState, prompt, opts) {
@@ -428,6 +462,17 @@ function buildToolInvocation(toolCfg, sessionState, prompt, opts) {
     }
     args.push(prompt);
     return { bin: toolCfg.bin, args, envVars: toolCfg.envVars, isResume: Boolean(existingId), assignedSessionId };
+  }
+
+  if (toolCfg.tool === 'opencode') {
+    // opencode run --format json [--session <id>] [extra args] <prompt>
+    // Session ID do opencode tự sinh (dạng ses_xxx), không thể pre-assign như claude.
+    const args = ['run', '--format', 'json', ...extraArgs];
+    if (existingId) {
+      args.push('--session', existingId);
+    }
+    args.push(prompt);
+    return { bin: toolCfg.bin, args, envVars: toolCfg.envVars, isResume: Boolean(existingId), assignedSessionId: existingId || null };
   }
 
   // agy CLI: cờ -p phải gắn liền (-p=...) để không nuốt tham số phía sau.
@@ -535,6 +580,51 @@ function createStreamParser(tool, onSessionId, onText, onResult, logStream) {
     }
   };
 
+  // opencode run --format json: mỗi dòng là { type, timestamp, sessionID, part | error }.
+  // type: text | reasoning | tool_use | step_start | step_finish | error. Không có event "kết thúc" riêng:
+  // step_finish cuối cùng (kèm part.cost) là mốc xong, error là lỗi.
+  let opencodeCostUsd = 0;
+  let opencodeSawError = false;
+  let opencodeSessionId = null;
+
+  const handleOpencodeLine = obj => {
+    if (typeof obj.sessionID === 'string' && obj.sessionID.startsWith('ses_')) {
+      if (obj.sessionID !== opencodeSessionId) writeLine(`[init opencode session=${obj.sessionID}]`);
+      opencodeSessionId = obj.sessionID;
+      onSessionId(obj.sessionID);
+    }
+    const part = obj.part || {};
+
+    if (obj.type === 'text') {
+      if (typeof part.text === 'string' && part.text) {
+        onText(part.text);
+        logStream.write(part.text);
+        lastWasDelta = true;
+      }
+      return;
+    }
+    if (obj.type === 'tool_use') {
+      writeLine(`[tool] ${part.tool || part.name || ''}`);
+      return;
+    }
+    if (obj.type === 'error') {
+      opencodeSawError = true;
+      const err = obj.error || {};
+      writeLine(`[lỗi opencode] ${err.message || err.name || 'không rõ'}`);
+      onResult({ sessionId: opencodeSessionId, response: '', isError: true, costUsd: opencodeCostUsd || null });
+      return;
+    }
+    if (obj.type === 'step_finish') {
+      if (typeof part.cost === 'number') opencodeCostUsd += part.cost;
+      onResult({
+        sessionId: opencodeSessionId,
+        response: '',
+        isError: opencodeSawError,
+        costUsd: opencodeCostUsd || null,
+      });
+    }
+  };
+
   return {
     push(chunk) {
       buffer += chunk;
@@ -547,6 +637,7 @@ function createStreamParser(tool, onSessionId, onText, onResult, logStream) {
         try {
           const obj = JSON.parse(raw);
           if (tool === 'claude') handleClaudeLine(obj);
+          else if (tool === 'opencode') handleOpencodeLine(obj);
           else handleAgyLine(obj);
         } catch {
           writeLine(raw);
@@ -560,6 +651,7 @@ function createStreamParser(tool, onSessionId, onText, onResult, logStream) {
         try {
           const obj = JSON.parse(rem);
           if (tool === 'claude') handleClaudeLine(obj);
+          else if (tool === 'opencode') handleOpencodeLine(obj);
           else handleAgyLine(obj);
         } catch {
           writeLine(rem);
@@ -1029,7 +1121,7 @@ function cmdStatus(argv) {
       running,
       pid,
       tool: (sess && sess.tool) || (a.mode === 'auto'
-        ? (splitShellArgs(a.cmdLine).map(t => path.basename(t)).find(b => b === 'claude' || b === 'agy') || '')
+        ? (splitShellArgs(a.cmdLine).map(t => path.basename(t)).find(b => b === 'claude' || b === 'agy' || b === 'opencode') || '')
         : ''),
       sessionId: (sess && sess.sessionId) || null,
       forceNew: Boolean(sess && sess.forceNew),

@@ -6,7 +6,7 @@
 #   subagent : Master tự gọi subagent này ngay trong phiên chat của Master (Claude Code, ứng dụng desktop
 #              hoặc dòng lệnh). Cột cuối là tên subagent trong .claude/agents/ (coder, coder-pro, tester).
 #              Không cần cài thêm gì. watch.sh không đánh thức, không báo.
-#   auto     : chạy ngầm qua workflow/agent.sh (với claude/agy) hoặc watch.sh.
+#   auto     : chạy ngầm qua workflow/agent.sh (với claude/agy/opencode) hoặc watch.sh.
 #              agent.js tự lưu session ID vào workflow/.run/sessions/<ID>.json để dùng lại phiên cũ
 #              khi đánh thức lại; chưa có hoặc truyền --new (`agent.sh new <ID>`) thì tạo phiên mới.
 #              Agent chạy KHÔNG có người canh: chỉ cấp quyền cần thiết, không cấp quyền push.
@@ -24,9 +24,13 @@
 #   Xem model của Antigravity: agy models. Có thể thêm --effort low|medium|high|max.
 #   Tài khoản Claude thứ hai:
 #     env CLAUDE_CONFIG_DIR=/home/<tên-bạn>/.claude-acc2 claude --permission-mode acceptEdits --model sonnet
+#   OpenCode (qua OpenRouter):
+#     opencode --model openrouter/anthropic/claude-3.5-sonnet
+#     Cần đặt trước: export OPENROUTER_API_KEY=sk-or-v1-...
+#     Hoặc dùng env prefix: env OPENROUTER_API_KEY=sk-or-... opencode --model openrouter/...
 #
 # Lưu ý: giữ nguyên lệnh gốc (không cần tự thêm -p, --output-format hay --resume); workflow/agent.js
-# tự gắn các cờ stream-json, --session-id / --resume và -p=<prompt> đúng chuẩn từng CLI.
+# tự gắn các cờ stream-json, --session-id / --resume / --session và -p=<prompt> đúng chuẩn từng CLI.
 #
 # Master: để manual, vì bạn đang chat với Master trong phiên chính. Khi có việc chờ Master, watch.sh báo bạn;
 # bạn nói với Master "Xử lý việc đang chờ".
@@ -44,6 +48,12 @@ coder-01      coder   auto      claude --permission-mode acceptEdits --model son
 coder-02      coder   auto      agy --mode accept-edits
 tester-01     tester  auto      agy --mode accept-edits --effort high
 tester-02     tester  auto      claude --permission-mode acceptEdits --model opus
+
+# OpenCode via OpenRouter – API key đã cấu hình trong ~/.config/opencode/opencode.json
+# deepseek/deepseek-chat  = DeepSeek-V3: nhanh, rẻ, tốt cho coding
+# deepseek/deepseek-r1    = DeepSeek-R1: reasoning mạnh hơn, phù hợp tester
+# coder-03    coder   auto      opencode --model openrouter/deepseek/deepseek-chat
+# tester-03   tester  auto      opencode --model openrouter/deepseek/deepseek-r1
 
 # Nếu muốn chạy dạng subagent của Claude Code (khi Master là Claude Code):
 # coder-01    coder   subagent  coder
