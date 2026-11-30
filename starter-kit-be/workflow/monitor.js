@@ -87,10 +87,15 @@ function demoSetup() {
     clear();
     put('agents.txt', [
       'master-01 master manual phiên chat chính', 'master-02 master manual phiên chat song song', 'master-03 master manual phiên chat thứ ba',
+      'master-04 master manual phiên chat thứ tư',
       'coder-01 coder subagent coder', 'coder-02 coder subagent coder', 'coder-03 coder auto claude -p --model sonnet',
       'coder-04 coder subagent coder-pro', 'coder-05 coder subagent coder', 'coder-06 coder subagent coder',
+      'coder-07 coder subagent coder', 'coder-08 coder subagent coder',
       'reviewer-01 reviewer subagent reviewer',
-      'tester-01 tester subagent tester', 'tester-02 tester window agy -i', 'tester-03 tester manual Antigravity'].join('\n') + '\n');
+      'tester-01 tester subagent tester', 'tester-02 tester window agy -i', 'tester-03 tester manual Antigravity',
+      'tester-04 tester subagent tester'].join('\n') + '\n');
+    // master-04 rảnh thật, cùng coder-07, coder-08, tester-04 rảnh: cây nước hết chỗ, người còn lại ngồi phòng chờ
+    put('.run/master-04.now', 'Rảnh, vừa xong F-100\n');
     const t = Math.floor(Date.now() / 1000);
     put('.run/watch.beat', (step === 3 ? t - 900 : t) + ' 30 1\n');
     // Nhà chung nhiều repo: hai luồng việc trên ba repo, để thấy bộ lọc "Xem" ở đầu trang
