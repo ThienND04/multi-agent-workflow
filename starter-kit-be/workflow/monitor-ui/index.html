@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Văn phòng agent</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/ui/style.css">
+</head>
+<body><main>
+<header class="pix"><h1 id="proj">VĂN PHÒNG AGENT</h1>
+<div class="badges"><span class="badge" id="bFeat"></span><span class="badge" id="bRun"></span><span class="badge" id="bNeed"></span><span class="badge" id="bWatch"></span><span class="badge" id="bConn">…</span></div>
+<label class="scopeSel" id="scopeBox" hidden>Xem<select id="fScope" aria-label="Lọc theo luồng việc hoặc repo"></select></label></header>
+<section class="pix banner" id="banner" hidden></section>
+<section class="pix need" id="needBox"><h2>Cần bạn</h2><div id="need"></div></section>
+<section class="pix scene" aria-label="Văn phòng: mỗi tính năng một dãy bàn">
+<p class="swipe">Vuốt ngang để xem cả văn phòng →</p>
+<div class="sceneScroll">
+<svg id="office" role="group" aria-label="Văn phòng agent"></svg>
+<svg id="walk" aria-hidden="true"></svg>
+<svg id="fun" aria-hidden="true"><g id="funDeco"></g><g id="funActors"></g><g id="funSays"></g><g id="funFly"></g></svg>
+<svg id="pets" aria-hidden="true"></svg>
+</div>
+<div class="legend" id="legend"></div>
+<div class="funbar"><button type="button" class="funbtn" id="funBtn" aria-pressed="true">Hoạt hình vui<span id="funState" aria-hidden="true">: bật</span></button>
+<span id="funNote" hidden>Máy bạn đặt giảm chuyển động: chỉ hiện bong bóng thoại, không ai đi lại hay nhảy.</span></div>
+</section>
+<section class="pix" id="mgrBox"><h2>Quản lý Agent &amp; Session</h2>
+<form class="mgrForm" id="mgrForm">
+<label>Vai<select id="fRole"><option value="coder">coder</option><option value="reviewer">reviewer</option><option value="tester">tester</option><option value="master">master</option></select></label>
+<label>ID<input id="fId" size="11" placeholder="coder-03" required></label>
+<label>Chế độ<select id="fMode"><option value="auto">auto (ngầm)</option><option value="manual">manual (terminal)</option></select></label>
+<label>Công cụ<select id="fTool"><option value="claude">claude</option><option value="agy">agy</option><option value="opencode">opencode</option><option value="terminal">terminal</option></select></label>
+<label>Model<input id="fModel" size="12" placeholder="mặc định"></label>
+<label>Effort<select id="fEffort"><option value="">mặc định</option><option value="low">low</option><option value="medium">medium</option><option value="high">high</option><option value="max">max</option></select></label>
+<button type="submit" class="btn pri">+ Thêm Agent</button>
+</form>
+<div id="mgrMsg" class="msgStatus" hidden></div>
+<div id="mgrList"></div>
+</section>
+<section class="pix"><h2>File của từng tính năng</h2><div id="files"></div></section>
+<p class="muted">Tự làm mới 3 giây một lần. Bấm vào nhân vật để xem chi tiết hoặc đánh thức/đổi session. Trả lời và duyệt file: nói với Master.</p>
+</main>
+<section class="pix" id="detail" role="region" aria-labelledby="detailTitle"></section>
+<script>const UI_TOKEN='__UI_TOKEN__';</script>
+<script src="/ui/app.js"></script>
+</body></html>

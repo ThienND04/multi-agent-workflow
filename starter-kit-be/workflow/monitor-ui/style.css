@@ -1,0 +1,104 @@
+:root{--bg:#e9e1d0;--paper:#fbf4e4;--ink:#3b2a20;--fg:#2d241d;--fg2:#6b5c4e;--line:#cdbfa6;--accent:#2f63c4;
+--run:#1f7a4d;--runbg:#dff3e6;--wait:#9a5a00;--waitbg:#fdf0d2;--bad:#b23030;--badbg:#fbe3e0}
+@media (prefers-color-scheme:dark){:root{--bg:#1d1a17;--paper:#2a2520;--ink:#0e0c0a;--fg:#f2ebdf;--fg2:#bcae9c;--line:#4a4036;--accent:#8fb4ff;
+--run:#6bd79f;--runbg:#1d3a2b;--wait:#f2b44f;--waitbg:#3d2f16;--bad:#ff8f8f;--badbg:#3f2020}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding:16px}
+main{max-width:1200px;margin:0 auto}
+.pix{background:var(--paper);border:3px solid var(--ink);box-shadow:4px 4px 0 var(--ink);padding:12px 14px;margin-bottom:16px}
+header.pix{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center}
+h1{font:700 19px ui-monospace,Consolas,monospace;margin:0;letter-spacing:.02em}
+h2{font:700 12.5px ui-monospace,Consolas,monospace;text-transform:uppercase;letter-spacing:.06em;color:var(--fg2);margin:0 0 8px}
+.badges{display:flex;flex-wrap:wrap;gap:8px;margin-left:auto}
+.badge{font:700 12px ui-monospace,Consolas,monospace;padding:3px 8px;border:2px solid var(--ink);background:var(--paper);white-space:nowrap}
+.badge.warn{background:var(--waitbg);color:var(--wait)}.badge.off{background:var(--badbg);color:var(--bad)}
+.stale main>section,.stale #detail{filter:grayscale(.8);opacity:.6}
+.banner{font:700 18px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+.banner.owner{background:var(--badbg);color:var(--bad);border-color:var(--bad);box-shadow:4px 4px 0 var(--bad);font-size:20px;cursor:pointer}
+.banner details{margin:2px 0}.banner summary{font-size:14px}
+.banner.flow{background:var(--runbg);color:var(--run);border-color:var(--run);box-shadow:4px 4px 0 var(--run)}
+.banner p{margin:2px 0}.banner .small{font-size:14px;font-weight:600}.banner .alert{color:var(--bad);font-size:15px}
+.need.on{background:var(--waitbg);border-color:var(--wait);box-shadow:4px 4px 0 var(--wait)}
+.need.on h2{color:var(--wait)}
+.ask{border-top:2px dashed var(--line);padding:10px 0 4px}.ask:first-of-type{border-top:0;padding-top:0}
+.ask .act{font-weight:700;font-size:16px;margin:0 0 2px}
+.ask p{margin:2px 0}.ask .say code{background:var(--paper);border:1px solid var(--line);padding:1px 6px;font-size:14px}
+.ask details{margin-top:6px}.ask pre{white-space:pre-wrap;font:13px/1.5 ui-monospace,Consolas,monospace;background:var(--paper);border:1px solid var(--line);padding:8px 10px;margin:4px 0 0;max-height:360px;overflow:auto}
+.muted{color:var(--fg2);font-size:13px;margin:0}
+#needBox:focus{outline:none}
+.scene{padding:6px;background:#2a211b}
+/* Văn phòng không co nhỏ hơn 900px (chữ trong cảnh còn đọc được): màn hẹp thì vuốt ngang trong khung này.
+   Bốn lớp cùng min-width nên người đi bộ, hoạt hình vui, chó mèo vẫn nằm đúng chỗ trên cảnh */
+.sceneScroll{position:relative;overflow-x:auto;-webkit-overflow-scrolling:touch}
+#office,#walk,#fun,#pets{min-width:900px}
+#office{display:block;width:100%;height:auto}
+#walk,#fun,#pets{position:absolute;left:0;top:0;width:100%;height:auto;pointer-events:none}
+#fun{user-select:none}
+.swipe{display:none;color:#e9dcc6;font-size:12px;padding:0 4px 4px;margin:0}
+@media (max-width:949px){.swipe{display:block}}
+#pets .crit{pointer-events:auto;cursor:pointer}#pets.dim,#walk.dim,#fun.dim{filter:brightness(.62)}#pets text,#fun text{font-family:ui-monospace,Consolas,monospace;font-weight:700}
+/* Chó mèo đang ở ngoài lối của chúng (ghé người ở cây nước, trèo lên bàn): không nhận chuột, cú bấm rơi xuống nhân vật bên dưới */
+#pets .crit.nohit{pointer-events:none}
+/* Hoạt hình vui: nhân vật đang ở lớp #fun (đi chơi, vươn vai, reo mừng) ẩn hình ở chỗ cũ; khung bấm (.sel) và biển tên
+   giữ nguyên nên vẫn bấm, Tab tới được đúng chỗ. Mắt chớp co theo chính nó, không theo tâm khung SVG */
+#office .ag.away .fig,#office .ag.away .sit{visibility:hidden}
+#fun .eyes{transform-box:fill-box}
+/* Nút "Hoạt hình vui": nền khung văn phòng tối ở cả hai chế độ màu nên dùng màu cố định như chú giải */
+.funbar{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;padding:6px 4px 2px;font-size:12px;color:#e9dcc6}
+.funbtn{font:700 12px ui-monospace,Consolas,monospace;min-height:36px;padding:4px 12px;border:2px solid #e9dcc6;background:transparent;color:#e9dcc6;cursor:pointer;box-shadow:2px 2px 0 #000}
+.funbtn[aria-pressed="true"]{background:#e9dcc6;color:#2a211b}
+.funbtn:focus-visible{outline:3px solid #ffe066;outline-offset:2px}
+#office text{font-family:ui-monospace,Consolas,monospace;font-weight:700}
+#office .ag{cursor:pointer}
+#office .ag:focus{outline:none}
+/* opacity thay cho display:none: khung chọn vẫn nhận chạm, nên cả khung là vùng bấm của nhân vật */
+#office .ag .sel{opacity:0}#office .ag.on .sel,#office .ag:focus-visible .sel,#office .ag:hover .sel{opacity:1}
+#office .sit .armR,#office .sit .armL,#office .conf rect,#office .eyes{transform-box:fill-box}
+@media (prefers-reduced-motion:no-preference){
+ .sit.type .armL{animation:tp .32s steps(2) infinite}.sit.type .armR{animation:tp .32s steps(2) infinite .16s}@keyframes tp{50%{transform:translateY(-2px)}}
+ .sit.wait .armR{animation:tap 1.1s steps(2) infinite}@keyframes tap{50%{transform:translateY(-3px)}}
+ .sit.idle{animation:nod 3.2s ease-in-out infinite}@keyframes nod{50%{transform:translateY(1px)}}
+ .glow{animation:glow 1.4s ease-in-out infinite}@keyframes glow{50%{opacity:.35}}
+ .sit.hand .armR{animation:hand .9s ease-in-out infinite;transform-origin:50% 100%}@keyframes hand{50%{transform:rotate(9deg)}}
+ .code rect{animation:cd 1.2s steps(1) infinite}.code rect:nth-child(2){animation-delay:.3s}.code rect:nth-child(3){animation-delay:.6s}.code rect:nth-child(4){animation-delay:.9s}@keyframes cd{50%{opacity:.15}}
+ .steam rect{animation:st 1.6s ease-out infinite}.steam rect:nth-child(2){animation-delay:.7s}@keyframes st{0%{transform:translateY(2px);opacity:0}40%{opacity:.9}100%{transform:translateY(-5px);opacity:0}}
+ .bug{animation:crawl 2.6s steps(7) infinite alternate}@keyframes crawl{100%{transform:translateX(20px)}}
+ .bub.bob{animation:bob 1.2s ease-in-out infinite}@keyframes bob{50%{transform:translateY(-2px)}}
+ .zzz{animation:zz 2.8s ease-in-out infinite}
+ .bub.zz{animation:zz 2.8s ease-in-out infinite}@keyframes zz{0%,100%{transform:translate(0,0);opacity:.7}50%{transform:translate(2px,-3px);opacity:1}}
+ .sip{animation:sip 3.6s steps(1) infinite}@keyframes sip{0%,70%{transform:none}75%,95%{transform:translateY(-8px)}}
+ .eyes{animation:blink 4.2s steps(1) infinite;transform-origin:center}@keyframes blink{0%,94%{transform:none}95%,100%{transform:scaleY(.2)}}
+ .wave{animation:paper 1s ease-in-out infinite}@keyframes paper{50%{transform:translateY(-3px)}}
+ .walker .legL{animation:wl .3s steps(2) infinite}.walker .legR{animation:wl .3s steps(2) infinite .15s}@keyframes wl{50%{transform:translateY(-2px)}}
+ .ag.arrive{animation:arrive 1.45s steps(1) both}@keyframes arrive{0%{opacity:0}100%{opacity:1}}
+ .mhand{animation:spin 12s linear infinite}.hhand{animation:spin 144s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}
+ .conf rect{animation:fall 2.8s linear infinite;transform-origin:center}@keyframes fall{0%{transform:translateY(-6px) rotate(0)}100%{transform:translateY(96px) rotate(540deg)}}
+ .blink{animation:bl 1s steps(2) infinite}@keyframes bl{50%{opacity:.35}}}
+.legend{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12px;color:#e9dcc6;padding:6px 4px 2px}
+details{margin:6px 0}details summary{cursor:pointer;font-weight:600}
+table{border-collapse:collapse;width:100%;font-size:13px;margin-top:4px}
+td{padding:3px 6px;border-top:1px dashed var(--line);vertical-align:top}
+td:last-child{white-space:nowrap}
+.sq{display:inline-block;width:10px;height:10px;border:1px solid var(--ink);margin-right:6px;vertical-align:-1px}
+#detail{position:fixed;right:16px;bottom:16px;width:min(480px,calc(100% - 32px));max-height:min(76vh,calc(100vh - 32px));overflow:auto;display:none;z-index:5}
+#detail pre{white-space:pre-wrap;font-size:12px;background:var(--bg);border:1px solid var(--line);padding:8px;max-height:280px;overflow:auto}
+#detail>button:first-child{float:right}
+#detail h2:focus{outline:none}
+.btn{font:700 12.5px ui-monospace,Consolas,monospace;padding:5px 10px;min-height:32px;border:2px solid var(--ink);background:var(--paper);color:var(--fg);cursor:pointer;box-shadow:2px 2px 0 var(--ink)}
+.btn:hover{filter:brightness(.96)}.btn:disabled{opacity:.5;cursor:not-allowed}
+.btn.pri{background:var(--runbg);color:var(--run)}.btn.bad{background:var(--badbg);color:var(--bad)}.btn.warn{background:var(--waitbg);color:var(--wait)}
+.mgrForm{display:flex;flex-wrap:wrap;gap:8px;align-items:end;margin-bottom:10px;padding-bottom:10px;border-bottom:2px dashed var(--line)}
+.mgrForm label{display:flex;flex-direction:column;gap:2px;font-size:12px;font-weight:700;color:var(--fg2)}
+.mgrForm input,.mgrForm select,.sessBox input,.sessBox textarea,.sessBox select{font:inherit;font-size:13px;padding:5px 8px;border:2px solid var(--ink);background:var(--bg);color:var(--fg)}
+.sessBox{border:2px dashed var(--line);padding:8px 10px;margin:8px 0;background:var(--bg)}
+.sessBox textarea{width:100%;margin:6px 0;resize:vertical}
+.rowAct{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:6px}
+.msgStatus{font-size:13px;margin:6px 0 0;font-weight:600}
+.msgStatus.err{color:var(--bad)}.msgStatus.ok{color:var(--run)}
+.scopeSel{display:flex;align-items:center;gap:6px;font-size:13px;margin-top:6px}
+.scopeSel select{font:inherit;padding:2px 4px}
+.repoTag{display:inline-block;margin-left:6px;padding:0 5px;border:1px solid currentColor;border-radius:3px;font-size:11px;opacity:.8}
+@media (max-width:600px){
+ #detail{left:8px;right:8px;bottom:8px;width:auto;max-height:45vh}
+ .banner{font-size:16px}.banner.owner{font-size:17px}.banner .small{font-size:13px}
+}
