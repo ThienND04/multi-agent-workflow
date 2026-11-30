@@ -74,7 +74,7 @@ function demoSetup() {
   const w = path.join(base, 'workflow');
   const put = (rel, text) => { const p = path.join(w, rel); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, text); };
   const doc = (o, body) => '---\n' + Object.entries(o).map(([k, v]) => k + ': ' + v).join('\n') + '\n---\n' + (body || '');
-  const task = (f, id, title, status, to, assignee, tester) => put(f + '/tasks/' + id + '.md', doc({ id, title, status, to, assignee, tester }));
+  const task = (f, id, title, status, to, assignee, tester, reviewer) => put(f + '/tasks/' + id + '.md', doc(reviewer ? { id, title, status, to, assignee, reviewer, tester } : { id, title, status, to, assignee, tester }));
   const clear = () => { for (const n of fs.existsSync(w) ? fs.readdirSync(w) : []) if (/^F-|^\.run$|^logs$/.test(n)) fs.rmSync(path.join(w, n), { recursive: true, force: true }); };
   const scene = step => {
     clear();
@@ -82,6 +82,7 @@ function demoSetup() {
       'master-01 master manual phiên chat chính', 'master-02 master manual phiên chat song song', 'master-03 master manual phiên chat thứ ba',
       'coder-01 coder subagent coder', 'coder-02 coder subagent coder', 'coder-03 coder auto claude -p --model sonnet',
       'coder-04 coder subagent coder-pro', 'coder-05 coder subagent coder', 'coder-06 coder subagent coder',
+      'reviewer-01 reviewer subagent reviewer',
       'tester-01 tester subagent tester', 'tester-02 tester window agy -i', 'tester-03 tester manual Antigravity'].join('\n') + '\n');
     const t = Math.floor(Date.now() / 1000);
     put('.run/watch.beat', (step === 3 ? t - 900 : t) + ' 30 1\n');
@@ -97,7 +98,9 @@ function demoSetup() {
     task(f1, 'T-02', 'Màn hình nhập mã', 'ready', 'coder-02', 'coder-02', 'tester-01');
     task(f1, 'T-03', 'Giới hạn số lần thử', 'ready', 'coder-03', 'coder-03', 'tester-01');
     task(f1, 'T-04', 'Hết hạn mã', 'in_test', 'tester-01', 'coder-01', 'tester-01');
+    task(f1, 'T-06', 'Ghi nhật ký OTP', 'in_review', 'reviewer-01', 'coder-02', 'tester-01', 'reviewer-01');
     put('.run/coder-01.sub', 'F-101 T-01\n');
+    put('.run/reviewer-01.sub', 'F-101 T-06\n');
     put('logs/20261117-090000-coder-03.log', '[đang chạy]\n'); put('.run/coder-03.pid', '1\n'); put('.run/coder-03.job', 'F-101 T-03\n');
     // F-102: làn nhanh, chờ bạn nghiệm thu; cảnh 2: xong (pháo giấy)
     const f2 = 'F-102-vod';
@@ -159,7 +162,7 @@ function readFeatures() {
     const items = [];
     const add = (rel, m, kind, text) => items.push({
       path: dir + '/' + rel, file: rel, kind, id: m.id || rel, title: m.title || '', status: m.status || '',
-      to: m.to || 'none', assignee: m.assignee || '', tester: m.tester || '', from: m.from || '',
+      to: m.to || 'none', assignee: m.assignee || '', reviewer: m.reviewer || '', tester: m.tester || '', from: m.from || '',
       // Chỉ kèm nội dung khi file đang chờ chủ dự án
       sections: m.to !== 'owner' ? [] : kind === 'spec' ? sections(text, /cách thử|báo cáo/i) : [{ title: 'Nội dung', text: bodyOf(text) }],
     });
@@ -266,7 +269,7 @@ function state() {
     const members = new Set();
     if (f.master) members.add(f.master);
     for (const it of f.items) {
-      for (const x of [it.assignee, it.tester]) if (x) members.add(x);
+      for (const x of [it.assignee, it.reviewer, it.tester]) if (x) members.add(x);
       if (it.to === 'owner') owner.push({ feature: f.id, featureTitle: f.title, ...it });
       else if (it.to && it.to !== 'none') {
         members.add(it.to);
@@ -358,8 +361,8 @@ function buildAgentLine(body) {
   const effort = sanitizeOpt(body.effort || '');
   const note = String(body.note || '').replace(/[\r\n]/g, ' ').trim();
 
-  if (!validId(id)) throw new Error('ID không hợp lệ (dạng đúng: coder-03, tester-03, master-04).');
-  if (!['master', 'coder', 'tester'].includes(role)) throw new Error('Vai chỉ có thể là master, coder hoặc tester.');
+  if (!validId(id)) throw new Error('ID không hợp lệ (dạng đúng: coder-03, reviewer-01, tester-03, master-04).');
+  if (!['master', 'coder', 'reviewer', 'tester'].includes(role)) throw new Error('Vai chỉ có thể là master, coder, reviewer hoặc tester.');
   if (!['auto', 'manual', 'window', 'subagent'].includes(mode)) throw new Error('Chế độ không hợp lệ.');
 
   let rest = note;
@@ -384,7 +387,9 @@ function buildAgentLine(body) {
   } else if (!rest) {
     rest = tool && tool !== 'terminal' ? `phiên ${tool}` : 'phiên mở tay';
   }
-  return { id, line: `${id.padEnd(14)}${role.padEnd(8)}${mode.padEnd(10)}${rest}` };
+  // Canh cột, nhưng luôn chừa ít nhất một khoảng trắng (vai "reviewer" dài đúng bằng cột, nếu không sẽ dính vào chế độ).
+  const column = (text, width) => (text.length >= width ? text + ' ' : text.padEnd(width));
+  return { id, line: `${column(id, 14)}${column(role, 8)}${column(mode, 10)}${rest}` };
 }
 
 function upsertAgentInFile(id, newLine, allowUpdate) {
@@ -662,7 +667,7 @@ td:last-child{white-space:nowrap}
 </section>
 <section class="pix" id="mgrBox"><h2>Quản lý Agent &amp; Session</h2>
 <form class="mgrForm" id="mgrForm">
-<label>Vai<select id="fRole"><option value="coder">coder</option><option value="tester">tester</option><option value="master">master</option></select></label>
+<label>Vai<select id="fRole"><option value="coder">coder</option><option value="reviewer">reviewer</option><option value="tester">tester</option><option value="master">master</option></select></label>
 <label>ID<input id="fId" size="11" placeholder="coder-03" required></label>
 <label>Chế độ<select id="fMode"><option value="auto">auto (ngầm)</option><option value="manual">manual (terminal)</option></select></label>
 <label>Công cụ<select id="fTool"><option value="claude">claude</option><option value="agy">agy</option><option value="opencode">opencode</option><option value="terminal">terminal</option></select></label>
@@ -719,7 +724,7 @@ const selIn=n=>{const s=getSelection();return !!(s&&!s.isCollapsed&&s.rangeCount
 const keepScroll=(box,fn)=>{const ps=[...box.querySelectorAll('pre')].map(p=>p.scrollTop),top=box.scrollTop;fn();box.querySelectorAll('pre').forEach((p,i)=>{if(ps[i])p.scrollTop=ps[i]});box.scrollTop=top};
 const MODE_NAME={auto:'chạy ngầm tự động',window:'tự mở cửa sổ',manual:'đánh thức tay',subagent:'subagent, Master tự gọi'};
 const MODE_WAIT={auto:'Có việc, chờ watch.sh đánh thức',window:'Có việc, chờ watch.sh mở cửa sổ',manual:'Có việc, cần mở phiên tay',subagent:'Có việc, chờ Master gọi'};
-const ST={draft:'chờ bạn duyệt',review:'đang khảo sát',reviewed:'đã khảo sát',blocked:'đang chờ',in_dev:'đang làm',ready:'sẵn sàng làm',in_test:'đang kiểm tra',verified:'kiểm tra đạt',reopened:'phải sửa lại',acceptance:'chờ bạn nghiệm thu',delivered:'đã giao, chờ merge',done:'xong',open:'đang mở',answered:'đã trả lời',closed:'đã đóng',fixed:'đã sửa'};
+const ST={draft:'chờ bạn duyệt',review:'đang khảo sát',reviewed:'đã khảo sát',blocked:'đang chờ',in_dev:'đang làm',ready:'sẵn sàng làm',in_review:'đang review code',in_test:'đang kiểm tra',verified:'kiểm tra đạt',reopened:'phải sửa lại',acceptance:'chờ bạn nghiệm thu',delivered:'đã giao, chờ merge',done:'xong',open:'đang mở',answered:'đã trả lời',closed:'đã đóng',fixed:'đã sửa'};
 // status/mode đọc từ file: chỉ tra khoá riêng của bảng, tránh trúng tên có sẵn của Object (constructor, toString…)
 const stVi=x=>(Object.hasOwn(ST,x)&&ST[x])||x||'?';
 // Vì sao dãy bàn không có Tester: ghi theo làn của tính năng. chip: nhãn ngắn trên tiêu đề khối (vừa cả khối gọn nửa hàng),
@@ -916,6 +921,8 @@ function standFront(cx,y,L,role,color,hold){
  s+='<g class="eyes">'+E(cx-2.8,y+7.6,1.05,1.4,'#2b2b2b')+E(cx+2.8,y+7.6,1.05,1.4,'#2b2b2b')+C(cx-2.5,y+7.1,.4,'#fff')+C(cx+3.1,y+7.1,.4,'#fff')+'</g>'
   +E(cx-4.7,y+9.9,1.5,.8,'#f19a9a',' opacity=".75"')+E(cx+4.7,y+9.9,1.5,.8,'#f19a9a',' opacity=".75"')+LN('M'+(cx-1.4)+' '+(y+10.4)+' q1.4 1.3 2.8 0','#7a3b2a',.8);
  if(role==='master')s+=headset(cx,y,true);
+ // Reviewer đeo kính gọng tròn (đọc code kỹ)
+ if(role==='reviewer')s+=C(cx-2.8,y+7.6,2.3,'none',' stroke="#2d2d3a" stroke-width=".7"')+C(cx+2.8,y+7.6,2.3,'none',' stroke="#2d2d3a" stroke-width=".7"')+LN('M'+(cx-.5)+' '+(y+7.6)+' l1 0','#2d2d3a',.7);
  if(hold==='paper')s+='<g class="wave">'+RR(cx+7.5,y+3,5,13,2.5,o.shirt,K(.9))+RR(cx+6,y-10,14,12,1.2,'#ffffff',K(.8))
   +LN('M'+(cx+8.5)+' '+(y-7)+' l8 0 M'+(cx+8.5)+' '+(y-4.5)+' l8 0 M'+(cx+8.5)+' '+(y-2)+' l5 0','#9aa3b5',.8)+LN('M'+(cx+8.5)+' '+(y+.5)+' l6 0','#d64545',.8)+C(cx+10,y+3,2.3,L.skin,K(.7))+'</g>';
  else if(hold==='cheer')s+=armUp(cx+7.5,1);

@@ -9,6 +9,7 @@ const cp = require('node:child_process');
 const crypto = require('node:crypto');
 
 const http = require('node:http');
+const vm = require('node:vm');
 const net = require('node:net');
 
 const KIT_DIR = path.resolve(__dirname, '..');
@@ -593,6 +594,78 @@ test('monitor.js UI API: thêm agent, đánh thức, tạo phiên mới, đổi 
   const del = await httpReq(port, 'POST', '/api/agents/delete', { id: 'coder-03' }, { 'X-UI-Token': uiToken });
   assert.equal(del.status, 200, del.body);
   assert.ok(!JSON.parse(del.body).state.agents.some(a => a.id === 'coder-03'));
+});
+
+async function startMonitor(t, repoDir, env, extraArgs = []) {
+  const port = await freePort();
+  const mon = cp.spawn('node', [path.join(repoDir, 'workflow', 'monitor.js'), '--port', String(port), ...extraArgs], {
+    cwd: repoDir,
+    env,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  t.after(() => { try { mon.kill('SIGTERM'); } catch {} });
+  let html = '';
+  for (let i = 0; i < 30; i++) {
+    try {
+      const r = await httpReq(port, 'GET', '/');
+      if (r.status === 200) { html = r.body; break; }
+    } catch {}
+    await new Promise(r => setTimeout(r, 100));
+  }
+  assert.ok(html, 'monitor phải trả trang chủ');
+  return { port, html };
+}
+
+function assertBrowserScriptsCompile(html) {
+  const scripts = [...html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].map(m => m[1]).filter(s => s.trim());
+  assert.ok(scripts.length > 0, 'trang phải có script');
+  for (const code of scripts) assert.doesNotThrow(() => new vm.Script(code), 'script trình duyệt phải biên dịch được');
+}
+
+test('monitor.js: vai reviewer (form, API, trạng thái in_review) và script trình duyệt biên dịch được', async t => {
+  const { repoDir, env } = createTempProject(t);
+  fs.writeFileSync(
+    path.join(repoDir, 'workflow', 'F-001-demo', 'tasks', 'T-01.md'),
+    '---\nid: T-01\ntitle: Review\nstatus: in_review\nto: reviewer-01\nassignee: coder-01\nreviewer: reviewer-01\ntester: tester-02\n---\n',
+    'utf8'
+  );
+  const { port, html } = await startMonitor(t, repoDir, env);
+  assertBrowserScriptsCompile(html);
+  assert.ok(html.includes('<option value="reviewer">reviewer</option>'), 'form thêm agent phải có vai reviewer');
+  assert.ok(html.includes("in_review:'đang review code'"), 'bảng nhãn trạng thái phải có in_review');
+  const uiToken = html.match(/const UI_TOKEN='([0-9a-f]+)'/)[1];
+
+  const state = JSON.parse((await httpReq(port, 'GET', '/api/state')).body);
+  const feature = state.features.find(f => f.id === 'F-001');
+  const item = feature.items.find(i => i.id === 'T-01');
+  assert.equal(item.reviewer, 'reviewer-01', 'state phải mang theo trường reviewer');
+  assert.ok(feature.members.includes('reviewer-01'), 'reviewer là thành viên của tính năng');
+  const reviewer = state.agents.find(a => a.id === 'reviewer-01');
+  assert.equal(reviewer.role, 'reviewer');
+  assert.ok(reviewer.pending.some(p => p.endsWith('tasks/T-01.md')), 'việc in_review phải hiện là việc chờ reviewer-01');
+  assert.ok(!state.unknown.includes('reviewer-01'), 'reviewer-01 đã khai trong agents.txt');
+
+  const add = await httpReq(port, 'POST', '/api/agents', { id: 'reviewer-02', role: 'reviewer', mode: 'auto', tool: 'claude', model: 'opus' }, { 'X-UI-Token': uiToken });
+  assert.equal(add.status, 200, add.body);
+  const added = JSON.parse(add.body).state.agents.find(a => a.id === 'reviewer-02');
+  assert.ok(added, 'reviewer-02 phải có trong state');
+  assert.equal(added.role, 'reviewer');
+  assert.equal(added.cliTool, 'claude', JSON.stringify(added));
+  assert.match(fs.readFileSync(path.join(repoDir, 'workflow', 'agents.txt'), 'utf8'), /^reviewer-02\s+reviewer\s+auto\s+claude .*--model opus/m);
+
+  const bad = await httpReq(port, 'POST', '/api/agents', { id: 'qa-01', role: 'qa', mode: 'auto', tool: 'claude' }, { 'X-UI-Token': uiToken });
+  assert.equal(bad.status, 400, 'vai không có trong danh sách phải bị từ chối');
+});
+
+test('monitor.js --demo: có reviewer-01 và việc in_review, script biên dịch được', async t => {
+  const { repoDir, env } = createTempProject(t);
+  const { port, html } = await startMonitor(t, repoDir, env, ['--demo']);
+  assertBrowserScriptsCompile(html);
+  const state = JSON.parse((await httpReq(port, 'GET', '/api/state')).body);
+  assert.ok(state.agents.some(a => a.id === 'reviewer-01' && a.role === 'reviewer'));
+  const item = state.features.flatMap(f => f.items).find(i => i.status === 'in_review');
+  assert.ok(item, 'dữ liệu xem thử phải có một việc in_review');
+  assert.equal(item.reviewer, 'reviewer-01');
 });
 
 test('opencode: tạo coder/tester qua monitor API, resume đúng --session và watch.sh --once đánh thức được', async t => {
