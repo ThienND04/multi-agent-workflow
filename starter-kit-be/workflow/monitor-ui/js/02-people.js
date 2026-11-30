@@ -16,10 +16,12 @@ const ACCENT=['#3f7ee0','#d64545','#4fa35a','#f2c14e','#9a5fd6','#e07a1f'];
 // màu phụ của người: áo khoác, quần yếm, áo gi-lê… (màu chính của áo luôn là màu tính năng)
 const SECOND=['#3f5a8a','#7a4a2c','#a89060','#3b3b45','#5a6a3a','#e8dcc0','#2f3a5c','#8a3a3a'];
 const GREY_HAIR=['#d8d4cc','#b9b6b0','#e9e6df'];
+const IRIS=['#5a3420','#2f5f8a','#3f6a3a','#6a3a6a','#2b2b3a']; // màu tròng mắt (hàng dưới của mắt nữ)
 // Dáng người: w bề rộng thân (ô), dy dời đầu và thân xuống (âm: người cao, chân dài hơn), grey: tóc bạc (người có tuổi)
 const BUILDS={normal:{w:10,dy:0},slim:{w:8,dy:0},stocky:{w:12,dy:0},tall:{w:10,dy:-2},short:{w:10,dy:3},
  petite:{w:8,dy:2},big:{w:12,dy:-1},elder:{w:10,dy:1,grey:true}};
 const BUILD_POOL=['normal','normal','normal','slim','stocky','tall','short','petite','big','elder'];
+const BUILD_POOL_F=['normal','normal','slim','petite','petite','short','tall','elder']; // nữ: nhỏ nhắn, mảnh nhiều hơn (dễ thương)
 const FIG_PX=PX/2, FIG_W=24, FIG_HALF=FIG_W/2; // cỡ một ô của nhân vật; bề rộng lưới người (ô)
 const SELOUT='#140c0a', SELOUT_K=.68; // viền: trộn màu vùng bên trong với gần đen
 const HAT_ODDS=5, BEARD_ODDS=3; // 1/5 người đội mũ, 1/3 nam để râu
@@ -33,15 +35,15 @@ const pick=(arr,n)=>arr[n%arr.length];
 // Ngoại hình cố định theo ID: nam/nữ, dáng, kiểu tóc, màu tóc, da, quần hay váy, giày, mũ, râu, phụ kiện
 function look(id){
  const h=k=>mixH((hashN(id)+Math.imul(k,0x9e3779b9))>>>0),fem=h(1)%2===0,style=pick(fem?HAIR_F:HAIR_M,h(2));
- const build=pick(BUILD_POOL,h(15)),grey=BUILDS[build].grey,hats=Object.keys(HATS).filter(k=>!(HATS[k].no||[]).includes(style));
+ const build=pick(fem?BUILD_POOL_F:BUILD_POOL,h(15)),grey=BUILDS[build].grey,hats=Object.keys(HATS).filter(k=>!(HATS[k].no||[]).includes(style));
  return{key:id,fem,style,build,hair:grey?pick(GREY_HAIR,h(3)):pick(HAIR,h(3)),skin:pick(SKIN,h(4)),pants:pick(PANTS,h(5)),
-  shoe:pick(SHOES,h(6)),acc:pick(ACCENT,h(7)),second:pick(SECOND,h(16)),skirt:fem&&h(8)%5<2,glasses:h(9)%(grey?2:4)===0,
+  shoe:pick(SHOES,h(6)),acc:pick(ACCENT,h(7)),second:pick(SECOND,h(16)),iris:pick(IRIS,h(19)),skirt:fem&&h(8)%5<2,glasses:h(9)%(grey?2:fem?6:4)===0,
   beard:fem||h(10)%BEARD_ODDS?'':pick(BEARD_POOL,h(17)),earring:fem&&h(11)%5<2,clip:fem&&!BIG_HAIR.includes(style)&&h(12)%4===0,
   hat:hats.length&&h(13)%HAT_ODDS===0?pick(hats,h(18)):'',variant:h(14)};
 }
 // Ngoại hình viết tay (bàn của bạn, quản đốc) chỉ cần nêu phần khác mặc định
 const fullLook=L=>Object.assign({key:'',fem:false,style:'short',build:'normal',hair:HAIR[0],skin:SKIN[1],pants:PANTS[0],shoe:SHOES[0],
- acc:ACCENT[0],second:SECOND[0],skirt:false,glasses:false,beard:'',earring:false,clip:false,hat:'',variant:0},L);
+ acc:ACCENT[0],second:SECOND[0],iris:IRIS[0],skirt:false,glasses:false,beard:'',earring:false,clip:false,hat:'',variant:0},L);
 const OWNER_LOOK={key:'owner',style:'short',hair:'#2d2d3a',skin:'#f5cfa6',glasses:true,shoe:'#2b2118'};
 
 // Trang phục theo vai (WEAR_BY_ROLE ở 02-style-wear.js); màu chính luôn là màu tính năng, trừ áo trắng (blouse) và áo cố định màu
@@ -53,12 +55,13 @@ function outfitOf(role,color,L){
 }
 function pplPal(L,o){
  const sk=L.skin,pl=L.skirt?sk:L.pants;
- return{s:sk,S:tint(sk,-.16),v:tint(sk,.3),k:mixC(sk,'#e0606a',.3),e:'#1a1218',w:'#ffffff',m:tint(sk,-.34),r:'#c0505a',
+ return{s:sk,S:tint(sk,-.16),v:tint(sk,.3),k:mixC(sk,'#e0606a',L.fem?.42:.3),e:'#1a1218',w:'#ffffff',A:L.iris,m:tint(sk,-.34),r:'#d0606a',
   h:L.hair,H:tint(L.hair,-.28),j:tint(L.hair,.3),K:tint(L.hair,-.5),
   c:o.c,C:tint(o.c,-.2),d:tint(o.c,.22),D:tint(o.c,-.38),i:o.i,I:tint(o.i,-.22),o:L.second,G:tint(L.second,-.24),J:tint(L.second,.22),
   x:'#f6f3ec',X:'#cfc8bb',M:'#9aa3b5',t:'#d64545',T:'#a83232',
   p:L.pants,P:tint(L.pants,-.25),l:pl,L:tint(pl,-.2),b:L.shoe,B:tint(L.shoe,.3),O:'#1d1612',
-  z:'#bfe3f5',u:'#d5d9e1',n:'#7a4a22',q:L.acc,Q:tint(L.acc,-.25),g:'#3b3340',y:'#2d2d3a',Y:'#4a4a5a',
+  // gọng kính nữ màu hồng đất: gọng đen dày đè lên mắt to trông như đeo mặt nạ
+  z:'#bfe3f5',u:'#d5d9e1',n:'#7a4a22',q:L.acc,Q:tint(L.acc,-.25),g:L.fem?'#a8606a':'#3b3340',y:'#2d2d3a',Y:'#4a4a5a',
   R:'#d64545',a:'#f2c14e',f:'#e86a8a',Z:'#3b2a20','1':'#2a3040','2':'#1a1d26','3':'#f2c14e'};
 }
 
@@ -74,9 +77,11 @@ const HEAD_GRID=['','',ctr('ssssssss'),ctr('ssssssssss'),...rep(3,ctr('sssssssss
  ctr('sssssssssssS'),ctr('sssssssssS'),ctr('sssssssS'),ctr('ssssSS'),ctr('SSSS')]; // cằm thon dần (hàng 10-13), cổ hàng 14
 const EAR_ROWS=[7,8,9], EAR_COLS=[5,18];
 const EYES_M=['','','','','','','','',ctr('we....ew'),ctr('.e....e.')];
-const EYES_F=['','','','','','','','',ctr('ewe....ewe'),ctr('.we....ew.')];
+// mắt nữ to hơn (2×3) cho dễ thương: mi trên cong ra ngoài (hàng 8), đốm sáng góc trên trái (hàng 9), tròng màu A (hàng 10)
+const EYES_F=['','','','','','','','',ctr('eee....eee'),ctr('.we....we.'),ctr('.AA....AA.')];
 const FACE_M=['','','','','','','',ctr('KK....KK'),'','',at(12,'S'),ctr('k......k'),ctr('mm')];
-const FACE_F=['','','','','','','',ctr('HH....HH'),'','',at(12,'S'),ctr('k......k'),ctr('rr')];
+// mặt nữ: lông mày mảnh, không vẽ mũi (mặt mềm hơn), má hồng 2 ô ngay dưới mắt, môi nhỏ
+const FACE_F=['','','','','','','',ctr('.H......H.'),'','','',ctr('kk......kk'),ctr('rr')];
 // tai nghe Master: quai kim loại sáng (quai tối thì trông như mũ bảo hiểm), hai chụp tai tối, cần mic tới miệng
 const ACC_HEADSET_B=[ctr('MMMMMMMM'),ctr('MM........MM'),ctr('M............M'),...rep(3,ctr('M..............M')),
  ctr('yy..............yy'),...rep(3,ctr('yY..............Yy')),ctr('yy..............yy')];
