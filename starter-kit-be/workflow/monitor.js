@@ -624,7 +624,9 @@ function uiVersion() {
     const jsDir = path.join(UI_DIR, 'js');
     const files = [path.join(UI_DIR, 'index.html'), path.join(UI_DIR, 'style.css')]
       .concat(fs.readdirSync(jsDir).filter(n => UI_JS_RE.test(n)).sort().map(n => path.join(jsDir, n)), __filename);
-    const h = crypto.createHash('sha1');
+    // mã phiên UI của tiến trình này cũng vào phép băm: monitor khởi động lại (watch.sh --restart, sập rồi bật lại) mà không
+    // file nào đổi thì v vẫn đổi, tab tải lại và nhận UI_TOKEN mới; không thì mọi nút ghi trả 403 tới khi F5
+    const h = crypto.createHash('sha1').update(UI_TOKEN + '\n');
     for (const f of files) { const st = fs.statSync(f); h.update(path.relative(__dirname, f) + ':' + st.mtimeMs + ':' + st.size + '\n'); }
     uiVer.v = h.digest('hex').slice(0, UI_VERSION_LEN);
     uiVer.err = '';

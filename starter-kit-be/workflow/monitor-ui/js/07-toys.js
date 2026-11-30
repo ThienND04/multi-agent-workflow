@@ -161,7 +161,8 @@ function toyThiefPlace(){const th=TOY.thief;if(th)th.face.setAttribute('transfor
 // Cúi xuống ngay (bị đuổi hay chó sủa). count: tính vào biển đếm
 function toyThiefDuck(text,count){
  const th=TOY.thief;if(!th||th.phase==='down')return;
- th.phase='down';th.t=0;
+ // nhớ đang trồi tới bậc nào: bị đuổi lúc mới trồi nửa chừng thì thụt xuống từ đó, không nhảy vọt lên bậc cao nhất trước
+ th.phase='down';th.t=0;th.from=th.step||0;
  if(count)toyShooAdd();
  wgSay(WG_AT.window.x+WG_AT.window.w/2,WG_AT.window.y,text);
  if(S)build()}
@@ -180,17 +181,20 @@ function toyThiefFrame(dt,d){
  else if(th.phase==='hold'){
   // chó thức thì sủa một lần rồi mặt cúi xuống; chó ngủ thì mặt cứ thò, hết giờ mới rút
   if(!th.barked&&th.t>=TOY_BARK_AFTER_MS&&toyDogAwake(d)){th.barked=true;say(d,'Gâu!',14);toyThiefDuck(TOY_THIEF_OUCH,true);return}
-  if(th.t>=th.hold){th.phase='down';th.t=0}}
+  if(th.t>=th.hold){th.phase='down';th.t=0;th.from=TOY_UP_STEPS}}
  else{
-  th.step=Math.max(0,TOY_UP_STEPS-Math.floor(th.t/TOY_DOWN_STEP_MS)-1);
-  if(th.t>=TOY_UP_STEPS*TOY_DOWN_STEP_MS){toyThiefEnd();return}}
+  const from=th.from==null?TOY_UP_STEPS:th.from;
+  th.step=Math.max(0,Math.min(from,TOY_UP_STEPS)-Math.floor(th.t/TOY_DOWN_STEP_MS)-1);
+  if(th.t>=from*TOY_DOWN_STEP_MS){toyThiefEnd();return}}
  toyThiefPlace()}
 // Biển đếm dưới đồng hồ (chỉ hiện khi hôm nay đã đuổi được lần nào)
-const TOY_SIGN={w:38,h:11,dy:3};
+// biển treo sát dưới đồng hồ, đáy ở y=62 (CLOCK_Y+CLOCK_R+dy+h): bong bóng trạng thái của người ở cây nước bắt đầu từ
+// COOLER_Y-18 = 62, biển cao hơn thì đè lên bong bóng của người thứ 4, 5 (x 246-290)
+const TOY_SIGN={w:38,h:9,dy:1};
 function toySign(n){
  if(n<1)return '';
  const x=CLOCK_X-TOY_SIGN.w/2,y=CLOCK_Y+CLOCK_R+TOY_SIGN.dy;
- return R(CLOCK_X-1,y-2,PX,2,PAL.wood0)+RR(x,y,TOY_SIGN.w,TOY_SIGN.h,PX,PAL.parch,K(.8))+R(x+PX,y+PX,TOY_SIGN.w-2*PX,PX,tint(PAL.parch,.4))+T(CLOCK_X,y+8,6.5,PAL.ink,'TRỘM ×'+n)}
+ return R(CLOCK_X-1,y-2,PX,2,PAL.wood0)+RR(x,y,TOY_SIGN.w,TOY_SIGN.h,PX,PAL.parch,K(.8))+R(x+PX,y+PX,TOY_SIGN.w-2*PX,PX,tint(PAL.parch,.4))+T(CLOCK_X,y+7,6,PAL.ink,'TRỘM ×'+n)}
 
 /* ----- vùng bấm và vòng lặp ----- */
 function toysBuild(){

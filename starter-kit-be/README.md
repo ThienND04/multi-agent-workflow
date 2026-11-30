@@ -58,7 +58,7 @@ Không có biến nào mở được hàng rào: agent gặp chặn thì dừng 
 ## watch.sh theo dõi nhánh giao hàng
 
 - `watch.sh` tự `git fetch` mỗi 10 phút (`--fetch <phút>`, `0` là tắt), để biết MR nào đã vào nhánh chính. Master không tự fetch theo lịch: nhiều phiên cùng fetch trên Windows dễ va nhau.
-- `sh workflow/watch.sh --lint` báo nhánh giao hàng còn giữ ở máy (`<MR_PREFIX>…`, `DELIVERY=mr`) đã merge vào nhánh chính, kể cả MR gộp kiểu squash: dòng "đã merge … Master dọn worktree và xoá nhánh". Master thấy thì dọn (`workflow/roles/master-delivery.md`, "Dọn dấu vết").
+- `sh workflow/watch.sh --lint` báo nhánh giao hàng còn giữ ở máy (`<MR_PREFIX>…`, `DELIVERY=mr`) đã merge vào nhánh chính, kể cả MR gộp kiểu squash: dòng "đã merge … Master dọn worktree và xoá nhánh". Master thấy thì dọn (`workflow/roles/master-delivery.md`, "Dọn dấu vết"). Giới hạn: squash chỉ nhận ra khi nhánh chính chưa sửa tiếp đúng các dòng đó; MR fast-forward không nhận ra.
 - **Việc treo** (tuỳ chọn) trong `SPEC.md`: mục `## Việc treo`, mỗi dòng `- chờ <nhánh>: <việc>` (nhà chung: `- chờ <repo>:<nhánh>: <việc>`). `--lint` báo khi nhánh đó đã merge: Master làm việc đó rồi xoá dòng.
 - Monitor hiện **WATCH CHẬM** khi một vòng quét lâu hơn 2 chu kỳ: `watch.sh` vẫn chạy, chỉ chậm (máy bận, Git Bash), không cần `--restart`. `WATCH LỖI` mới là `watch.sh` đã dừng.
 

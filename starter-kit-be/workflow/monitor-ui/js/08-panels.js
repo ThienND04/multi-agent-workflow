@@ -97,7 +97,10 @@ function applyScope(){
  S.features=S._all.filter(scopeOk);
 }
 document.addEventListener('change',e=>{
- if(e.target&&e.target.id==='fScope'){SCOPE=e.target.value;try{localStorage.setItem('monitor.scope',SCOPE)}catch{}KEY_FILES='';KEY_NEED='';render()}
+ // chọn lại bộ lọc thì ghi luôn vào URL: trang tự tải lại (giao diện monitor đổi) giữ ?scope= nên không được quay về lựa chọn cũ
+ if(e.target&&e.target.id==='fScope'){SCOPE=e.target.value;try{localStorage.setItem('monitor.scope',SCOPE)}catch{}
+  try{const u=new URL(location.href);if(SCOPE)u.searchParams.set('scope',SCOPE);else u.searchParams.delete('scope');history.replaceState(history.state,'',u)}catch{}
+  KEY_FILES='';KEY_NEED='';render()}
 });
 function render(){
  renderScope();
@@ -188,6 +191,8 @@ function closeDetail(){
 // Esc đóng bảng đang có tiêu điểm (chi tiết hay chú thích); tiêu điểm ở ngoài cả hai thì đóng chú thích trước, rồi chi tiết
 document.addEventListener('keydown',e=>{
  if(e.key!=='Escape')return;
+ // đang có pháo hoa ăn mừng: Esc lần này chỉ để tắt nó (partyKey ở 05-fun.js), không đóng bảng đang đọc
+ if(PARTY_LABEL)return;
  const ae=document.activeElement;
  if(openId&&$('#detail').contains(ae))closeDetail();
  else if(!$('#help').hidden)setHelpOpen(false,true);

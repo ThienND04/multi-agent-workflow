@@ -131,6 +131,26 @@ test('mọi nơi: chặn mọi git push và send-pack, kể cả -C, tiền tố
   assert.match(decide({ command: 'cmd /c "git push"', cwd: root }) || '', MSG_PUSH);
 });
 
+// Hồi quy review: thông điệp commit kiểu here-doc trong $( … ) có dấu nháy lẻ ("don't") từng làm bộ tách nuốt luôn
+// phần `&& git push` phía sau (lọt hook); git submodule foreach 'git push' từng lọt vì chỉ xét chữ git đầu tiên
+test('here-doc có nháy lẻ, submodule foreach: git push phía sau vẫn bị chặn; chữ trong thông điệp thì không', t => {
+  const { root } = makeProject(t);
+  for (const command of [
+    "git commit -m \"$(cat <<'EOF'\ndon't do it\nEOF\n)\" && git push",
+    "git commit -m \"$(cat <<'EOF'\nsay \"hi\nEOF\n)\" && git push origin feat/x",
+    "git commit -m \"$(cat <<'EOF'\nit's fine\nEOF\n)\" && OWNER_PUSH=1 git push",
+    "git submodule foreach 'git push'", 'git submodule foreach --recursive git push origin main',
+  ]) {
+    assert.ok(decide({ command, cwd: root }), command);
+  }
+  for (const command of [
+    "git commit -m \"$(cat <<'EOF'\ndon't git push here, just commit\nEOF\n)\"",
+    'git commit -m "note: do not git push yet"', 'git config push.default simple', 'git log --oneline origin/main..HEAD',
+  ]) {
+    assert.equal(decide({ command, cwd: root }), null, command);
+  }
+});
+
 test('OWNER_PUSH: chặn mọi cách đặt biến, cho qua chữ OWNER_PUSH trong thông điệp commit, here-doc, mẫu tìm kiếm', t => {
   const { root } = makeProject(t);
   const d = (command, shell) => decide({ command, cwd: root, shell });

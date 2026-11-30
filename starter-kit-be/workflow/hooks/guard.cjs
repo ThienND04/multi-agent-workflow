@@ -81,7 +81,25 @@ function parseInput(input) {
 // đường dẫn Windows (C:\repo\api) không mất dấu \.
 const ESCAPABLE = ' \t\r\n"\'\\$`;&|()<>#*?[]{}~!';
 
-// Vị trí dấu ) đóng của $( … ), start là ngay sau "$(": đếm ngoặc, bỏ qua ngoặc nằm trong dấu nháy.
+// Vị trí sau thân here-doc mở tại s[j] ('<<'): bỏ qua dòng mở, rồi các dòng tới dòng kết (dấu kết, có - thì cho phép tab đầu
+// dòng). Thân here-doc là chữ thường: dấu nháy, ngoặc trong đó không được tính (thông điệp commit "don't" không mở nháy).
+const HEREDOC_OPEN = /^<<(-?)[ \t]*(['"]?)([A-Za-z_][\w.-]*)\2/;
+function skipHeredocBody(s, j) {
+  const m = HEREDOC_OPEN.exec(s.slice(j));
+  if (!m) return -1;
+  const tabs = m[1] === '-', delim = m[3];
+  let k = s.indexOf('\n', j);
+  while (k >= 0 && k < s.length) {
+    const end = s.indexOf('\n', k + 1), line = s.slice(k + 1, end < 0 ? s.length : end);
+    if ((tabs ? line.replace(/^\t+/, '') : line) === delim) return end < 0 ? s.length : end;
+    k = end;
+  }
+  return s.length;
+}
+
+// Vị trí dấu ) đóng của $( … ), start là ngay sau "$(": đếm ngoặc, bỏ qua ngoặc nằm trong dấu nháy và thân here-doc.
+// Không tìm thấy (nháy lẻ trong chữ, cú pháp lạ) thì đếm lại chỉ bằng ngoặc: thà tách hơi sai còn hơn nuốt cả phần
+// sau ) vào chuỗi rồi để lọt `&& git push` (kiểu thông điệp commit bằng here-doc trong $( … )).
 function closingParen(s, start) {
   let depth = 1;
   let quote = '';
@@ -90,12 +108,51 @@ function closingParen(s, start) {
     if (quote) {
       if (c === quote) quote = '';
       else if (c === '\\' && quote === '"') j++;
+    } else if (c === '<' && s[j + 1] === '<') {
+      const after = skipHeredocBody(s, j);
+      if (after > j) j = after;
+      else j++;
     } else if (c === "'" || c === '"') quote = c;
     else if (c === '\\') j++;
     else if (c === '(') depth++;
     else if (c === ')' && --depth === 0) return j;
   }
+  depth = 1;
+  for (let j = start; j < s.length; j++) {
+    if (s[j] === '(') depth++;
+    else if (s[j] === ')' && --depth === 0) return j;
+  }
   return s.length;
+}
+
+// Lớp chặn dự phòng: bỏ thân here-doc và mọi chuỗi trong nháy, rồi dò bằng biểu thức những thứ không bao giờ được lọt
+// (git push, git submodule foreach … git push, lệnh đặt OWNER_PUSH). Bộ tách lệnh ở trên có lỗi hay bị cú pháp lạ đánh lừa
+// thì lớp này vẫn bắt được; chữ trong thông điệp commit (đã nằm trong nháy hay here-doc) không bị bắt nhầm.
+function stripHeredocs(s) {
+  let out = '', j = 0;
+  while (j < s.length) {
+    if (s[j] === '<' && s[j + 1] === '<' && HEREDOC_OPEN.test(s.slice(j))) {
+      const lineEnd = s.indexOf('\n', j), after = skipHeredocBody(s, j);
+      out += s.slice(j, lineEnd < 0 ? s.length : lineEnd) + '\n';
+      j = after < 0 ? s.length : after;
+      continue;
+    }
+    out += s[j++];
+  }
+  return out;
+}
+const stripQuoted = s => s.replace(/'[^']*'/g, "''").replace(/"(?:\\.|[^"\\])*"/g, '""');
+// chú thích shell: # đầu từ tới hết dòng (git status # rồi git push sau: không phải lệnh push)
+const stripComments = s => s.replace(/(^|[\s;&|])#[^\n]*/g, '$1');
+const BACKSTOP_PUSH = /(?:^|[\s;&|(`{])(?:\S*[\\/])?git(?:\.exe)?(?:\s+(?:-C|-c|--git-dir|--work-tree|--namespace|--config-env)\s+\S+|\s+-\S+)*\s+(?:push|send-pack)\b/i;
+const BACKSTOP_FOREACH = /(?:^|[\s;&|(`{])(?:\S*[\\/])?git(?:\.exe)?\b[^;&|\n]*\bforeach\b[^;&|\n]*\bgit(?:\.exe)?\b[^;&|\n]*\bpush\b/i;
+const BACKSTOP_OWNER = /(?:^|[\s;&|(`{])(?:(?:export|env|declare|typeset|local|readonly)\s+(?:-\S+\s+)*)?OWNER_PUSH\s*=|\$env:OWNER_PUSH\s*=/i;
+// foreach dò trên chuỗi còn nháy: lệnh con của `git submodule foreach 'git push'` nằm trong nháy
+function checkBackstop(command) {
+  const noDoc = stripHeredocs(command), s = stripComments(stripQuoted(noDoc));
+  if (BACKSTOP_OWNER.test(s)) return 'Không tự đặt OWNER_PUSH: chỉ Đại ca push. Đưa Đại ca lệnh `OWNER_PUSH=1 git push -u <remote> <nhánh>` để Đại ca tự chạy.';
+  if (BACKSTOP_PUSH.test(s) || BACKSTOP_FOREACH.test(stripComments(noDoc))) return 'Agent không được git push (kể cả trong lệnh ghép, submodule foreach). Đưa Đại ca lệnh `OWNER_PUSH=1 git push -u <remote> <nhánh>` để Đại ca tự chạy.';
+  return null;
 }
 
 // Vị trí dấu ` đóng, start là ngay sau dấu ` mở.
@@ -545,7 +602,7 @@ function decide({ command, cwd, projectDir, shell }) {
   if (!project) return null;
   const units = analyze(command, base, shell === 'powershell');
   const calls = units.map(gitCallOf).filter(Boolean);
-  return checkOwnerPush(units, command) || checkPush(calls) || checkHooksPath(calls, command) ||
+  return checkOwnerPush(units, command) || checkPush(calls) || checkBackstop(command) || checkHooksPath(calls, command) ||
     checkHookFiles(units) || checkNoVerify(calls) ||
     (project.mode === 'home' ? checkHomeRoots(calls, project) : null);
 }

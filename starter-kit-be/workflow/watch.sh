@@ -952,25 +952,30 @@ fetch_if_due() {
   LAST_FETCH=$_fid_now
   # Đọc hết danh sách repo trước khi chạy git, không lặp `... | while read` (git có thể nuốt phần còn lại của stdin)
   if [ "$HOME_MODE" = 1 ]; then _fid_repos=$(repo_names 2>/dev/null); else _fid_repos=.; fi
+  # nhịp tim trước mỗi lần fetch (không chỉ sau): fetch chậm không làm monitor tưởng watch.sh đã chết
   for _fid_repo in $_fid_repos; do
-    fetch_repo "$_fid_repo"
     beat
+    fetch_repo "$_fid_repo"
   done
+  beat
 }
 
 # fetch_repo <repo>: `git fetch --quiet --prune origin` ở repo ("." là gốc dự án), không bao giờ chờ người nhập: không hỏi
 # mật khẩu (GIT_TERMINAL_PROMPT, GCM_INTERACTIVE của Git Credential Manager), ssh không hỏi gì (BatchMode; Đại ca đã có
 # lệnh ssh riêng qua GIT_SSH_COMMAND, GIT_SSH hay core.sshCommand thì giữ nguyên, kẻo mất khoá riêng), quá 120 giây thì
-# dừng (khi máy có lệnh timeout). Các biến chỉ đặt cho riêng lệnh fetch này.
+# dừng (khi máy có lệnh timeout). Máy không có timeout (macOS) vẫn không treo mãi: ssh tự bỏ khi không nối được hay mất
+# tín hiệu (ConnectTimeout, ServerAlive*), https bỏ khi chậm dưới 1 KB/s quá 30 giây (http.lowSpeed*). Các biến chỉ đặt
+# cho riêng lệnh fetch này.
+FETCH_SSH='ssh -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=10 -o ServerAliveCountMax=3'
 fetch_repo() {
   if [ "$1" = . ]; then _fr_dir=$ROOT; _fr_label=""; else _fr_dir="$ROOT/$1"; _fr_label="$1: "; fi
   git -C "$_fr_dir" remote get-url origin >/dev/null 2>&1 || return 0
   set -- GIT_TERMINAL_PROMPT=0 GCM_INTERACTIVE=never
   if [ -z "${GIT_SSH_COMMAND:-}" ] && [ -z "${GIT_SSH:-}" ] && ! git -C "$_fr_dir" config core.sshCommand >/dev/null 2>&1; then
-    set -- "$@" "GIT_SSH_COMMAND=ssh -o BatchMode=yes"
+    set -- "$@" "GIT_SSH_COMMAND=$FETCH_SSH"
   fi
   [ "$HAS_TIMEOUT" = 1 ] && set -- "$@" timeout 120
-  _fr_out=$(env "$@" git -C "$_fr_dir" fetch --quiet --prune origin 2>&1 < /dev/null)
+  _fr_out=$(env "$@" git -C "$_fr_dir" -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 fetch --quiet --prune origin 2>&1 < /dev/null)
   _fr_code=$?
   [ "$_fr_code" = 0 ] && return 0
   if [ "$_fr_code" = 124 ] && [ "$HAS_TIMEOUT" = 1 ]; then _fr_why="quá 120 giây"
