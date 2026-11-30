@@ -19,6 +19,7 @@ Lấy cảm hứng từ **thể loại**, không chép game nào: không dùng n
 | `workflow/monitor-ui/js/03-office.js` | Dựng văn phòng: dãy bàn, tiêu đề khối, bảng trắng |
 | `workflow/monitor-ui/js/04-pets.js`, `07-play.js` | Chó, mèo, chuột, bóng, máy bay giấy |
 | `workflow/monitor-ui/js/05-fun.js`, `06-foreman.js` | Hoạt hình vui, quản đốc |
+| `workflow/monitor-ui/js/07-widgets.js`, `07-toys.js` | Đồ vật bấm cho vui (cửa sổ đổi trời, đèn tường, chậu cây, poster tên lửa, máy cà phê, máy bán nước), bát ăn, phô mai, cuộn len, tên trộm thò đầu. Vùng bấm dựng bằng `clk()` (07-things.js) ở lớp cuối của `#office` sau mỗi lần vẽ (`funAddon.build`), đăng ký việc vào `THING_ACTS`; vị trí chép từ nơi vẽ đồ vật nên đổi bố cục thì sửa bảng `WG_AT`, `TOY_*` |
 | `workflow/monitor.js` | Máy chủ. **Không** đặt CSS hay mã vẽ ở đây |
 
 Máy chủ đọc lại các file mỗi lần phục vụ: sửa xong chỉ cần tải lại trang, không khởi động lại monitor.

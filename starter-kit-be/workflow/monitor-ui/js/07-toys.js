@@ -113,6 +113,7 @@ const toyYarnArt=()=>memoSprite('toy|yarn',()=>spriteSvg([fpart(TOY_YARN,0)],TOY
 const TOY_YARN_EVERY_MS=15000,TOY_YARN_CHANCE=.4,TOY_YARN_MS=6000,TOY_YARN_DX=14,TOY_YARN_STEP_MS=150,TOY_YARN_ROLL=[0,2,4,2,0,-2,-4,-2];
 const TOY_YARN_W=7,TOY_YARN_H=6;
 function toyYarnStart(c){
+ if(TOY.yarn)return;
  const g=document.createElementNS(SVGNS,'g');g.innerHTML=toyYarnArt();petLayer('under').appendChild(g);
  TOY.yarn={g,t:0};c.wait=Math.max(c.wait,Math.ceil(TOY_YARN_MS/PET_TICK_MS)+20);say(c,'Meo~ 🧶',24)}
 function toyYarnEnd(c){

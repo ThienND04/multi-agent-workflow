@@ -5,7 +5,8 @@
   clk(act,key,x,y,w,h,label,inner)  một đồ vật bấm được: act 'clock' | 'board', key (dir của tính năng, '' nếu không cần),
                                     vùng bấm (x,y,w,h), nhãn cho trình đọc màn hình và rê chuột, inner: hình vẽ kèm (nếu có)
   findObj(root,act,key)             tìm lại đồ vật sau khi vẽ lại (build() trả tiêu điểm bàn phím)
-  objAct(act,key)                   việc khi bấm: đồng hồ nói watch.sh quét lúc nào, bảng trắng mở file của tính năng
+  objAct(act,key)                   việc khi bấm: đồng hồ nói watch.sh quét lúc nào, bảng trắng mở file của tính năng; các đồ vật
+                                    bấm cho vui (07-widgets.js, 07-toys.js) đăng ký việc của mình vào THING_ACTS[act]
   openFeature(dir)                  mở danh sách file của tính năng dir ở khu "File của từng tính năng", cuộn tới và nháy
                                     sáng; phát sự kiện 'monitor:open-feature' ({detail:{dir}}) trên document trước, cho phần
                                     nào muốn tự xử lý (khu đó do 08-panels.js dựng) */

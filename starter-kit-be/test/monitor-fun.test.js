@@ -181,3 +181,37 @@ test('đèn tường tắt không đụng lớp tối "watch.sh ngừng": chỉ 
   // lớp tối toàn cảnh của build() (watch.sh ngừng) không phải path glow nên không bị đụng: mã wgLampSync không nhắc tới nó
   assert.doesNotMatch(fs.readFileSync(path.join(UI_JS_DIR, '07-widgets.js'), 'utf8').split('function wgLampSync')[1].split('function wgLampAct')[0], /rgba\(10,10,30/);
 });
+
+test('biển đếm: toyShooAdd ghi vào localStorage theo ngày, đọc lại được; dữ liệu của ngày khác không tính', () => {
+  const store = {};
+  const run = loadUi('', store);
+  run('toyShooAdd();toyShooAdd()');
+  assert.equal(run('toyShooToday()'), 2);
+  assert.equal(JSON.parse(store['monitor.thiefShoo']).n, 2);
+  assert.equal(JSON.parse(store['monitor.thiefShoo']).d, run('toyDayKey(new Date())'));
+  store['monitor.thiefShoo'] = JSON.stringify({ d: '2020-01-01', n: 9 });
+  assert.equal(run('toyShooToday()'), 0, 'qua ngày thì về 0');
+  run('toyShooAdd()');
+  assert.equal(run('toyShooToday()'), 1);
+});
+
+test('chó ăn ở bát: toeat → eat, hạt vơi từng bậc tới hết, rồi đi dạo lại; dogPlay giao việc cho toyDogEat', () => {
+  const run = loadUi();
+  // k: nhịp 50ms. Chó đã ở bát (đường trống): vào eat, mặt quay phải, rồi hạt vơi dần theo thời gian ăn còn lại
+  run("var d={mode:'toeat',path:[],dir:-1,wait:0,say:'',sayT:0};TOY.kibble=3;TOY.eating=true;toyDogEat(d,1)");
+  assert.equal(run('d.mode'), 'eat');
+  assert.equal(run('d.dir'), 1);
+  assert.equal(run('d.wait'), run('TOY_EAT_TICKS'));
+  assert.equal(run('d.say'), 'Măm măm…');
+  const levels = [];
+  for (let i = 0; i < 200 && run('d.mode') === 'eat'; i++) { run('toyDogEat(d,1)'); levels.push(run('TOY.kibble')); }
+  assert.equal(run('d.mode'), 'roam', 'ăn xong thì đi dạo lại');
+  assert.equal(run('TOY.kibble'), 0);
+  assert.equal(run('TOY.eating'), false);
+  assert.ok(levels.includes(2) && levels.includes(1), 'hạt vơi qua từng mức: ' + [...new Set(levels)]);
+  assert.deepEqual([...levels].sort((a, b) => b - a), levels, 'mức hạt chỉ giảm');
+  // dogPlay (07-play.js) giao việc cho toyDogEat với hai chế độ mới, các chế độ cũ chạy như trước
+  assert.match(fs.readFileSync(path.join(UI_JS_DIR, '07-play.js'), 'utf8'), /d\.mode==='toeat'\|\|d\.mode==='eat'\)return toyDogEat\(d,k\)/);
+  assert.equal(run("dogPlay({mode:'present',wait:1,pet:0},1)"), true);
+  assert.equal(run("dogPlay({mode:'roam',wait:1,pet:0},1)"), false);
+});
