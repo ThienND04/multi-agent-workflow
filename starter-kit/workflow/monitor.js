@@ -79,9 +79,10 @@ function demoSetup() {
   const scene = step => {
     clear();
     put('agents.txt', [
-      'master-01 master manual phiên chat chính', 'master-02 master manual phiên chat song song', 'master-03 master manual phiên chat thứ ba',
+      'master-01 master manual phiên chat chính', 'master-02 master manual phiên chat song song',
+      'master-03 master manual phiên chat thứ ba', 'master-04 master manual phiên chat thứ tư',
       'coder-01 coder subagent coder', 'coder-02 coder subagent coder', 'coder-03 coder auto claude -p --model sonnet',
-      'coder-04 coder subagent coder-pro', 'coder-05 coder subagent coder', 'coder-06 coder subagent coder',
+      'coder-04 coder subagent coder-pro', 'coder-05 coder subagent coder',
       'tester-01 tester subagent tester', 'tester-02 tester window agy -i', 'tester-03 tester manual Antigravity'].join('\n') + '\n');
     const t = Math.floor(Date.now() / 1000);
     put('.run/watch.beat', (step === 3 ? t - 900 : t) + ' 30 1\n');
@@ -96,7 +97,8 @@ function demoSetup() {
     task(f1, 'T-01', 'Gửi mã OTP', 'in_progress', 'coder-01', 'coder-01', 'tester-01');
     task(f1, 'T-02', 'Màn hình nhập mã', 'ready', 'coder-02', 'coder-02', 'tester-01');
     task(f1, 'T-03', 'Giới hạn số lần thử', 'ready', 'coder-03', 'coder-03', 'tester-01');
-    task(f1, 'T-04', 'Hết hạn mã', 'in_test', 'tester-01', 'coder-01', 'tester-01');
+    // cảnh 2: T-04 kiểm tra đạt (dãy F-101 reo, pháo giấy); F-102 xong (pháo hoa toàn màn hình)
+    task(f1, 'T-04', 'Hết hạn mã', step === 2 ? 'verified' : 'in_test', step === 2 ? 'none' : 'tester-01', 'coder-01', 'tester-01');
     put('.run/coder-01.sub', 'F-101 T-01\n');
     put('logs/20261117-090000-coder-03.log', '[đang chạy]\n'); put('.run/coder-03.pid', '1\n'); put('.run/coder-03.job', 'F-101 T-03\n');
     // F-102: làn nhanh, chờ bạn nghiệm thu; cảnh 2: xong (pháo giấy)
@@ -116,9 +118,12 @@ function demoSetup() {
     put(f4 + '/questions/D-01.md', doc({ id: 'D-01', title: 'Gửi lại khi thiết bị offline?', from: 'coder-02', to: 'master-02', status: 'open', task: 'T-02' }));
     put(f4 + '/bugs/B-01.md', doc({ id: 'B-01', title: 'Thiếu tiêu đề', task: 'T-03', from: 'tester-02', to: 'coder-04', status: 'open', kind: 'bug' }));
     put('.run/tester-01.sub', 'F-104 T-02\n');
+    // master-03 làm trực tiếp (không có thư mục tính năng), đang chờ bạn duyệt MR: ngồi dãy "Làm trực tiếp";
+    // master-04 ghi "Chờ bạn" nhưng nhánh đã vào nhánh chính: coi là xong, ngồi phòng chờ
+    put('.run/master-03.now', 'Chờ bạn: duyệt MR fix/vod-paging (làn trực tiếp)\n');
+    put('.run/master-04.now', 'Chờ bạn: feat/media-thumb đã push, chờ MR\n');
+    put('.run/merged.txt', 'now master-04 feat/media-thumb\n');
     put('.run/master-02.now', step === 2 ? 'Đang trả lời câu hỏi D-01 (F-104)\n' : 'Chờ bạn: nghiệm thu F-102\n');
-    // master-03: làn trực tiếp, không có file nào trong workflow/, chỉ có dòng .now; cảnh 4: chờ bạn xem lại
-    put('.run/master-03.now', step === 4 ? 'Chờ bạn: xem lại nút Lưu\n' : 'Sửa nút Lưu ở trang hồ sơ (làn trực tiếp)\n');
     // cảnh 1: coder-05 được giao việc ở F-101, đi từ cây nước vào bàn
     if (step === 1 || step === 2) { task(f1, 'T-05', 'Ghi log đăng nhập', 'in_progress', 'coder-05', 'coder-05', 'tester-01'); put('.run/coder-05.sub', 'F-101 T-05\n'); }
   };
@@ -157,9 +162,11 @@ function readFeatures() {
     const specText = read(path.join(fd, 'SPEC.md'));
     const s = frontmatter(specText);
     const items = [];
+    // at: lần sửa file cuối (ms), để monitor tính "chờ bạn đã bao lâu"
+    const mtimeOf = rel => { try { return fs.statSync(path.join(fd, rel)).mtimeMs; } catch { return 0; } };
     const add = (rel, m, kind, text) => items.push({
       path: dir + '/' + rel, file: rel, kind, id: m.id || rel, title: m.title || '', status: m.status || '',
-      to: m.to || 'none', assignee: m.assignee || '', tester: m.tester || '', from: m.from || '',
+      to: m.to || 'none', assignee: m.assignee || '', tester: m.tester || '', from: m.from || '', at: mtimeOf(rel),
       // Chỉ kèm nội dung khi file đang chờ chủ dự án
       sections: m.to !== 'owner' ? [] : kind === 'spec' ? sections(text, /cách thử|báo cáo/i) : [{ title: 'Nội dung', text: bodyOf(text) }],
     });
@@ -191,8 +198,11 @@ function readMasters() {
 function readWatch() {
   const b = read(path.join(RUNDIR, 'watch.beat')).trim().split(/\s+/);
   if (b[0]) {
-    const at = Number(b[0]) * 1000, iv = Number(b[1]) || 30;
-    return { state: Date.now() - at < (iv * 3 + 30) * 1000 ? 'running' : 'dead', at };
+    // b[3]: số giây vòng quét trước (watch.sh bản mới). Vòng quét chậm thì nới ngưỡng theo đó, kẻo báo nhầm "đã chết"
+    // trong khi watch.sh vẫn đang quét dở
+    const at = Number(b[0]) * 1000, iv = Number(b[1]) || 30, tick = Number(b[3]) || 0;
+    const limit = Math.max(iv * 3, tick * 2) + 30;
+    return { state: Date.now() - at < limit * 1000 ? 'running' : 'dead', at, tick, slow: tick > iv * 2 };
   }
   const s = read(path.join(RUNDIR, 'watch.stopped')).trim();
   if (s) { const i = s.indexOf(' '); return { state: 'stopped', at: Number(i > 0 ? s.slice(0, i) : s) * 1000, reason: i > 0 ? s.slice(i + 1) : '' }; }
@@ -205,6 +215,13 @@ function state() {
   // (thật ra là chờ Master) hiện thành việc chờ chủ dự án
   const isMaster = new Set(agents.filter(a => a.role === 'master').map(a => a.id));
   const masters = readMasters().filter(m => isMaster.has(m.id));
+  // watch.sh ghi .run/merged.txt: "spec <F-NNN> <nhánh> <master>" / "now <master> <nhánh>" cho nhánh đã vào nhánh chính.
+  // Dòng "Chờ bạn" của Master nói về nhánh đã merge là dòng cũ: không tính là việc chờ chủ dự án nữa
+  const merged = read(path.join(W, '.run', 'merged.txt')).split(/\r?\n/).map(l => l.trim().split(/\s+/)).filter(p => p.length >= 3);
+  for (const m of masters) {
+    const hit = merged.find(p => p[0] === 'now' && p[1] === m.id);
+    if (hit) { m.merged = hit[2]; m.waitOwner = false; }
+  }
   const byId = Object.fromEntries(agents.map(a => [a.id, a]));
   for (const a of agents) {
     const lg = lastLog(a.id);
@@ -224,12 +241,15 @@ function state() {
     // Các tính năng agent đang chạy cho; rỗng là không biết (hiện "đang chạy" ở mọi dãy bàn như cũ)
     a.runIn = [...new Set(((a.sub || a.job).match(/F-\d+/g) || []))];
     const m = masters.find(x => x.id === a.id);
-    a.now = m ? m.text : ''; a.nowWait = !!(m && m.waitOwner); a.nowAt = m ? m.at : 0;
+    a.now = m ? m.text : ''; a.nowWait = !!(m && m.waitOwner);
+    // dòng .now nói về nhánh đã vào nhánh chính: việc đó xong rồi, dòng chỉ còn là dòng cũ
+    a.nowMerged = !!(m && m.merged);
     // Lịch sử các lần Master gọi subagent: .run/<id>.hist, mỗi dòng "<bắt đầu> <xong> <F-NNN> <T-xx> <kết quả>"
     a.hist = read(path.join(W, '.run', a.id + '.hist')).split(/\r?\n/).filter(l => l.trim()).slice(-6).reverse()
       .map(l => { const p = l.trim().split(/\s+/); return { start: p[0] || '', end: p[1] || '', what: p.slice(2).join(' ') }; });
   }
   const features = readFeatures();
+  for (const f of features) { const hit = merged.find(p => p[0] === 'spec' && p[1] === f.id); if (hit) f.merged = hit[2]; }
   const owner = [];
   const unknown = new Set();
   for (const f of features) {
@@ -247,7 +267,7 @@ function state() {
     for (const m of f.members) if (byId[m]) byId[m].features.push(f.id); else unknown.add(m);
   }
   return {
-    project: DEMO ? 'XEM THỬ (dữ liệu giả)' : path.basename(ROOT), now: new Date().toISOString(),
+    project: DEMO ? 'XEM THỬ (dữ liệu giả)' : path.basename(ROOT), now: new Date().toISOString(), demo: DEMO, v: PAGE_V,
     hasWorkflow: isDir(W), agents, features, owner, unknown: [...unknown], masters, watch: readWatch(),
     // Do watch.sh ghi mỗi lần quét (việc không ai cầm, status/to lệch, thiếu Nguồn:, chờ quá lâu)
     anomalies: read(path.join(W, '.run', 'lint.txt')).split(/\r?\n/).filter(Boolean).map(s => s.replace(/`/g, '')),
@@ -323,26 +343,25 @@ server.listen(port, '127.0.0.1', () => {
 const PAGE = String.raw`<!doctype html>
 <html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Văn phòng agent</title>
-<link rel="icon" href="data:,">
 <style>
 :root{--bg:#e9e1d0;--paper:#fbf4e4;--ink:#3b2a20;--fg:#2d241d;--fg2:#6b5c4e;--line:#cdbfa6;--accent:#2f63c4;
 --run:#1f7a4d;--runbg:#dff3e6;--wait:#9a5a00;--waitbg:#fdf0d2;--bad:#b23030;--badbg:#fbe3e0}
 @media (prefers-color-scheme:dark){:root{--bg:#1d1a17;--paper:#2a2520;--ink:#0e0c0a;--fg:#f2ebdf;--fg2:#bcae9c;--line:#4a4036;--accent:#8fb4ff;
 --run:#6bd79f;--runbg:#1d3a2b;--wait:#f2b44f;--waitbg:#3d2f16;--bad:#ff8f8f;--badbg:#3f2020}}
 *{box-sizing:border-box}
+html{overflow-anchor:none} /* tự giữ chỗ cuộn bằng keepScroll() */
 body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding:16px}
-main{max-width:1200px;margin:0 auto}
+main{margin:0 auto} /* rộng hết màn hình; văn phòng tự xếp thêm bàn, thêm phòng chờ theo độ rộng */
+.banner p,.ask,#needBox>.muted,.legend span{max-width:130ch} /* dòng chữ quá dài thì khó đọc */
 .pix{background:var(--paper);border:3px solid var(--ink);box-shadow:4px 4px 0 var(--ink);padding:12px 14px;margin-bottom:16px}
 header.pix{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center}
 h1{font:700 19px ui-monospace,Consolas,monospace;margin:0;letter-spacing:.02em}
 h2{font:700 12.5px ui-monospace,Consolas,monospace;text-transform:uppercase;letter-spacing:.06em;color:var(--fg2);margin:0 0 8px}
-.badges{display:flex;flex-wrap:wrap;gap:8px;margin-left:auto}
+.sp{flex:1}
 .badge{font:700 12px ui-monospace,Consolas,monospace;padding:3px 8px;border:2px solid var(--ink);background:var(--paper);white-space:nowrap}
 .badge.warn{background:var(--waitbg);color:var(--wait)}.badge.off{background:var(--badbg);color:var(--bad)}
-.stale main>section,.stale #detail{filter:grayscale(.8);opacity:.6}
-.banner{font:700 18px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
-.banner.owner{background:var(--badbg);color:var(--bad);border-color:var(--bad);box-shadow:4px 4px 0 var(--bad);font-size:20px;cursor:pointer}
-.banner details{margin:2px 0}.banner summary{font-size:14px}
+.banner{font:700 18px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;cursor:pointer}
+.banner.owner{background:var(--badbg);color:var(--bad);border-color:var(--bad);box-shadow:4px 4px 0 var(--bad);font-size:20px}
 .banner.flow{background:var(--runbg);color:var(--run);border-color:var(--run);box-shadow:4px 4px 0 var(--run)}
 .banner p{margin:2px 0}.banner .small{font-size:14px;font-weight:600}.banner .alert{color:var(--bad);font-size:15px}
 .need.on{background:var(--waitbg);border-color:var(--wait);box-shadow:4px 4px 0 var(--wait)}
@@ -352,34 +371,27 @@ h2{font:700 12.5px ui-monospace,Consolas,monospace;text-transform:uppercase;lett
 .ask p{margin:2px 0}.ask .say code{background:var(--paper);border:1px solid var(--line);padding:1px 6px;font-size:14px}
 .ask details{margin-top:6px}.ask pre{white-space:pre-wrap;font:13px/1.5 ui-monospace,Consolas,monospace;background:var(--paper);border:1px solid var(--line);padding:8px 10px;margin:4px 0 0;max-height:360px;overflow:auto}
 .muted{color:var(--fg2);font-size:13px;margin:0}
-#needBox:focus{outline:none}
 .scene{padding:6px;background:#2a211b}
-/* Văn phòng không co nhỏ hơn 900px (chữ trong cảnh còn đọc được): màn hẹp thì vuốt ngang trong khung này.
-   Bốn lớp cùng min-width nên người đi bộ, hoạt hình vui, chó mèo vẫn nằm đúng chỗ trên cảnh */
-.sceneScroll{position:relative;overflow-x:auto;-webkit-overflow-scrolling:touch}
-#office,#walk,#fun,#pets{min-width:900px}
 #office{display:block;width:100%;height:auto}
-#walk,#fun,#pets{position:absolute;left:0;top:0;width:100%;height:auto;pointer-events:none}
-#fun{user-select:none}
-.swipe{display:none;color:#e9dcc6;font-size:12px;padding:0 4px 4px;margin:0}
-@media (max-width:949px){.swipe{display:block}}
-#pets .crit{pointer-events:auto;cursor:pointer}#pets.dim,#walk.dim,#fun.dim{filter:brightness(.62)}#pets text,#fun text{font-family:ui-monospace,Consolas,monospace;font-weight:700}
-/* Chó mèo đang ở ngoài lối của chúng (ghé người ở cây nước, trèo lên bàn): không nhận chuột, cú bấm rơi xuống nhân vật bên dưới */
-#pets .crit.nohit{pointer-events:none}
-/* Hoạt hình vui: nhân vật đang ở lớp #fun (đi chơi, vươn vai, reo mừng) ẩn hình ở chỗ cũ; khung bấm (.sel) và biển tên
-   giữ nguyên nên vẫn bấm, Tab tới được đúng chỗ. Mắt chớp co theo chính nó, không theo tâm khung SVG */
-#office .ag.away .fig,#office .ag.away .sit{visibility:hidden}
-#fun .eyes{transform-box:fill-box}
-/* Nút "Hoạt hình vui": nền khung văn phòng tối ở cả hai chế độ màu nên dùng màu cố định như chú giải */
-.funbar{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;padding:6px 4px 2px;font-size:12px;color:#e9dcc6}
-.funbtn{font:700 12px ui-monospace,Consolas,monospace;min-height:36px;padding:4px 12px;border:2px solid #e9dcc6;background:transparent;color:#e9dcc6;cursor:pointer;box-shadow:2px 2px 0 #000}
-.funbtn[aria-pressed="true"]{background:#e9dcc6;color:#2a211b}
-.funbtn:focus-visible{outline:3px solid #ffe066;outline-offset:2px}
+.scene{position:relative}
+#walk,#pets{position:absolute;left:6px;top:6px;width:calc(100% - 12px);height:auto;pointer-events:none}
+#pets .crit{pointer-events:auto;cursor:pointer}#pets text{font-family:ui-monospace,Consolas,monospace;font-weight:700}
+#pets .conf rect{transform-box:fill-box}
+#office .ag.catted .sit .armL,#office .ag.catted .sit .armR{animation:none}
+#office .obj{cursor:pointer}#office .obj:hover{filter:brightness(1.07) drop-shadow(0 0 1.5px #ffe066)}
+#office .obj.sway{transform-box:fill-box;transform-origin:50% 100%}
+#office .ag.gone{opacity:0}
+#pets .puff,#pets .heart{transform-box:fill-box;transform-origin:center}
+details.flash{outline:3px solid var(--wait);outline-offset:2px}
+/* pháo hoa khi một tính năng xong: phủ toàn màn hình, không chặn chuột */
+.fw{position:fixed;left:0;top:0;width:100%;height:100%;pointer-events:none;z-index:20}
+.fwText{position:fixed;left:50%;top:38%;transform:translate(-50%,-50%);z-index:21;pointer-events:none;text-align:center;max-width:90vw;
+ font:800 clamp(28px,4.5vw,64px)/1.15 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#fff;text-shadow:0 3px 0 #b23030,0 0 22px rgba(255,200,80,.95)}
+.fwText .fwSub{font-size:.42em;font-weight:700;margin-top:8px;text-shadow:0 2px 0 #7a2a00,0 0 12px rgba(255,200,80,.9)}
 #office text{font-family:ui-monospace,Consolas,monospace;font-weight:700}
 #office .ag{cursor:pointer}
 #office .ag:focus{outline:none}
-/* opacity thay cho display:none: khung chọn vẫn nhận chạm, nên cả khung là vùng bấm của nhân vật */
-#office .ag .sel{opacity:0}#office .ag.on .sel,#office .ag:focus-visible .sel,#office .ag:hover .sel{opacity:1}
+#office .ag .sel{display:none}#office .ag.on .sel,#office .ag:focus-visible .sel,#office .ag:hover .sel{display:inline}
 #office .sit .armR,#office .sit .armL,#office .conf rect,#office .eyes{transform-box:fill-box}
 @media (prefers-reduced-motion:no-preference){
  .sit.type .armL{animation:tp .32s steps(2) infinite}.sit.type .armR{animation:tp .32s steps(2) infinite .16s}@keyframes tp{50%{transform:translateY(-2px)}}
@@ -400,99 +412,88 @@ h2{font:700 12.5px ui-monospace,Consolas,monospace;text-transform:uppercase;lett
  .ag.arrive{animation:arrive 1.45s steps(1) both}@keyframes arrive{0%{opacity:0}100%{opacity:1}}
  .mhand{animation:spin 12s linear infinite}.hhand{animation:spin 144s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}
  .conf rect{animation:fall 2.8s linear infinite;transform-origin:center}@keyframes fall{0%{transform:translateY(-6px) rotate(0)}100%{transform:translateY(96px) rotate(540deg)}}
- .blink{animation:bl 1s steps(2) infinite}@keyframes bl{50%{opacity:.35}}}
-.legend{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12px;color:#e9dcc6;padding:6px 4px 2px}
+ .blink{animation:bl 1s steps(2) infinite}@keyframes bl{50%{opacity:.35}}
+ #office .ag.startle{animation:startle .45s ease-out 2}@keyframes startle{30%{transform:translateY(-7px)}}
+ #office .ag.cheer{animation:cheer .5s ease-in-out infinite}@keyframes cheer{50%{transform:translateY(-4px)}}
+ .fwText{animation:pop 4.8s ease-out both}@keyframes pop{0%{transform:translate(-50%,-50%) scale(.3);opacity:0}12%{transform:translate(-50%,-50%) scale(1.12);opacity:1}20%{transform:translate(-50%,-50%) scale(1)}85%{opacity:1}100%{transform:translate(-50%,-50%) scale(1);opacity:0}}
+ .fish{animation:swim 7s ease-in-out infinite;transform-box:fill-box;transform-origin:center}.fish.f2{animation-duration:9s;animation-delay:-4s}
+ @keyframes swim{0%{transform:translateX(0)}45%{transform:translateX(36px)}50%{transform:translateX(36px) scaleX(-1)}95%{transform:translateX(0) scaleX(-1)}100%{transform:translateX(0)}}
+ .bubl circle{animation:rise 2.4s linear infinite}.bubl circle:nth-child(2){animation-delay:.8s}.bubl circle:nth-child(3){animation-delay:1.6s}@keyframes rise{0%{transform:translateY(0);opacity:1}100%{transform:translateY(-22px);opacity:0}}
+ .rain{animation:rain .9s linear infinite}@keyframes rain{0%{transform:translate(0,0);opacity:0}10%{opacity:1}90%{opacity:1}100%{transform:translate(-6px,32px);opacity:0}}
+ .snow{animation:snow 4s linear infinite}@keyframes snow{0%{transform:translate(0,0);opacity:0}10%{opacity:1}50%{transform:translate(3px,16px)}90%{opacity:1}100%{transform:translate(-2px,34px);opacity:0}}
+ .twinkle{animation:tw 1.2s steps(2) infinite}@keyframes tw{50%{opacity:.3}}
+ .lantern{animation:lant 3s ease-in-out infinite}@keyframes lant{50%{transform:rotate(5deg)}}
+ #office .obj.sway{animation:sway 1s ease-in-out}@keyframes sway{25%{transform:rotate(-6deg)}75%{transform:rotate(6deg)}}
+ .flake{animation:flake 2.6s ease-in both}@keyframes flake{0%{transform:translateY(0);opacity:0}10%{opacity:1}80%{opacity:1}100%{transform:translateY(24px);opacity:0}}
+ .fishup{animation:fishup 3s ease-in-out both}.fishup.f2{animation-delay:.35s}@keyframes fishup{0%{transform:translateY(8px);opacity:0}20%{opacity:1}50%{transform:translateY(-16px)}80%{opacity:1}100%{transform:translateY(0);opacity:0}}
+ .candrop{animation:candrop .7s cubic-bezier(.5,0,1,1) both}@keyframes candrop{to{transform:translateY(18px)}}
+ .heart{animation:heart 1.6s ease-out both}@keyframes heart{0%{transform:translateY(0);opacity:0}20%{opacity:1}100%{transform:translateY(-24px);opacity:0}}
+ .puff{animation:puff 1s ease-out both}@keyframes puff{0%{opacity:.85;transform:scale(.6)}100%{opacity:0;transform:scale(2)}}
+ .flame{animation:flame .12s steps(2) infinite}@keyframes flame{50%{opacity:.5}}
+ .fball{animation:fball .8s linear infinite alternate}@keyframes fball{to{transform:translateX(14px)}}
+ .ppball{animation:pp 1.3s linear infinite alternate}@keyframes pp{0%{transform:translate(0,0)}25%{transform:translate(12px,-7px)}50%{transform:translate(24px,0)}75%{transform:translate(36px,-7px)}100%{transform:translate(48px,0)}}}
+/* chú thích: bảng nổi góc dưới bên trái, mở bằng nút ❔ CHÚ THÍCH trên đầu trang */
+button.badge{cursor:pointer;color:var(--fg);font-family:ui-monospace,Consolas,monospace}
+button.badge[aria-expanded="true"]{background:var(--waitbg);color:var(--wait)}
+#help{position:fixed;left:16px;bottom:16px;width:min(620px,calc(100% - 32px));max-height:75vh;overflow:auto;z-index:6}
+#help ul{margin:4px 0 8px;padding-left:20px;font-size:13.5px}#help li{margin:2px 0}#help h3{font:700 12px ui-monospace,Consolas,monospace;color:var(--fg2);margin:10px 0 2px}
+#help>button{float:right;font:inherit;font-size:13px;border:2px solid var(--ink);background:var(--paper);color:var(--fg);cursor:pointer;box-shadow:2px 2px 0 var(--ink)}
 details{margin:6px 0}details summary{cursor:pointer;font-weight:600}
 table{border-collapse:collapse;width:100%;font-size:13px;margin-top:4px}
 td{padding:3px 6px;border-top:1px dashed var(--line);vertical-align:top}
 td:last-child{white-space:nowrap}
 .sq{display:inline-block;width:10px;height:10px;border:1px solid var(--ink);margin-right:6px;vertical-align:-1px}
-#detail{position:fixed;right:16px;bottom:16px;width:min(460px,calc(100% - 32px));max-height:min(70vh,calc(100vh - 32px));overflow:auto;display:none;z-index:5}
+#detail{position:fixed;right:16px;bottom:16px;width:min(460px,calc(100% - 32px));max-height:70vh;overflow:auto;display:none;z-index:5}
+#detail ul{margin:4px 0 6px;padding-left:18px;font-size:13px}#detail li{margin:1px 0}
+#detail .mfeat{border-top:1px dashed var(--line);padding:6px 0 2px}#detail .mtitle{font-weight:700;margin:2px 0}
+#detail .mnow{font-weight:600}#detail .mwait{color:var(--bad);font-weight:700}
 #detail pre{white-space:pre-wrap;font-size:12px;background:var(--bg);border:1px solid var(--line);padding:8px;max-height:280px;overflow:auto}
-#detail button{float:right;font:inherit;font-size:13px;padding:6px 12px;min-height:36px;border:2px solid var(--ink);background:var(--paper);color:var(--fg);cursor:pointer;box-shadow:2px 2px 0 var(--ink)}
-#detail h2:focus{outline:none}
-@media (max-width:600px){
- #detail{left:8px;right:8px;bottom:8px;width:auto;max-height:45vh}
- .banner{font-size:16px}.banner.owner{font-size:17px}.banner .small{font-size:13px}
-}
+#detail button{float:right;font:inherit;font-size:13px;border:2px solid var(--ink);background:var(--paper);color:var(--fg);cursor:pointer;box-shadow:2px 2px 0 var(--ink)}
 </style></head>
 <body><main>
-<header class="pix"><h1 id="proj">VĂN PHÒNG AGENT</h1>
-<div class="badges"><span class="badge" id="bFeat"></span><span class="badge" id="bRun"></span><span class="badge" id="bNeed"></span><span class="badge" id="bWatch"></span><span class="badge" id="bConn">…</span></div></header>
-<section class="pix banner" id="banner" hidden></section>
-<section class="pix need" id="needBox"><h2>Cần bạn</h2><div id="need"></div></section>
-<section class="pix scene" aria-label="Văn phòng: mỗi tính năng một dãy bàn">
-<p class="swipe">Vuốt ngang để xem cả văn phòng →</p>
-<div class="sceneScroll">
-<svg id="office" role="group" aria-label="Văn phòng agent"></svg>
+<header class="pix" data-key="header"><h1 id="proj">VĂN PHÒNG AGENT</h1><span class="sp"></span>
+<span class="badge" id="bFeat"></span><span class="badge" id="bRun"></span><span class="badge warn" id="bNeed"></span><span class="badge" id="bWatch"></span><span class="badge" id="bConn">…</span><button type="button" class="badge" id="bHelp" aria-expanded="false" aria-controls="help">❔ CHÚ THÍCH</button></header>
+<section class="pix banner" id="banner" data-key="banner" hidden tabindex="0" role="button"></section>
+<section class="pix need" id="needBox" data-key="needBox"><h2>Cần bạn</h2><div id="need"></div></section>
+<section class="pix scene" data-key="scene" aria-label="Văn phòng: mỗi tính năng một dãy bàn">
+<svg id="office" role="img" aria-label="Văn phòng agent"></svg>
 <svg id="walk" aria-hidden="true"></svg>
-<svg id="fun" aria-hidden="true"><g id="funDeco"></g><g id="funActors"></g><g id="funSays"></g><g id="funFly"></g></svg>
 <svg id="pets" aria-hidden="true"></svg>
-</div>
-<div class="legend" id="legend"></div>
-<div class="funbar"><button type="button" class="funbtn" id="funBtn" aria-pressed="true">Hoạt hình vui<span id="funState" aria-hidden="true">: bật</span></button>
-<span id="funNote" hidden>Máy bạn đặt giảm chuyển động: chỉ hiện bong bóng thoại, không ai đi lại hay nhảy.</span></div>
 </section>
-<section class="pix"><h2>File của từng tính năng</h2><div id="files"></div></section>
+<section class="pix" id="filesBox" data-key="filesBox"><h2>File của từng tính năng</h2><div id="files"></div></section>
 <p class="muted">Trang chỉ đọc, tự làm mới 3 giây một lần. Bấm vào nhân vật để xem chi tiết. Trả lời và duyệt: nói với Master.</p>
 </main>
-<section class="pix" id="detail" role="region" aria-labelledby="detailTitle"></section>
+<section class="pix" id="detail" aria-live="polite"></section>
+<section class="pix" id="help" hidden aria-label="Chú thích văn phòng"><button type="button" id="helpClose">Đóng</button><h2>Chú thích</h2><div id="legend"></div></section>
 <script>
 const COLORS=['#2f6fe0','#1f9a6e','#e07a1f','#8b4fd0','#d8457f','#0f8f9f','#a0782a'];
 const HAIR=['#3b2a20','#7a4a22','#c9a24a','#2d2d3a','#a33a2a','#5a3a2a','#1f1a17','#6b3d1e'];
 const $=s=>document.querySelector(s);
 const el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e};
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-// openKey: chỗ ngồi (data-k) của nhân vật vừa bấm; một agent có thể ngồi ở nhiều dãy bàn, đóng chi tiết thì trả tiêu điểm đúng chỗ đó
-let S=null,openId=null,openKey=null;const OPEN=new Map();
-// Màu theo thứ tự các tính năng còn trong văn phòng (không trùng màu khi ≤ 7 tính năng mở); đã giao chờ merge xanh nhạt,
-// xong màu xám. Dùng chung cho dãy bàn, bảng trắng và danh sách file để ba chỗ cùng một màu
-const DONE_COLOR='#b9b0a3',DELIVERED_COLOR='#7f9cc2';let FEAT_COLOR=new Map();
-function paintFeatures(){FEAT_COLOR=new Map();let k=0;
- S.features.forEach(f=>FEAT_COLOR.set(f.dir,f.status==='done'?DONE_COLOR:f.status==='delivered'?DELIVERED_COLOR:COLORS[k++%COLORS.length]))}
-// Việc chờ chủ dự án. Master ghi "Chờ bạn: … F-102" đúng lúc đặt file của F-102 sang to: owner,
-// nên dòng .now nói về tính năng đã có file chờ bạn thì không đếm thêm lần nữa (dup), chỉ hiện để biết
-function ownerWaits(){
- const fs=new Set(S.owner.map(o=>o.feature)),mw=(S.masters||[]).filter(m=>m.waitOwner);
- const covered=m=>{const ids=m.text.match(/F-\d+/g)||[];return ids.length>0&&ids.every(id=>fs.has(id))};
- const extra=mw.filter(m=>!covered(m));
- return{extra,dup:mw.filter(covered),total:S.owner.length+extra.length};
-}
-// Giờ kiểu Việt Nam 24 giờ, không phụ thuộc ngôn ngữ trình duyệt
-const hm=t=>new Date(t).toLocaleTimeString('vi-VN',{hour:'2-digit',minute:'2-digit',hour12:false});
-const hms=t=>new Date(t).toLocaleTimeString('vi-VN',{hour12:false});
-// Giờ nếu là hôm nay, ngày/tháng nếu khác ngày: chỉ ghi giờ thì dòng cũ từ hôm trước trông như việc mới bắt đầu hôm nay
-const whenOf=t=>{const d=new Date(t);return d.toDateString()===new Date().toDateString()?hm(t):String(d.getDate()).padStart(2,'0')+'/'+String(d.getMonth()+1).padStart(2,'0')};
-// Dòng .now không đổi lâu hơn ngần này: phiên Master có thể đã đóng mà chưa xoá dòng
-const STALE_NOW_MS=2*3600e3;
-// Tới mục Cần bạn: cuộn tới và đưa cả tiêu điểm vào đó, để Tab tiếp theo đi vào các mục cần bạn chứ không quay về văn phòng
-const toNeed=()=>{const nb=$('#needBox');if(nb.hidden)return;nb.scrollIntoView({behavior:MOTION_OK?'smooth':'auto',block:'start'});nb.tabIndex=-1;nb.focus({preventScroll:true})};
-const onActivate=fn=>e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();fn()}};
-// Trang làm mới 3 giây một lần: chỉ dựng lại khu HTML khi dữ liệu của nó đổi, và không dựng lại khi bạn đang bôi đen
-// chữ trong đó (để chép được lệnh, hướng dẫn); giữ vị trí cuộn của các khung có thanh cuộn.
-// Chỉ giữ chỗ bôi đen trong SEL_HOLD_MS kể từ lần đổi cuối: quên bỏ bôi đen thì khu đó không đứng yên mãi, lệch với huy hiệu
-const SEL_HOLD_MS=15000;
-let KEY_NEED='',KEY_FILES='',KEY_DETAIL='',selAt=0;
-document.addEventListener('selectionchange',()=>{selAt=Date.now()});
-const selIn=n=>{const s=getSelection();return !!(s&&!s.isCollapsed&&s.rangeCount&&n.contains(s.getRangeAt(0).commonAncestorContainer))&&Date.now()-selAt<SEL_HOLD_MS};
-const keepScroll=(box,fn)=>{const ps=[...box.querySelectorAll('pre')].map(p=>p.scrollTop),top=box.scrollTop;fn();box.querySelectorAll('pre').forEach((p,i)=>{if(ps[i])p.scrollTop=ps[i]});box.scrollTop=top};
+let S=null,openId=null;const OPEN=new Map();
 const MODE_NAME={auto:'chạy ngầm tự động',window:'tự mở cửa sổ',manual:'đánh thức tay',subagent:'subagent, Master tự gọi'};
 const MODE_WAIT={auto:'Có việc, chờ watch.sh đánh thức',window:'Có việc, chờ watch.sh mở cửa sổ',manual:'Có việc, cần mở phiên tay',subagent:'Có việc, chờ Master gọi'};
-const ST={draft:'chờ bạn duyệt',review:'đang khảo sát',reviewed:'đã khảo sát',blocked:'đang chờ',in_dev:'đang làm',ready:'sẵn sàng làm',in_test:'đang kiểm tra',verified:'kiểm tra đạt',reopened:'phải sửa lại',acceptance:'chờ bạn nghiệm thu',delivered:'đã giao, chờ merge',done:'xong',open:'đang mở',answered:'đã trả lời',closed:'đã đóng',fixed:'đã sửa'};
-// status/mode đọc từ file: chỉ tra khoá riêng của bảng, tránh trúng tên có sẵn của Object (constructor, toString…)
-const stVi=x=>(Object.hasOwn(ST,x)&&ST[x])||x||'?';
-// Vì sao dãy bàn không có Tester: ghi theo làn của tính năng. chip: nhãn ngắn trên tiêu đề khối (vừa cả khối gọn nửa hàng),
-// full: câu đầy đủ ở <title> (rê chuột) và aria-label (trình đọc màn hình)
-const LANE_NOTE={quick:{chip:'làn nhanh',full:'Làn nhanh: Master tự kiểm, không có Tester'}};
-// Dòng .now ở khối phiên chat: tiêu đề khối "Làm trực tiếp" đã nói điều đó nên bỏ cụm "làn trực tiếp", đỡ tốn chỗ trên nhãn trạng thái
-const directNow=t=>t.replace(/\(?\s*làn trực tiếp\s*\)?\s*[:,]?/ig,' ').replace(/\s+/g,' ').trim()||t;
+const ST={draft:'chờ bạn duyệt',review:'đang khảo sát',reviewed:'đã khảo sát',in_dev:'đang làm',ready:'sẵn sàng làm',in_test:'đang kiểm tra',verified:'kiểm tra đạt',reopened:'phải sửa lại',acceptance:'chờ bạn nghiệm thu',delivered:'đã giao, chờ merge',done:'xong',open:'đang mở',answered:'đã trả lời',closed:'đã đóng',fixed:'đã sửa'};
+const stVi=x=>ST[x]||x||'?';
+// Vì sao dãy bàn không có Tester: ghi theo làn của tính năng
+const LANE_NOTE={quick:'làn nhanh: Master tự kiểm, không có Tester'};
 // Nhãn trạng thái của tính năng / file: draft chỉ là "chờ bạn duyệt" khi to: owner; còn lại Master đang làm rõ
-const stOf=o=>o.status==='draft'&&o.to!=='owner'?'đang làm rõ':stVi(o.status);
+const stOf=o=>o.merged&&o.status==='delivered'?'đã merge, chờ Master dọn':pushPending(o)?'chờ bạn cho push':o.status==='draft'&&o.to!=='owner'?'đang làm rõ':stVi(o.status);
+// Tính năng bạn đã nghiệm thu ("đạt"), Master đang chờ bạn cho push. Quy trình chưa có trạng thái riêng cho bước này
+// nên SPEC vẫn là acceptance tới khi push xong; nhận ra qua đoạn .now của Master phụ trách nói về tính năng đó
+// (vd "…; F-021 chờ cho push")
+function pushPending(f){
+ if(!S||!f||f.status!=='acceptance'||!f.master||!f.dir)return false;
+ const a=S.agents.find(x=>x.id===f.master);if(!a||!a.now||a.nowMerged)return false;
+ if((a.now.match(/F-\d+/g)||[]).indexOf(f.id)<0)return false;
+ const p=nowPart(a,f.dir);return /chờ (bạn )?(cho )?push/i.test(p?p.text:a.now)}
 // Chủ dự án cần làm gì với một file to: owner
 function ownerAction(o){
+ if(o.kind==='spec'&&o.status==='acceptance'){const f=S.features.find(x=>x.id===o.feature);
+  if(pushPending(f))return{act:'Đã nghiệm thu, chờ bạn cho push',how:f.master+' hỏi trong phiên chat: push nhánh nào lên remote nào. Đồng ý thì nói câu này với '+f.master+'; push xong tính năng chuyển sang "đã giao, chờ merge".',say:'đồng ý push'}}
  if(o.kind==='spec'&&o.status==='acceptance')return{act:'Đã làm xong, chờ bạn nghiệm thu',how:'Thử theo hướng dẫn bên dưới. Ổn thì nói với Master câu này; chưa ổn thì nói rõ chỗ chưa đạt.',say:'đạt'};
  if(o.kind==='spec')return{act:'Tài liệu chờ bạn duyệt',how:'Đọc file workflow/'+o.path+'. Ổn thì nói với Master câu này; chưa ổn thì nói chỗ cần sửa.',say:'duyệt'};
- if(o.kind==='tasks'&&o.status==='verified')return{act:'Việc kiểm tra đạt, chờ bạn duyệt',how:'Thử theo hướng dẫn ở báo cáo của Master. Ổn thì nói với Master câu này; chưa ổn thì nói rõ chỗ chưa đạt.',say:'đạt'};
  if(o.kind==='questions')return{act:'Câu hỏi chờ bạn trả lời',how:'Master sẽ hỏi bạn trong phiên chat. Nếu Master chưa hỏi, nói với Master câu này.',say:'Xử lý việc đang chờ'};
  return{act:'Cần bạn xem',how:'Mở file workflow/'+o.path+' rồi trao đổi với Master.',say:''};
 }
@@ -514,28 +515,180 @@ const tint=(h,k)=>{const n=parseInt(h.slice(1),16),f=v=>Math.round(k<0?v*(1+k):v
 function defs(){return '<defs>'
  +'<linearGradient id="shd" x1="0" x2="1"><stop offset="0" stop-color="#fff" stop-opacity=".28"/><stop offset=".45" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".22"/></linearGradient>'
  +'<linearGradient id="scr" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#302c5c"/><stop offset="1" stop-color="#15142a"/></linearGradient>'
- +'<linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="'+(NIGHT?'#0d1636':'#68b8ef')+'"/><stop offset="1" stop-color="'+(NIGHT?'#2b3d70':'#d6f1ff')+'"/></linearGradient>'
+ +'<linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="'+(NIGHT?'#0d1636':DUSK?'#e9835a':'#68b8ef')+'"/><stop offset="1" stop-color="'+(NIGHT?'#2b3d70':DUSK?'#ffd49a':'#d6f1ff')+'"/></linearGradient>'
  +'<linearGradient id="wallg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f4ebd9"/><stop offset="1" stop-color="#e7d9bf"/></linearGradient>'
  +'<radialGradient id="glow"><stop offset="0" stop-color="#ffd98a" stop-opacity=".55"/><stop offset="1" stop-color="#ffd98a" stop-opacity="0"/></radialGradient>'
  +'<pattern id="wp" width="22" height="22" patternUnits="userSpaceOnUse">'+P('M11 6 l2.4 5 l-2.4 5 l-2.4 -5z','#e6d7ba')+C(0,0,1.3,'#e6d7ba')+C(22,0,1.3,'#e6d7ba')+C(0,22,1.3,'#e6d7ba')+C(22,22,1.3,'#e6d7ba')+'</pattern>'
  +'<pattern id="fl" width="80" height="20" patternUnits="userSpaceOnUse">'+R(0,0,80,10,'#dcaa74')+R(0,10,80,10,'#d5a06a')+R(0,0,80,.8,'#b88250')+R(0,10,80,.8,'#b88250')+R(52,0,.8,10,'#b88250')+R(18,10,.8,10,'#b88250')
   +LN('M4 4 q12 -1.6 24 0 t22 0','#e8bb88',.6)+LN('M57 6 q9 1 18 0','#e8bb88',.6)+LN('M24 15 q14 -1.6 28 0','#c8915c',.6)+LN('M60 16 q6 -1 14 0','#c8915c',.6)+'</pattern>'
+ // thảm phòng chờ
+ +'<pattern id="lf" width="18" height="18" patternUnits="userSpaceOnUse">'+R(0,0,18,18,'#b9c7b2')+C(4.5,4.5,1.1,'#a8b9a0')+C(13.5,13.5,1.1,'#a8b9a0')+'</pattern>'
  +'</defs>'}
+/* ---------- đồ vật bấm được, thời tiết, mùa lễ, bảng tin ---------- */
+// clk: bọc một món đồ cho bấm được; build() gắn sự kiện theo data-act, objAct() xử lý
+const clk=(act,key,inner,title)=>'<g class="obj" data-act="'+act+'" data-k="'+esc(key)+'"><title>'+esc(title||'')+'</title>'+inner+'</g>';
+// Ghi nhớ trong trình duyệt của người xem (thời tiết chọn tay, số lần đuổi trộm); không ghi được thì thôi
+const store={get(k,d){try{const v=localStorage.getItem('ag-mon-'+k);return v==null?d:JSON.parse(v)}catch(e){return d}},set(k,v){try{localStorage.setItem('ag-mon-'+k,JSON.stringify(v))}catch(e){}}};
+let WEATHER=store.get('weather','auto'),TV_CH=0,BOWL_FULL=false,BOWL=null,CHEESE=null,GAME_POS={},GLOWS=[];
+const LAMP_OFF=new Set(),BLOOM=new Set(),HIDE=new Map(),WOKE=new Map();
+const WEATHERS=['auto','rain','snow','clear'],WEATHER_NAME={auto:'Thời tiết tự động',rain:'Trời mưa ☔',snow:'Tuyết rơi ❄',clear:'Trời quang ☀'};
+// Mùa lễ: Noel cả tháng 12 (mũ ông già Noel từ ngày 20); Tết từ 10 ngày trước tới 7 ngày sau mùng 1.
+// Xem thử: thêm ?mua=noel, ?mua=tet hay ?mua=khong vào địa chỉ trang
+const TET={2026:'2026-02-17',2027:'2027-02-06',2028:'2028-01-26',2029:'2029-02-13',2030:'2030-02-03',2031:'2031-01-23',2032:'2032-02-11'};
+const FORCE_SEASON=(()=>{try{return new URLSearchParams(location.search).get('mua')}catch(e){return null}})();
+let SEASON='',HATS=false;
+function seasonOf(){
+ if(FORCE_SEASON)return{s:FORCE_SEASON==='khong'?'':FORCE_SEASON,hats:FORCE_SEASON==='noel'};
+ const d=new Date(),y=d.getFullYear();
+ for(const yy of [y,y+1]){const t=TET[yy];if(!t)continue;const diff=(d-new Date(t+'T00:00'))/864e5;if(diff>=-10&&diff<=7)return{s:'tet',hats:false}}
+ return d.getMonth()===11?{s:'noel',hats:d.getDate()>=20}:{s:'',hats:false}}
+const effWeather=()=>WEATHER!=='auto'?WEATHER:SEASON==='noel'?'snow':'clear';
+// Hoạt hình lặp chạy liền mạch qua các lần vẽ lại 3 giây: lùi animation-delay theo đồng hồ
+const sync=(dur,off)=>' style="animation-delay:-'+(((Date.now()/1000)+(off||0))%dur).toFixed(2)+'s"';
+const hh=t=>{const d=new Date(t);return String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')};
+const localDate=()=>{const d=new Date();return d.getFullYear()+'-'+(d.getMonth()+1)+'-'+d.getDate()};
+// Bảng tin cho TV: các thay đổi giữa hai lần làm mới (việc đổi trạng thái, Master đổi dòng trạng thái, ai bắt đầu, xong lượt…)
+const NEWS=[{t:Date.now(),text:'Mở monitor'}];
+function news(text){NEWS.unshift({t:Date.now(),text});if(NEWS.length>30)NEWS.length=30}
+// Số lần bạn đuổi tên trộm hôm nay (đếm riêng trong trình duyệt này)
+function thiefCount(inc){let v=store.get('thief',{d:'',n:0});const t=localDate();if(v.d!==t)v={d:t,n:0};if(inc){v.n++;store.set('thief',v)}return v.n}
+/* trang trí theo mùa */
+function santa(cx,y){return P('M'+(cx-8)+' '+(y+1.5)+' Q'+(cx-2)+' '+(y-11)+' '+(cx+10)+' '+(y-5)+' L'+(cx+7.5)+' '+(y+1.5)+'Z','#d64545',K(.7))
+ +RR(cx-8.8,y-.2,17.6,3.6,1.8,'#ffffff',K(.5))+C(cx+10.2,y-5,2.1,'#ffffff',K(.4))}
+function xmasTree(x,b){let s=RR(x-4,b-10,8,10,1,'#7a4a2c',K(.6))
+  +P('M'+x+' '+(b-62)+' L'+(x-14)+' '+(b-42)+' L'+(x-8)+' '+(b-42)+' L'+(x-20)+' '+(b-26)+' L'+(x-13)+' '+(b-26)+' L'+(x-27)+' '+(b-10)
+   +' L'+(x+27)+' '+(b-10)+' L'+(x+13)+' '+(b-26)+' L'+(x+20)+' '+(b-26)+' L'+(x+8)+' '+(b-42)+' L'+(x+14)+' '+(b-42)+'Z','#2f7d3a',K(.9));
+ [[-6,-40,'#e05555'],[6,-34,'#f2c14e'],[-10,-24,'#3f7ee0'],[9,-20,'#e05555'],[0,-28,'#9a5fd6'],[-3,-16,'#f2c14e'],[14,-14,'#3f7ee0'],[-15,-14,'#e05555']]
+  .forEach(([dx,dy,c],i)=>s+='<g class="twinkle"'+sync(1.4,i*.35)+'>'+C(x+dx,b+dy,2,c,K(.4))+'</g>');
+ s+=P('M'+x+' '+(b-69)+' l2 4.5 l5 .5 l-3.8 3.2 l1.2 5 l-4.4 -2.7 l-4.4 2.7 l1.2 -5 l-3.8 -3.2 l5 -.5z','#ffd23f',K(.5))
+  +RR(x-24,b-9,10,9,1,'#d64545',K(.6))+R(x-20,b-9,2,9,'#f2c14e')+RR(x+13,b-8,11,8,1,'#3f7ee0',K(.6))+R(x+17.5,b-8,2,8,'#ffffff');
+ return clk('plant',x+','+b,s,'Cây thông Noel')}
+// Cây đào (hồng) hay cây mai (vàng) ngày Tết
+function blossomTree(x,b,col){let s=P('M'+(x-9)+' '+(b-16)+' l18 0 l-3 16 l-12 0z','#c96a3a',K(.9))+RR(x-10.5,b-19,21,4.5,1.5,'#b2582c',K(.8))
+  +LN('M'+x+' '+(b-19)+' q-2 -14 -10 -26 M'+x+' '+(b-24)+' q6 -12 12 -22 M'+(x-3)+' '+(b-34)+' q-8 -4 -12 -2 M'+(x+5)+' '+(b-36)+' q6 -2 10 2','#6e4228',1.8);
+ [[-10,-46],[-14,-36],[-6,-40],[12,-46],[16,-38],[8,-42],[-2,-30],[4,-34],[-12,-28],[14,-30]].forEach(([dx,dy],i)=>s+=C(x+dx,b+dy,2.4,col,K(.3))+C(x+dx,b+dy,.8,i%2?'#ffffff':'#c94040'));
+ return clk('plant',x+','+b,s,col==='#ffd23f'?'Cây mai ngày Tết':'Cây đào ngày Tết')}
+// Dây đèn nháy (Noel) thay cho dây cờ
+function fairyLights(x0,x1,y,sag){const c=['#ff5d5d','#ffd23f','#5fe08a','#5aa9ff','#c58bff'];
+ let s=LN('M'+x0+' '+y+' Q'+(x0+x1)/2+' '+(y+sag*2)+' '+x1+' '+y,'#2f4a2f',.8);const n=Math.floor((x1-x0)/12);
+ for(let i=1;i<n;i++){const t=i/n,x=x0+(x1-x0)*t,yy=y+4*sag*t*(1-t);s+='<g class="twinkle"'+sync(1.2,i*.27)+'>'+E(x,yy+3,1.8,2.6,c[i%c.length],K(.3))+'</g>'}return s}
+function lantern(x,y){return '<g class="lantern" style="transform-origin:'+x+'px 8px">'+LN('M'+x+' 8 L'+x+' '+(y-6),'#7a3d20',.8)+RR(x-4,y-7,8,2,1,'#f2c14e')
+ +E(x,y,7,6,'#d62828',K(.7))+LN('M'+(x-3)+' '+(y-5)+' q-2 5 0 10 M'+(x+3)+' '+(y-5)+' q2 5 0 10','#ffb300',.6)+RR(x-4,y+5,8,2,1,'#f2c14e')+LN('M'+x+' '+(y+7)+' l0 5','#ffb300',1.2)+'</g>'}
+function tetBanner(x0,x1){const w=x1-x0;return RR(x0,9,w,13,3,'#c62828',K(.7))+RR(x0+2,11,w-4,9,2,'none',' stroke="#ffd54f" stroke-width=".7"')+T(x0+w/2,18.2,7,'#ffd54f','CHÚC MỪNG NĂM MỚI')}
+/* hiệu ứng khi bấm: vẽ ở lớp #pets (không bị vẽ lại 3 giây một lần), tự gỡ sau ms */
+function fx(html,ms){const svg=$('#pets');if(!svg)return null;const g=document.createElementNS('http://www.w3.org/2000/svg','g');g.innerHTML=html;svg.appendChild(g);setTimeout(()=>g.remove(),ms||2500);return g}
+const fxSay=(x,y,t,ms)=>fx('<g transform="translate('+Math.round(x)+','+Math.round(y)+')">'+critSay(0,t)+'</g>',ms||2600);
+// Toạ độ (trong khung văn phòng) của mép trên, giữa một phần tử đang hiện
+function svgPt(el){const svg=$('#office'),r=el.getBoundingClientRect(),m=svg.getScreenCTM();if(!m)return{x:0,y:0};const p=svg.createSVGPoint();p.x=r.left+r.width/2;p.y=r.top;const q=p.matrixTransform(m.inverse());return{x:q.x,y:q.y}}
+// Một người ở phòng chờ (hay cây nước) đi tới (tx,ty), đứng stay ms, rồi đi về; chỗ ngồi để trống trong lúc đó
+function trip(id,tx,ty,stay,onArrive){const p=PLACES.get(id),a=S.agents.find(x=>x.id===id),wk=$('#walk');if(!p||!a||!wk||!MOTION_OK)return false;
+ markAg(HIDE,'gone',id,WALK_MS*2+stay+300);
+ const g=document.createElementNS('http://www.w3.org/2000/svg','g');g.setAttribute('class','walker');g.innerHTML=standFront(0,0,look(id),a.role,'#8f9bb0','');wk.appendChild(g);
+ const go=[{transform:'translate('+p.x+'px,'+p.y+'px)'},{transform:'translate('+tx+'px,'+ty+'px)'}];
+ g.animate(go,{duration:WALK_MS,easing:'ease-in-out',fill:'forwards'}).onfinish=()=>{g.setAttribute('class','');if(onArrive)onArrive();
+  setTimeout(()=>{g.setAttribute('class','walker');g.innerHTML=standFront(0,0,look(id),a.role,'#8f9bb0','cup');g.animate(go.slice().reverse(),{duration:WALK_MS,easing:'ease-in-out',fill:'forwards'}).onfinish=()=>g.remove()},stay)};
+ setTimeout(()=>g.remove(),WALK_MS*2+stay+2000);return true}
 /* ---------- tường, sàn ---------- */
-function wall(){
- let s=R(0,0,W,76,'url(#wallg)')+R(0,0,W,76,'url(#wp)')+R(0,0,W,8,'#7a4a2c')+R(0,8,W,2,'#5e3820')
-  +R(0,76,W,36,'#a8bea6')+R(0,73,W,4,'#8aa58a')+R(0,73,W,1,'#c6d6c4');
- for(let x=4;x<W;x+=44)s+=RR(x,82,36,24,2,'none',' stroke="#91aa8f" stroke-width="1.2"');
- return s+R(0,111,W,7,'#8a5a3a')+R(0,111,W,1.5,'#a87250')+R(0,117,W,1,'#5e3820');
+function wall(){const x0=VX,w=VW;
+ let s=R(x0,0,w,76,'url(#wallg)')+R(x0,0,w,76,'url(#wp)')+R(x0,0,w,8,'#7a4a2c')+R(x0,8,w,2,'#5e3820')
+  +R(x0,76,w,36,'#a8bea6')+R(x0,73,w,4,'#8aa58a')+R(x0,73,w,1,'#c6d6c4');
+ for(let x=x0+4;x<x0+w;x+=44)s+=RR(x,82,36,24,2,'none',' stroke="#91aa8f" stroke-width="1.2"');
+ return s+R(x0,111,w,7,'#8a5a3a')+R(x0,111,w,1.5,'#a87250')+R(x0,117,w,1,'#5e3820');
 }
+// Tranh phong cảnh treo tường
+function picture(x,y){return RR(x,y,32,26,1.5,'#c9a24a',K(.9))+R(x+3,y+3,26,20,'#a9dcf5')+C(x+22,y+9,3,'#ffe27a')
+ +P('M'+(x+3)+' '+(y+23)+' l8 -10 l6 6 l5 -5 l7 9z','#5fae55')+P('M'+(x+9)+' '+(y+15)+' l2 -2 l2 2z','#fbfbf7')}
+// Màn hình rộng: lấp phần tường thừa bằng cửa sổ, tranh, tủ sách
+function fillWall(x0,x1){let s='',i=0;
+ const items=[[118,x=>windowPane(x+19,18,80,46)],[44,x=>picture(x+6,30)],[60,x=>bookshelf(x+6,28,48,84)],[44,x=>picture(x+6,26)+sconce(x+22,64)]];
+ for(;;){const [w,f]=items[i%items.length];if(x0+w>x1)break;s+=f(x0);x0+=w;i++}return s}
+/* ---------- phòng chờ và góc giải trí bên trái (màn hình rộng) ---------- */
+// Sofa nhìn thẳng: lưng và đệm vẽ trước người ngồi, tay vịn vẽ sau. y: đỉnh đầu người ngồi
+function sofaBack(x,y,w,c){let s=RR(x,y+9,w,19,7,c,K(1))+RR(x+3,y+11,w-6,3,1.5,'rgba(255,255,255,.2)')+RR(x+2,y+24,w-4,8,3,tint(c,.15),K(.9))
+  +RR(x+3,y+31,4,5,1,'#5e3820')+RR(x+w-7,y+31,4,5,1,'#5e3820');
+ for(let k=1;k<w/32;k++)s+=R(x+k*32,y+12,1,12,tint(c,-.2));return s}
+function sofaArms(x,y,w,c){return RR(x-6,y+17,12,17,5,c,K(1))+RR(x+w-6,y+17,12,17,5,c,K(1))+RR(x-4,y+18,8,3,1.5,'rgba(255,255,255,.22)')+RR(x+w-4,y+18,8,3,1.5,'rgba(255,255,255,.22)')}
+// Tường phòng chờ: cột ngăn, TV báo số việc, biển tên
+function loungeWall(run,need,done){const tx=LW>=290?L0+165:L0+88;
+ let tv;
+ if(TV_CH===1){tv=T(tx-38,34,5,'#ffe066','TIN MỚI','start');NEWS.slice(0,4).forEach((n,i)=>tv+=T(tx-38,42.5+i*7.6,4.6,i?'#ddd3c5':'#7de0a0',hh(n.t)+' '+cut(n.text,22),'start'))}
+ else if(TV_CH===2){const d=new Date();tv=T(tx,52,15,'#7de0a0',hh(d))+T(tx,64,5.5,'#ddd3c5',['Chủ nhật','Thứ 2','Thứ 3','Thứ 4','Thứ 5','Thứ 6','Thứ 7'][d.getDay()]+', '+d.getDate()+'/'+(d.getMonth()+1))}
+ else tv=T(tx,39,7,'#7de0a0','ĐANG CHẠY '+run)+T(tx,52,7,need?'#ff9c9c':'#ddd3c5','CHỜ BẠN '+need)+T(tx,65,7,'#ffe066','XONG '+done);
+ let s=clk('tv','',RR(tx-46,22,92,54,3,'#2d2d3a',K(1))+RR(tx-42,26,84,46,2,'url(#scr)')+R(tx-6,76,12,4,'#2d2d3a')+RR(tx-14,79,28,3,1.5,'#2d2d3a')+tv+T(tx+40,31,4,'#8a8aa0','CH'+(TV_CH+1),'end'),'Bấm để đổi kênh');
+ s+=RR(tx-38,86,76,14,3,'#3b2a20',K(.6))+T(tx,96,7.5,'#f2c14e','PHÒNG CHỜ')+(SEASON==='tet'?blossomTree(L0+16,FLOOR_Y,'#ffd23f'):plantBig(L0+16,FLOOR_Y))+sconce(LR-40,30);
+ if(LW>=290)s+=picture(L0+36,30)+sconce(L0+86,30)+plantBig(LR-22,FLOOR_Y);
+ return s+R(LR-8,0,8,FLOOR_Y,'#8a5a3a')+R(LR-7,0,2,FLOOR_Y,'#a87250')}
+// Vách ngăn phòng chờ với văn phòng, chừa lối đi ở các lối ngang
+function partition(x,gaps,H){let s='',a=FLOOR_Y;
+ gaps.slice().sort((p,q)=>p-q).forEach(g=>{if(g-22>a)s+=RR(x-7,a,6,g-22-a,2,'#a8794c',K(.8));a=Math.max(a,g+6)});
+ return s+(H>a?RR(x-7,a,6,H-a,2,'#a8794c',K(.8)):'')}
+function fish(x,y,c){return P('M'+(x-4)+' '+y+' l-4 -3 l0 6z',c,K(.5))+E(x,y,4.5,2.6,c,K(.5))+C(x+2,y-.6,.6,OL)}
+// Bể cá; bấm để cho cá ăn
+function aquarium(x,b){return clk('fish',x+','+b,RR(x,b-20,76,20,2,'#8a5634',K(1))+R(x+3,b-13,70,1,'#6e4228')
+ +RR(x+2,b-62,72,42,3,'#bfe7f7',K(1))+R(x+4,b-58,68,36,'#6fc3e6')+R(x+4,b-28,68,6,'#e8d29a')
+ +LN('M'+(x+12)+' '+(b-23)+' q-3 -6 0 -12 q3 -6 0 -12','#3f8f4a',1.6)+LN('M'+(x+62)+' '+(b-23)+' q3 -5 0 -10 q-3 -5 0 -9','#4fa35a',1.6)
+ +RR(x+40,b-28,10,6,2,'#9aa3b5',K(.5))
+ +'<g class="fish">'+fish(x+22,b-44,'#f28c28')+'</g><g class="fish f2">'+fish(x+20,b-34,'#f2c14e')+'</g>'
+ +'<g class="bubl">'+C(x+58,b-30,1.2,'#ffffff')+C(x+60,b-36,1,'#ffffff')+C(x+57,b-42,.8,'#ffffff')+'</g>'+R(x,b-64,76,4,'#3b3b3b'),'Bấm để cho cá ăn')}
+function arcade(x,b){return RR(x,b-62,32,62,3,'#6a3fa0',K(1))+RR(x+3,b-60,26,8,1.5,'#f2c14e')+T(x+16,b-54,5.5,'#6a3fa0','GAME')
+ +RR(x+4,b-49,24,18,2,'#15142a',K(.6))+R(x+9,b-45,3,2,'#7de0a0')+R(x+15,b-45,3,2,'#7de0a0')+R(x+21,b-45,3,2,'#7de0a0')+R(x+12,b-42,8,2,'#7de0a0')
+ +'<g class="blink">'+R(x+15,b-36,2,3,'#ffe066')+'</g>'+R(x+2,b-30,28,8,'#5a2f8a')+LN('M'+(x+10)+' '+(b-26)+' l0 -4','#2b2b2b',1)+C(x+10,b-30,1.8,'#e05555',K(.4))
+ +C(x+20,b-26,1.4,'#3f7ee0')+C(x+25,b-26,1.4,'#f2c14e')+RR(x+8,b-17,16,9,1,'#2d1f45')+R(x+15,b-14,2,4,'#f2c14e')}
+function foosball(x,b){GAME_POS.foos={x,b,w:72};let s=RR(x+4,b-14,4,14,1,'#5e3820')+RR(x+64,b-14,4,14,1,'#5e3820')+RR(x,b-32,72,20,3,'#8a5634',K(1))+RR(x+4,b-29,64,14,2,'#4fa35a')
+  +LN('M'+(x+36)+' '+(b-29)+' l0 14','#e9f5e3',.8)+C(x+36,b-22,3,'none',' stroke="#e9f5e3" stroke-width=".8"')+'<g class="'+(PLAY&&PLAY.game==='foos'?'fball':'')+'">'+C(x+30,b-20,1.4,'#ffffff')+'</g>';
+ [14,26,46,58].forEach((dx,i)=>s+=LN('M'+(x+dx)+' '+(b-35)+' l0 26','#c9cdd6',1)+RR(x+dx-2,b-25+(i%2)*3,4,5,1,i<2?'#e05555':'#3f7ee0',K(.4)));
+ return clk('game','foos',s,'Bấm để rủ hai người ra chơi bi lắc')}
+function vending(x,b){let s=RR(x,b-52,40,52,3,'#c94040',K(1))+RR(x+5,b-47,22,34,1.5,'#1f2a45');
+ for(let r=0;r<3;r++)for(let c=0;c<3;c++)s+=RR(x+8+c*6.5,b-44+r*11,4.5,8,1.5,['#f2c14e','#4fa35a','#3f7ee0'][(r+c)%3]);
+ return clk('vend',x+','+b,s+RR(x+30,b-44,6,14,1,'#e9e3d8',K(.4))+RR(x+7,b-10,18,5,1,'#2b1d16'),'Bấm để mua nước')}
+function dogBed(x,b){return E(x,b+3,17,6,'#8a5a3a',K(.9))+E(x,b+2,13,3.8,'#ecd8b6')+RR(x+19,b+2,8,2,1,'#fbfbf7',K(.4))+C(x+19,b+2,1.5,'#fbfbf7',K(.4))+C(x+27,b+2,1.5,'#fbfbf7',K(.4))
+ +bowl(x-26,b+2)}
+// Bát ăn của chó; bấm để đổ thức ăn
+function bowl(x,y){BOWL={x,y};return clk('bowl','',R(x-9,y-7,18,11,'transparent')+E(x,y,6,2.4,'#3f7ee0',K(.6))
+ +(BOWL_FULL?E(x,y-1.4,4.6,1.9,'#c98d52')+C(x-2,y-2,1,'#a8703f')+C(x+2,y-1.6,1,'#a8703f'):E(x,y-.8,4,1,'#2d4f8a')),'Bấm để cho chó ăn')}
+// Góc giải trí dưới phòng chờ, từ lối d0 tới lối dưới cùng laneB
+// Phòng chờ rộng 300: bể cá, máy game, máy bán nước, bi lắc trên một hàng; hẹp 192: hai hàng
+function playCorner(d0,laneB){let s,y0;
+ if(LW>=290){s=aquarium(L0+10,d0+70)+arcade(L0+96,d0+70)+vending(L0+138,d0+70)+foosball(L0+190,d0+70);y0=d0+136}
+ else{s=aquarium(L0+10,d0+66)+arcade(L0+100,d0+66)+foosball(L0+10,d0+132)+vending(L0+96,d0+132);y0=d0+200}
+ s+=dogBed(BED_X,laneB-4)+plantBig(LR-44,laneB-8);
+ // còn chỗ thì lần lượt: góc cà phê, bóng bàn, góc đọc sách; hết thì xen kẽ cây và kệ sách
+ const mods=[cafeRow,pingRow,nookRow];
+ for(let y=y0,i=0;y<=laneB-20;y+=70,i++)s+=i<mods.length?mods[i](y):i%2?bookshelf(L0+10,y-56,48,56):plantBig(L0+32,y);
+ return s}
+// Góc cà phê: các bàn tròn, mỗi bàn hai ghế đôn, trên bàn có cốc cà phê, bánh
+function cafeTable(cx,b,k){let s='';
+ [-18,18].forEach(dx=>{s+=R(cx+dx-1,b-14,2,13,'#5e3820')+RR(cx+dx-4,b-2,8,2,1,'#5e3820')+RR(cx+dx-6,b-17,12,4,2,'#c8775a',K(.6))});
+ s+=R(cx-1.5,b-24,3,22,'#5e3820')+E(cx,b-1.5,7,2,'#5e3820')+E(cx,b-25,15,4.5,'#efd2a0',K(.8))+E(cx,b-26,12,2.4,'#f7e3bd');
+ return s+(k%2?cup(cx-8,b-33,true)+E(cx+5,b-28,4.5,1.4,'#ffffff',K(.4))+P('M'+(cx+2)+' '+(b-29)+' l6 0 l-3 -4z','#f2c14e',K(.4))
+  :cup(cx-6,b-33,true)+cup(cx+2,b-33,false))}
+function cafeRow(b){const x0=L0+16,x1=LR-36,n=Math.max(1,Math.floor((x1-x0)/80)),gap=(x1-x0)/n;let s='';
+ for(let i=0;i<n;i++)s+=cafeTable(Math.round(x0+gap*(i+.5)),b,i);return s}
+// Bàn bóng bàn (quả bóng nảy qua lại), vợt hai đầu, ghế lười bên cạnh
+function pingRow(b){const x=L0+16;GAME_POS.ping={x,b,w:120};
+ let s=RR(x+8,b-16,4,16,1,'#3b3b3b')+RR(x+108,b-16,4,16,1,'#3b3b3b')+RR(x,b-27,120,12,2,'#2f6fb3',K(1))+R(x+3,b-25.5,114,1,'#e9f0ff')+R(x+59.5,b-25.5,1,9,'#e9f0ff')
+  +RR(x+57.5,b-35,5,10,1,'rgba(255,255,255,.55)',K(.4))+E(x+12,b-31,4,5,'#d64545',K(.5))+R(x+11,b-27,2,4,'#8a5634')+E(x+108,b-31,4,5,'#3f7ee0',K(.5))+R(x+107,b-27,2,4,'#8a5634')
+  +'<g class="ppball">'+C(x+36,b-31,1.7,'#ffffff',K(.4))+'</g>';s=clk('game','ping',s,'Bấm để rủ hai người ra chơi bóng bàn');
+ if(LR-36-(x+120)>=40)s+=E(x+150,b-8,14,9,'#3f8f4a',K(1))+E(x+146,b-11,5,3,'rgba(255,255,255,.25)');
+ if(LR-36-(x+120)>=80)s+=E(x+186,b-8,14,9,'#e07a1f',K(1))+E(x+182,b-11,5,3,'rgba(255,255,255,.25)');
+ return s}
+// Góc đọc sách: kệ sách, ghế bành, đèn cây, chậu cây
+function nookRow(b){const x=L0+16;
+ let s=bookshelf(x,b-56,48,56)+sofaBack(x+62,b-36,32,'#9a5fd6')+sofaArms(x+62,b-36,32,'#9a5fd6')+RR(x+68,b-28,14,10,1,'#c94040',K(.5)+ROT(-12,x+75,b-23))
+  +LN('M'+(x+112)+' '+b+' l0 -42','#3b3b3b',1.6)+E(x+112,b,6,1.6,'#3b3b3b')+P('M'+(x+104)+' '+(b-40)+' l16 0 l-4 -10 l-8 0z','#ffe9b0',K(.8));
+ if(LR-36-(x+120)>=40)s+=plantBig(x+150,b);
+ return s}
 function bunting(x0,x1,y,sag){const c=['#e05555','#f2c14e','#4fa35a','#3f7ee0','#9a5fd6'];
  let s=LN('M'+x0+' '+y+' Q'+(x0+x1)/2+' '+(y+sag*2)+' '+x1+' '+y,'#7a3d20',.8);const n=Math.floor((x1-x0)/13);
  for(let i=1;i<n;i++){const t=i/n,x=x0+(x1-x0)*t,yy=y+4*sag*t*(1-t);s+=P('M'+(x-4)+' '+yy+' l8 0 l-4 8z',c[i%c.length],K(.5))}return s}
 function plantSmall(x,b){return E(x-2.6,b-10,2,4.2,'#4f9a48',K(.5)+ROT(-28,x-2.6,b-10))+E(x+2.6,b-10,2,4.2,'#5fae55',K(.5)+ROT(28,x+2.6,b-10))+E(x,b-12,2,4.6,'#478f41',K(.5))
  +RR(x-4,b-7,8,7,1.5,'#d9774a',K(.7))+R(x-3.5,b-6.3,7,1.2,'#ee9a66')}
-function plantBig(x,b){let s='';
+// Chậu cây to; bấm thì lắc lư, có khi nở hoa (key: tên riêng của chậu, mặc định theo toạ độ)
+function plantBig(x,b,key){let s='';const k=key||x+','+b;
  [[-8,-30,-32],[8,-30,32],[-5,-40,-12],[5,-40,12],[0,-46,0],[-11,-21,-55],[11,-21,55]].forEach(([dx,dy,a],i)=>s+=E(x+dx,b+dy,4.2,10.5,i%2?'#5fae55':'#478f41',K(.6)+ROT(a,x+dx,b+dy)));
- return s+P('M'+(x-9)+' '+(b-16)+' l18 0 l-3 16 l-12 0z','#c96a3a',K(.9))+RR(x-10.5,b-19,21,4.5,1.5,'#b2582c',K(.8))}
+ s+=P('M'+(x-9)+' '+(b-16)+' l18 0 l-3 16 l-12 0z','#c96a3a',K(.9))+RR(x-10.5,b-19,21,4.5,1.5,'#b2582c',K(.8));
+ if(BLOOM.has(k))[[0,-3],[3,-1],[2,2.4],[-2,2.4],[-3,-1]].forEach(([dx,dy])=>s+=C(x+dx,b-50+dy,2.3,'#f48fb1',K(.3)));if(BLOOM.has(k))s+=C(x,b-50,1.6,'#ffd23f');
+ return clk('plant',k,s,'Bấm vào cây')}
 function bookshelf(x,y,w,h){const cols=['#d64545','#3f7ee0','#4fa35a','#f2c14e','#9a5fd6','#e07a1f','#2fa3a3'];
  let s=RR(x,y,w,h,2,'#8a5634',K(1))+R(x+3,y+3,w-6,h-6,'#5a3420');const n=3,sh=(h-6)/n;
  for(let r=0;r<n;r++){const base=y+3+(r+1)*sh-3;let bx=x+5,i=0;
@@ -548,16 +701,20 @@ function cooler(x){return RR(x+4,38,18,24,7,'#8fd3f4',K(1))+RR(x+7,41,4,16,2,'rg
  +RR(x,62,26,50,3,'#e4e9f0',K(1))+R(x+2,64,22,3,'rgba(255,255,255,.7)')+RR(x+4,70,18,12,2,'#c9d1dd',K(.6))+C(x+9,76,1.7,'#e05555')+C(x+17,76,1.7,'#3f7ee0')+RR(x+5,86,16,3,1,'#9aa3b5')
  +P('M'+(x+28)+' '+80+' l6 0 l-1 8 l-4 0z','#ffffff',K(.5))+P('M'+(x+28)+' '+86+' l6 0 l-1 8 l-4 0z','#ffffff',K(.5))}
 function pantry(x){return RR(x,84,38,28,2,'#c88f5a',K(1))+R(x+19,86,1,24,'#8a5a30')+C(x+16,97,1,'#5e3820')+C(x+22,97,1,'#5e3820')+RR(x-2,80,42,5,1.5,'#8a5a3a',K(.8))
- +RR(x+3,54,20,26,3,'#3a3d4a',K(1))+RR(x+6,57,14,6,1.5,'#7de0a0')+R(x+11,66,4,3,'#222')+RR(x+9,71,8,8,1.2,'#ffffff',K(.6))
+ +clk('coffee',String(x),RR(x+3,54,20,26,3,'#3a3d4a',K(1))+RR(x+6,57,14,6,1.5,'#7de0a0')+R(x+11,66,4,3,'#222')+RR(x+9,71,8,8,1.2,'#ffffff',K(.6)),'Bấm để pha cà phê')
  +RR(x+26,72,6,8,1.5,'#e05555',K(.6))+RR(x+32,74,5,6,1.5,'#3f7ee0',K(.6))}
-function windowPane(x,y,w,h){let s=RR(x,y,w,h,2,'#f4efe6',K(1))+R(x+3,y+3,w-6,h-6,'url(#sky)');
+// Cửa sổ; bấm vào để đổi thời tiết (mưa, tuyết, quang)
+function windowPane(x,y,w,h){let s=RR(x,y,w,h,2,'#f4efe6',K(1))+R(x+3,y+3,w-6,h-6,'url(#sky)');const wth=effWeather();
  if(NIGHT){s+=C(x+w-18,y+13,5,'#f4e9b8')+C(x+w-16,y+12,4.4,'#1b2a52');[[8,9],[22,18],[35,8],[48,22],[15,30],[58,12]].forEach(([a,b])=>s+=C(x+a,y+b,.8,'#fff'))}
+ else if(DUSK)s+=C(x+w-22,y+h-12,6,'#ff7a35')+E(x+20,y+14,8,3,'#ffc0a0')+E(x+48,y+20,7,2.6,'#ffb48f');
  else s+=C(x+w-18,y+12,5,'#ffe27a')+E(x+20,y+14,8,3.5,'#fff')+E(x+26,y+12,6,4,'#fff')+E(x+50,y+24,7,3,'#fff');
- s+=P('M'+(x+3)+' '+(y+h-3)+' q'+(w*.25)+' -14 '+(w*.5)+' -6 q'+(w*.25)+' -10 '+(w*.5-6)+' -2 l0 8z',NIGHT?'#1f3a3a':'#7cc47a');
+ s+=P('M'+(x+3)+' '+(y+h-3)+' q'+(w*.25)+' -14 '+(w*.5)+' -6 q'+(w*.25)+' -10 '+(w*.5-6)+' -2 l0 8z',NIGHT?'#1f3a3a':wth==='snow'?'#e8eef5':'#7cc47a');
+ if(wth==='rain'){s+=R(x+3,y+3,w-6,h-6,'rgba(70,80,100,.35)');for(let i=0;i<10;i++)s+='<g class="rain"'+sync(.9,i*.13)+'>'+LN('M'+(x+8+i*7)+' '+(y+5)+' l-2 6','#d6e6ff',.8)+'</g>'}
+ if(wth==='snow')for(let i=0;i<12;i++)s+='<g class="snow"'+sync(4,i*.41)+'>'+C(x+6+i*6,y+5+(i%3)*3,1.1,'#ffffff')+'</g>';
  s+=R(x+w/2-1.5,y+2,3,h-4,'#f4efe6')+R(x+2,y+h/2-1.5,w-4,3,'#f4efe6');
  const cur=(cx,f)=>P('M'+cx+' '+(y-4)+' l'+(f*14)+' 0 q'+(f*-4)+' '+(h*.5)+' '+(f*-2)+' '+(h+4)+' l'+(f*-12)+' 0z','#e07a6a',K(.8))
   +LN('M'+(cx+f*5)+' '+y+' l'+(-f)+' '+h,'#c25a4a',.8)+LN('M'+(cx+f*9)+' '+y+' l'+(-f*2)+' '+(h-2),'#c25a4a',.8);
- return s+LN('M'+(x-8)+' '+(y-4)+' l'+(w+16)+' 0','#7a4a2c',2.2)+cur(x-6,1)+cur(x+w+6,-1)+RR(x-4,y+h,w+8,4,1.5,'#d9cbb2',K(.8))}
+ return clk('window','',s+LN('M'+(x-8)+' '+(y-4)+' l'+(w+16)+' 0','#7a4a2c',2.2)+cur(x-6,1)+cur(x+w+6,-1)+RR(x-4,y+h,w+8,4,1.5,'#d9cbb2',K(.8)),'Bấm để đổi thời tiết')}
 // Đồng hồ treo tường: kim chạy khi watch.sh đang chạy, đứng yên khi nó tắt
 function clock(cx,cy,run){let s=C(cx,cy,12,'#7a4a2c',K(1))+C(cx,cy,10,'#ffffff');
  for(let i=0;i<12;i++){const a=i*Math.PI/6;s+=C(cx+Math.sin(a)*8,cy-Math.cos(a)*8,i%3?.6:1,'#5b4a40')}
@@ -571,31 +728,33 @@ function door(x,open){const y=24,w=50,h=88;let s=RR(x-4,y-4,w+8,h+4,2,'#7a4a2c',
 function whiteboard(){return RR(362,12,148,96,3,'#c9ced8',K(1))+RR(366,16,140,88,1.5,'#fbfbf8')+RR(380,107,112,4,1.5,'#9aa3b5',K(.6))+RR(390,104.5,10,3,1,'#e05555')+RR(402,104.5,10,3,1,'#3f7ee0')+RR(472,104,12,4,1,'#3b3b3b')}
 function calendar(x,y){let s=RR(x,y,30,32,2,'#fbfbf7',K(.8))+RR(x,y,30,9,2,'#d64545')+R(x,y+5,30,4,'#d64545')+C(x+7,y,1.5,'#3b2a20')+C(x+23,y,1.5,'#3b2a20');
  for(let r=0;r<4;r++)for(let c=0;c<5;c++)s+=RR(x+3+c*5.2,y+12+r*5,3.6,3,.6,r===2&&c===3?'#d64545':'#d6d0c4');return s}
-function poster(x,y){let s=RR(x,y,34,44,1.5,'#2f3d6b',K(1));
+function poster(x,y){let s=RR(x,y,34,44,1.5,'#2f3d6b',K(1));const wrap=v=>clk('rocket','',v,'Bấm thử xem');
  [[5,6],[28,10],[8,30],[27,33],[18,5]].forEach(([a,b])=>s+=C(x+a,y+b,.7,'#fff'));
- return s+P('M'+(x+17)+' '+(y+7)+' q6 6 4 18 l-8 0 q-2 -12 4 -18z','#f4f1ea',K(.6))+C(x+17,y+17,2,'#8fd3f4',K(.4))
+ s+=P('M'+(x+17)+' '+(y+7)+' q6 6 4 18 l-8 0 q-2 -12 4 -18z','#f4f1ea',K(.6))+C(x+17,y+17,2,'#8fd3f4',K(.4))
   +P('M'+(x+13)+' '+(y+21)+' l-4 6 l4 -1z','#e05555',K(.4))+P('M'+(x+21)+' '+(y+21)+' l4 6 l-4 -1z','#e05555',K(.4))+P('M'+(x+15)+' '+(y+26)+' l2 6 l2 -6z','#f2a03b')
-  +T(x+17,y+40,6,'#ffe066','SHIP IT')}
-function sconce(x,y){return RR(x-1.5,y,3,8,1,'#7a4a2c')+P('M'+(x-6)+' '+(y+1)+' l12 0 l-3 -9 l-6 0z','#ffe9b0',K(.8))}
+  +T(x+17,y+40,6,'#ffe066','SHIP IT');s=wrap(s);return s}
+// Đèn tường; bấm để bật, tắt (ban đêm đèn bật thì toả sáng)
+function sconce(x,y){const k=x+','+y,on=!LAMP_OFF.has(k);if(on&&NIGHT)GLOWS.push([x,y+4]);
+ return clk('lamp',k,RR(x-1.5,y,3,8,1,'#7a4a2c')+P('M'+(x-6)+' '+(y+1)+' l12 0 l-3 -9 l-6 0z',on?'#ffe9b0':'#9a9488',K(.8)),on?'Bấm để tắt đèn':'Bấm để bật đèn')}
 // Lối đi thảm đỏ từ bàn của bạn chạy thẳng xuống
 function aisle(x,y,w,h){let s=R(x,y,w,h,'#a3373a')+R(x+3,y,2,h,'#e0b65a')+R(x+w-5,y,2,h,'#e0b65a');for(let yy=y+10;yy<y+h-8;yy+=18)s+=P('M'+(x+w/2)+' '+yy+' l4 4 l-4 4 l-4 -4z','#c9585a');return s}
 // Thảm dưới mỗi dãy bàn, viền màu của tính năng
 function rugBlock(x,y,w,h,c){return RR(x,y,w,h,8,c,' fill-opacity=".13" stroke="'+c+'" stroke-width="2"')+RR(x+5,y+5,w-10,h-10,5,'none',' stroke="'+c+'" stroke-opacity=".45" stroke-width="1" stroke-dasharray="5 4"')}
 // Đồ đặt giữa hai bàn: cây, tủ hồ sơ, thùng rác (b: chân đồ vật)
 function gapDeco(kind,x,b){
- if(kind===0)return '<g transform="translate('+x+','+b+') scale(.72)">'+plantBig(0,0)+'</g>';
+ if(kind===0)return '<g transform="translate('+x+','+b+') scale(.72)">'+plantBig(0,0,'g'+x+','+b)+'</g>';
  if(kind===1)return RR(x-7,b-28,14,28,1.5,'#9aa3b5',K(.9))+R(x-6,b-19,12,1,'#7d879b')+R(x-6,b-10,12,1,'#7d879b')+RR(x-2.5,b-25,5,1.8,.9,'#e4e9f0')+RR(x-2.5,b-16,5,1.8,.9,'#e4e9f0')+RR(x-2.5,b-7,5,1.8,.9,'#e4e9f0')+plantSmall(x,b-28);
  if(kind===2)return P('M'+(x-5)+' '+(b-11)+' l10 0 l-1.5 11 l-7 0z','#6c7488',K(.8))+C(x-1,b-12,2,'#fbfbf7',K(.4))+C(x+2,b-11.5,1.6,'#fbfbf7',K(.4));
  return ''}
 // Góc nghỉ dưới cùng: thảm, đèn cây, sofa, ổ chó, ghế lười, kệ sách, máy in, máy bán nước. b: chân đồ vật
-function lounge(b){let s=E(112,b-2,72,9,'#7b9ac9',' fill-opacity=".55" stroke="#5a78a8" stroke-width="1.5"')+E(112,b-2,60,6,'none',' stroke="#e7eefc" stroke-opacity=".6" stroke-dasharray="4 3"');
+function lounge(b,bed){let s=E(112,b-2,72,9,'#7b9ac9',' fill-opacity=".55" stroke="#5a78a8" stroke-width="1.5"')+E(112,b-2,60,6,'none',' stroke="#e7eefc" stroke-opacity=".6" stroke-dasharray="4 3"');
  s+=LN('M22 '+b+' l0 -42','#3b3b3b',1.6)+E(22,b,6,1.6,'#3b3b3b')+P('M14 '+(b-40)+' l16 0 l-4 -10 l-8 0z','#ffe9b0',K(.8));
  const x=50;
  s+=RR(x,b-36,96,24,7,'#5b7fbf',K(1))+R(x+48,b-34,1,20,'#4f6fa8')+RR(x+4,b-17,88,12,3,'#6f93d3',K(1))+R(x+48,b-17,1,12,'#4f6fa8')
   +RR(x-5,b-25,13,22,5,'#5b7fbf',K(1))+RR(x+88,b-25,13,22,5,'#5b7fbf',K(1))+RR(x+12,b-31,18,13,4,'#f2c14e',K(.8)+ROT(-8,x+21,b-24))+RR(x+66,b-31,18,13,4,'#e07a6a',K(.8)+ROT(8,x+75,b-24))
   +RR(x+2,b-4,4,4,1,'#5e3820')+RR(x+90,b-4,4,4,1,'#5e3820');
  s+=RR(156,b-14,14,14,1.5,'#b9824e',K(.8))+E(163,b-15,7,1.5,'#d9a46c',K(.6))+RR(160,b-21,6,6,1.5,'#ffffff',K(.5));
- s+=E(BED_X,b+3,17,6,'#8a5a3a',K(.9))+E(BED_X,b+2,13,3.8,'#ecd8b6')+RR(BED_X+19,b+2,8,2,1,'#fbfbf7',K(.4))+C(BED_X+19,b+2,1.5,'#fbfbf7',K(.4))+C(BED_X+27,b+2,1.5,'#fbfbf7',K(.4));
+ if(bed)s+=dogBed(BED_X,b);
  s+=plantBig(246,b);
  s+=E(290,b-8,14,9,'#e07a1f',K(1))+E(285,b-11,5,3,'rgba(255,255,255,.25)');
  s+=RR(322,b-30,70,30,2,'#8a5634',K(1))+R(325,b-27,64,24,'#5a3420')+R(325,b-16,64,2,'#a06a42');
@@ -603,9 +762,7 @@ function lounge(b){let s=E(112,b-2,72,9,'#7b9ac9',' fill-opacity=".55" stroke="#
  s+=plantSmall(334,b-30)+RR(372,b-36,12,6,1,'#e05555',K(.5));
  s+=RR(444,b-22,44,22,2,'#9aa3b5',K(1))+R(447,b-14,38,1,'#7d879b')+RR(448,b-36,36,14,2,'#e4e9f0',K(.8))+RR(452,b-40,28,5,1,'#ffffff',K(.5))+C(478,b-30,1.3,'#55d27a')+R(452,b-27,20,2,'#3a3d4a');
  s+=P('M500 '+(b-12)+' l12 0 l-2 12 l-8 0z','#6c7488',K(.8))+C(504,b-13,2.2,'#fbfbf7',K(.4));
- s+=RR(538,b-52,40,52,3,'#c94040',K(1))+RR(543,b-47,22,34,1.5,'#1f2a45');
- for(let r=0;r<3;r++)for(let c=0;c<3;c++)s+=RR(546+c*6.5,b-44+r*11,4.5,8,1.5,['#f2c14e','#4fa35a','#3f7ee0'][(r+c)%3]);
- s+=RR(568,b-44,6,14,1,'#e9e3d8',K(.4))+RR(545,b-10,18,5,1,'#2b1d16');
+ s+=vending(538,b);
  s+=plantBig(610,b);
  return s}
 /* ---------- nhân vật ---------- */
@@ -636,10 +793,8 @@ function sitBack(cx,y,L,role,color,pose){
   ?RR(x,y-12,5,20,2.5,o.shirt,K(.9))+C(x+2.5,y-12.5,2.7,L.skin,K(.8))
   :RR(x,y+2,5,15,2.5,o.shirt,K(.9))+C(x+2.5,y+2.5,2.3,L.skin,K(.8)))+'</g>';
  // tay vươn tới bàn phím vẽ trước thân, thân che phần trong
- // stretch: vươn vai (hoạt hình vui), hai tay giơ cao chếch ra ngoài, vẽ sau đầu như tay giơ hỏi
- const stretch=pose==='stretch';
- if(!stretch)s+=arm(cx-13,'armL',false);
- if(pose!=='hand'&&!stretch)s+=arm(cx+8,'armR',false);
+ s+=arm(cx-13,'armL',false);
+ if(pose!=='hand')s+=arm(cx+8,'armR',false);
  if(L.style==='long')s+=RR(cx-8,y+4,16,16,6,L.hair,K(.9));
  s+=RR(cx-10.5,y+12,21,20,7,o.shirt,K(1))+RR(cx-10.5,y+12,21,20,7,'url(#shd)');
  if(role==='coder')s+=E(cx,y+14.5,8.6,3.8,o.dark,K(.8))+E(cx,y+14,5.5,1.8,tint(o.dark,-.3));
@@ -649,61 +804,45 @@ function sitBack(cx,y,L,role,color,pose){
  s+=hairExtra(cx,y,L)+E(cx-7.2,y+8,1.8,2.4,L.skin,K(.7))+E(cx+7.2,y+8,1.8,2.4,L.skin,K(.7));
  s+=C(cx,y+7,7.3,L.hair,K(1))+E(cx-2.6,y+3.4,3,1.6,'rgba(255,255,255,.22)');
  if(role==='master')s+=headset(cx,y+.5,false);
+ if(HATS)s+=santa(cx,y);
  if(pose==='hand')s+=arm(cx+8,'armR',true);
- if(stretch)s+='<g'+ROT(-14,cx-10.5,y+8)+'>'+arm(cx-13,'armL',true)+'</g><g'+ROT(14,cx+10.5,y+8)+'>'+arm(cx+8,'armR',true)+'</g>';
  return '<g class="sit '+pose+'">'+s+'</g>';
 }
 // Phần tóc phía trước (nhìn thẳng): chỏm tóc và mái
 function hairCap(cx,y){return 'M'+(cx-7.7)+' '+(y+7.5)+' C'+(cx-8.6)+' '+(y-4.6)+' '+(cx+8.6)+' '+(y-4.6)+' '+(cx+7.7)+' '+(y+7.5)
  +' Q'+(cx+5)+' '+(y+2.4)+' '+(cx+1)+' '+(y+3.3)+' Q'+(cx-4)+' '+(y+2.6)+' '+(cx-7.7)+' '+(y+7.5)+'Z'}
-// Người đứng nhìn thẳng. hold: cup (cốc nước), paper (giơ tờ giấy), lens (kính lúp) hoặc rỗng.
-// Hoạt hình vui thêm: cheer (giơ hai tay reo mừng), book (cầm sách đọc), sit (ngồi nhìn thẳng: sofa, ghế lười)
-function standFront(cx,y,L,role,color,hold){
+// Người đứng nhìn thẳng. hold: cup (cốc nước), paper (giơ tờ giấy), lens (kính lúp) hoặc rỗng
+// seated: ngồi trên sofa ở phòng chờ (đầu gối nhô ra, chân ngắn lại); hold thêm book (sách trên đùi),
+// phone (giơ điện thoại), nap (ngủ gật, nhắm mắt)
+function standFront(cx,y,L,role,color,hold,seated){
  const o=outfit(role,color);let s='';
  if(L.style==='long')s+=RR(cx-8.6,y+1,17.2,17,6,L.hair,K(.9));
- const leg=(x,cls)=>'<g class="'+cls+'">'+RR(x,y+24,5.5,12,2,L.pants,K(.9))+E(x+2.75,y+36.4,3.7,1.9,'#2b2118')+'</g>';
- // tay giơ cao, xoay quanh vai chếch ra ngoài (side -1 trái, 1 phải)
- const armUp=(x,side)=>'<g'+ROT(side*18,x+2.5,y+15)+'>'+RR(x,y+1,5,15,2.5,o.shirt,K(.9))+C(x+2.5,y+.8,2.3,L.skin,K(.7))+'</g>';
- if(hold!=='sit')s+=leg(cx-6,'legL')+leg(cx+.5,'legR');
- s+=hold==='cheer'?armUp(cx-12.5,-1):RR(cx-12.5,y+14,5,12,2.5,o.shirt,K(.9))+C(cx-10,y+26,2.2,L.skin,K(.7));
+ const leg=seated
+  ?(x,cls)=>'<g class="'+cls+'">'+RR(x,y+26,5.5,9,2,L.pants,K(.9))+E(x+2.75,y+26.5,3.3,2.6,L.pants,K(.8))+E(x+2.75,y+35.4,3.5,1.8,'#2b2118')+'</g>'
+  :(x,cls)=>'<g class="'+cls+'">'+RR(x,y+24,5.5,12,2,L.pants,K(.9))+E(x+2.75,y+36.4,3.7,1.9,'#2b2118')+'</g>';
+ s+=leg(cx-6,'legL')+leg(cx+.5,'legR');
+ s+=RR(cx-12.5,y+14,5,12,2.5,o.shirt,K(.9))+C(cx-10,y+26,2.2,L.skin,K(.7));
  s+=RR(cx-9.5,y+12,19,15,6,o.shirt,K(1))+RR(cx-9.5,y+12,19,15,6,'url(#shd)');
  if(role==='tester')s+=P('M'+(cx-3.6)+' '+(y+12.5)+' l3.6 6 l3.6 -6z',o.inner,K(.6))+LN('M'+cx+' '+(y+18.5)+' l0 8',o.shade,.9)
   +RR(cx-7,y+19,4,4,.8,'none',' stroke="'+o.shade+'" stroke-width=".8"')+LN('M'+(cx-6)+' '+(y+19.5)+' l0 -2.5','#3f7ee0',.9);
  else if(role==='master'||role==='boss')s+=P('M'+(cx-3.8)+' '+(y+12.5)+' l3.8 4 l3.8 -4z','#ffffff',K(.6))+P('M'+cx+' '+(y+15.6)+' l-1.7 2 l1.7 7.4 l1.7 -7.4z','#d64545',K(.5));
  else s+=E(cx,y+13.6,6.2,2.3,o.dark,K(.6))+LN('M'+(cx-2.4)+' '+(y+15.2)+' l0 4','#f4efe6',.9)+LN('M'+(cx+2.4)+' '+(y+15.2)+' l0 4','#f4efe6',.9)+RR(cx-5,y+20,10,5,2,'rgba(0,0,0,.14)');
  s+=RR(cx-2.5,y+10,5,4,1.5,L.skin)+hairExtra(cx,y,L)+C(cx,y+6.5,7.4,L.skin,K(1))+P(hairCap(cx,y),L.hair,K(.9))+E(cx-3,y+1.5,2.6,1.2,'rgba(255,255,255,.25)');
- s+='<g class="eyes">'+E(cx-2.8,y+7.6,1.05,1.4,'#2b2b2b')+E(cx+2.8,y+7.6,1.05,1.4,'#2b2b2b')+C(cx-2.5,y+7.1,.4,'#fff')+C(cx+3.1,y+7.1,.4,'#fff')+'</g>'
+ const dy=hold==='book'||hold==='phone'?.7:0; // nhìn xuống sách, điện thoại
+ s+=(hold==='nap'?LN('M'+(cx-4)+' '+(y+7.6)+' q1.2 1 2.4 0 M'+(cx+1.6)+' '+(y+7.6)+' q1.2 1 2.4 0','#2b2b2b',.8)
+  :'<g class="eyes">'+E(cx-2.8,y+7.6+dy,1.05,1.4,'#2b2b2b')+E(cx+2.8,y+7.6+dy,1.05,1.4,'#2b2b2b')+C(cx-2.5,y+7.1+dy,.4,'#fff')+C(cx+3.1,y+7.1+dy,.4,'#fff')+'</g>')
   +E(cx-4.7,y+9.9,1.5,.8,'#f19a9a',' opacity=".75"')+E(cx+4.7,y+9.9,1.5,.8,'#f19a9a',' opacity=".75"')+LN('M'+(cx-1.4)+' '+(y+10.4)+' q1.4 1.3 2.8 0','#7a3b2a',.8);
  if(role==='master')s+=headset(cx,y,true);
+ if(HATS)s+=santa(cx,y);
  if(hold==='paper')s+='<g class="wave">'+RR(cx+7.5,y+3,5,13,2.5,o.shirt,K(.9))+RR(cx+6,y-10,14,12,1.2,'#ffffff',K(.8))
   +LN('M'+(cx+8.5)+' '+(y-7)+' l8 0 M'+(cx+8.5)+' '+(y-4.5)+' l8 0 M'+(cx+8.5)+' '+(y-2)+' l5 0','#9aa3b5',.8)+LN('M'+(cx+8.5)+' '+(y+.5)+' l6 0','#d64545',.8)+C(cx+10,y+3,2.3,L.skin,K(.7))+'</g>';
- else if(hold==='cheer')s+=armUp(cx+7.5,1);
+ else if(hold==='phone')s+=RR(cx+6.5,y+13,5,9,2.5,o.shirt,K(.9))+RR(cx+3.5,y+12,5,8,1.2,'#2d2d3a',K(.6))+R(cx+4.3,y+13,3.4,5.6,'#8fd3f4')+C(cx+7.5,y+19.5,2.2,L.skin,K(.7));
+ else if(hold==='book')s+=RR(cx+7.5,y+14,5,12,2.5,o.shirt,K(.9))+'<g'+ROT(-8,cx+4,y+25)+'>'+RR(cx-3,y+21,14,9,1.2,'#c94040',K(.7))+R(cx-2,y+21.8,5.8,7,'#fbfbf4')+R(cx+4.2,y+21.8,5.8,7,'#fbfbf4')
+  +LN('M'+(cx-.8)+' '+(y+24)+' l4 0 M'+(cx-.8)+' '+(y+26)+' l3.5 0 M'+(cx+5.4)+' '+(y+24)+' l4 0','#b9b0a3',.6)+'</g>'+C(cx+10,y+26,2.2,L.skin,K(.7));
  else s+='<g class="'+(hold==='cup'?'sip':'')+'">'+RR(cx+7.5,y+14,5,12,2.5,o.shirt,K(.9))
   +(hold==='cup'?RR(cx+9,y+20,6.5,7.5,1.3,'#ffffff',K(.7))+R(cx+9.8,y+20.8,4.9,2,'#bfe3f5'):'')
   +(hold==='lens'?LN('M'+(cx+10)+' '+(y+26)+' l4 -5','#7a4a22',1.8)+C(cx+15.5,y+18,4,'#bfe3f5',K(.8))+C(cx+14.4,y+16.9,1,'#fff'):'')
   +C(cx+10,y+26,2.2,L.skin,K(.7))+'</g>';
- // sách mở cầm trước bụng, hai tay đỡ hai mép
- if(hold==='book')s+=P('M'+(cx-9)+' '+(y+17)+' l9 2 l0 8 l-9 -2z','#ffffff',K(.7))+P('M'+(cx+9)+' '+(y+17)+' l-9 2 l0 8 l9 -2z','#f4efe6',K(.7))
-  +LN('M'+(cx-7)+' '+(y+20)+' l5 1 M'+(cx-7)+' '+(y+22.5)+' l5 1 M'+(cx+7)+' '+(y+20)+' l-5 1','#9aa3b5',.6)+C(cx-9,y+24,2.2,L.skin,K(.7))+C(cx+9,y+24,2.2,L.skin,K(.7));
- // ngồi nhìn thẳng: cẳng chân thõng xuống, đùi chĩa ra trước nên ngắn lại và che phần dưới thân
- if(hold==='sit')s+=RR(cx-7.5,y+27,5.5,8,2,L.pants,K(.9))+RR(cx+2,y+27,5.5,8,2,L.pants,K(.9))+E(cx-4.75,y+35.3,3.6,1.8,'#2b2118')+E(cx+4.75,y+35.3,3.6,1.8,'#2b2118')
-  +RR(cx-8.5,y+22,8,7,3,L.pants,K(.9))+RR(cx+.5,y+22,8,7,3,L.pants,K(.9));
- return s;
-}
-// Người đứng quay lưng (ngắm cửa sổ, pha cà phê, mua nước…): cùng khung với standFront (y: đỉnh đầu, chân ở y+38)
-function standBack(cx,y,L,role,color){
- const o=outfit(role,color);
- const leg=(x,cls)=>'<g class="'+cls+'">'+RR(x,y+24,5.5,12,2,L.pants,K(.9))+E(x+2.75,y+36.4,3.7,1.9,'#2b2118')+'</g>';
- const arm=x=>RR(x,y+14,5,12,2.5,o.shirt,K(.9))+C(x+2.5,y+26,2.2,L.skin,K(.7));
- let s=leg(cx-6,'legL')+leg(cx+.5,'legR')+arm(cx-12.5)+arm(cx+7.5);
- if(L.style==='long')s+=RR(cx-8,y+4,16,16,6,L.hair,K(.9));
- s+=RR(cx-9.5,y+12,19,15,6,o.shirt,K(1))+RR(cx-9.5,y+12,19,15,6,'url(#shd)');
- if(role==='coder')s+=E(cx,y+14,7.6,3.4,o.dark,K(.8));
- if(role==='tester')s+=LN('M'+cx+' '+(y+16)+' l0 10',o.shade,1);
- if(L.style==='long')s+=RR(cx-7,y+10,14,9,4,L.hair);
- s+=hairExtra(cx,y,L)+E(cx-7.2,y+7.5,1.6,2.2,L.skin,K(.7))+E(cx+7.2,y+7.5,1.6,2.2,L.skin,K(.7));
- s+=C(cx,y+6.5,7.4,L.hair,K(1))+E(cx-2.6,y+3,3,1.6,'rgba(255,255,255,.22)');
- if(role==='master')s+=headset(cx,y,false);
  return s;
 }
 /* ---------- bàn ghế, đồ trên bàn ---------- */
@@ -739,43 +878,32 @@ function deskDeco(id,x,b){switch(hashN(id+'#')%5){
 function chair(cx,y){return R(cx-1.5,y+18,3,6,'#2f333d')+RR(cx-11,y+23.5,22,2.5,1.2,'#2f333d')+C(cx-10,y+27,1.7,'#1f2229')+C(cx+10,y+27,1.7,'#1f2229')+C(cx,y+27,1.7,'#1f2229')
  +RR(cx-12,y+13,24,5.5,2.7,'#3d4250',K(.8))+RR(cx-10,y,20,16,5,'#4f5669',K(1))+RR(cx-8,y+2,16,3,1.5,'rgba(255,255,255,.18)')}
 /* ---------- bong bóng, biển tên ---------- */
-// Bề rộng bong bóng theo chữ (cỡ 8.5): dùng chung cho bong bóng trạng thái, bong bóng thoại và roi nhỏ đặt cạnh nó
-const bubbleW=t=>Math.max(15,t.length*5.4+9);
 function bubble(cx,y,txt,kind){
  const col={run:['#ffffff','#1f7a4d'],wait:['#fff6dc','#9a5a00'],idle:['#efe9df','#8a8278'],bad:['#ffe6e3','#b23030']}[kind];
- const w=bubbleW(txt),x=cx-w/2;
+ const w=Math.max(15,txt.length*5.4+9),x=cx-w/2;
  const cls=kind==='wait'||kind==='bad'?'bob':txt==='z'?'zz':'';
  return '<g class="bub '+cls+'">'
   +'<rect x="'+x+'" y="'+y+'" width="'+w+'" height="13" rx="3.5" fill="'+col[0]+'" stroke="'+OL+'" stroke-width="1.3"/>'
   +'<path d="M'+(cx-2.5)+' '+(y+12.3)+' l2.5 4 l2.5 -4" fill="'+col[0]+'" stroke="'+OL+'" stroke-width="1.3" stroke-linejoin="round"/>'
   +T(cx,y+9.6,8.5,col[1],txt)+'</g>'}
-// Roi nhỏ (x, y: góc trên trái, rộng ~15, cao ~14): gợi ý tĩnh "có việc mà chưa ai làm" thay cho quản đốc khi không có
-// chuyển động (tắt hoạt hình vui, máy giảm chuyển động). Cán chéo, dây cuộn lên, hai vạch "tách" ở đầu dây
-function whipIcon(x,y){return '<g class="whip">'+LN('M'+x+' '+(y+13)+' l3.6 -4.8',OL,3.4)+LN('M'+x+' '+(y+13)+' l3.6 -4.8','#a0652e',1.8)
- +LN('M'+(x+3.6)+' '+(y+8.2)+' q.6 -7 6.4 -6.8 q3.4 .4 1.6 3.6',OL,1.2)+LN('M'+(x+12.4)+' '+(y+.6)+' l1.8 -1.8 M'+(x+13.4)+' '+(y+3.4)+' l2.4 0','#d64545',1)+'</g>'}
 // Biển tên: tên và trạng thái ngắn, cắt chữ cho vừa maxW để không đè lên biển bên cạnh
-const LBL_NAME=8,LBL_SHORT=7,LBL_H=20; // cỡ chữ dòng tên, dòng trạng thái; chiều cao biển
 function label(cx,y,name,short,kind,maxW){
  const c={run:'#8ff0b8',wait:'#ffd27a',idle:'#ddd3c5',bad:'#ff9c9c'}[kind];maxW=maxW||90;
- const n=cut(name,Math.floor((maxW-8)/(LBL_NAME*CW))),sh=cut(short,Math.floor((maxW-8)/(LBL_SHORT*CW)));
- const w=Math.min(maxW,Math.max(n.length*LBL_NAME*CW,sh.length*LBL_SHORT*CW)+10);
- return '<g class="lbl"><rect x="'+(cx-w/2)+'" y="'+y+'" width="'+w+'" height="'+LBL_H+'" rx="3.5" fill="rgba(43,33,27,.84)"/>'+T(cx,y+8.5,LBL_NAME,'#fff6e6',n)+T(cx,y+17,LBL_SHORT,c,sh)+'</g>'}
+ const n=cut(name,Math.floor((maxW-8)/(7*CW))),sh=cut(short,Math.floor((maxW-8)/(6*CW)));
+ const w=Math.min(maxW,Math.max(n.length*7*CW,sh.length*6*CW)+10);
+ return '<g class="lbl"><rect x="'+(cx-w/2)+'" y="'+y+'" width="'+w+'" height="18" rx="3.5" fill="rgba(43,33,27,.84)"/>'+T(cx,y+8,7,'#fff6e6',n)+T(cx,y+15.5,6,c,sh)+'</g>'}
 function selBox(x,y,w,h){return '<rect class="sel" x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" rx="6" fill="rgba(255,224,102,.12)" stroke="#ffe066" stroke-width="2"/>'}
 // Trạng thái ngắn ghi dưới bàn
-// fid: mã tính năng của dãy bàn; tiêu đề dãy đã ghi mã này nên bỏ khỏi dòng .now để còn chỗ cho chữ có ích.
-// Bỏ cả chữ "Đang" đầu dòng: bong bóng "…" và tay gõ phím đã nói Master đang làm, biển Master chỉ chứa ~23 ký tự
-function shortOf(a,st,asking,fid){
+function shortOf(a,st,asking){
  if(st.kind==='bad')return 'chưa khai báo';
+ if(a&&a.nowMerged&&st.kind==='idle')return 'xong · đã merge';
  if(asking)return 'đang hỏi Master';
- if(a&&a.now&&st.label===a.now)return cut(((fid?a.now.split(fid).join('').replace(/\(\s*\)/g,'').replace(/\s+/g,' ').trim():'')||a.now).replace(/^Đang\s+/i,''),30);
+ if(a&&a.now&&(st.fromNow||st.label===a.now))return cut(st.label,26);
  if(st.txt==='!')return 'chờ bạn';
- if(st.kind==='run')return st.label.indexOf('Master đang gọi')===0?'Master gọi, đang làm':'đang làm';
+ if(st.kind==='run')return st.label.indexOf('Master đang gọi')===0?'đang làm (Master gọi)':'đang làm';
  if(st.kind==='wait')return 'có '+st.txt+' việc chờ';
- if(/^(Đang chạy ở|Đang ở)/.test(st.label))return 'đang ở '+((st.label.match(/F-\d+/)||[''])[0]);
- if(/^Có việc ở/.test(st.label))return 'có việc ở '+((st.label.match(/F-\d+/)||[''])[0]);
- // Lần Master gọi gần nhất đã xong: rảnh từ giờ đó; khác ngày thì ghi ngày (biển tên hẹp, chữ ngắn mới đọc hết)
- if(a&&a.hist&&a.hist.length){const m=(a.hist[0].end||'').match(/^(\d{4})-(\d\d)-(\d\d)T(\d\d:\d\d)/);
-  if(m){const d=new Date(),today=+m[1]===d.getFullYear()&&+m[2]===d.getMonth()+1&&+m[3]===d.getDate();return 'rảnh từ '+(today?m[4]:m[3]+'/'+m[2])}}
+ if(/^Đang chạy ở/.test(st.label))return 'đang ở '+((st.label.match(/F-\d+/)||[''])[0]);
+ if(a&&a.hist&&a.hist.length){const h=a.hist[0],m=(h.end||'').match(/T(\d\d:\d\d)/);if(m)return 'rảnh · lần cuối '+m[1]}
  return 'rảnh';
 }
 function confetti(cx,y,elapsed){let s='<g class="conf">';const c=['#d64545','#f2c14e','#3f8f4a','#2f6fe0','#8b4fd0'];
@@ -783,74 +911,104 @@ function confetti(cx,y,elapsed){let s='<g class="conf">';const c=['#d64545','#f2
   s+='<rect x="'+x+'" y="'+y+'" width="3" height="5" rx="1" fill="'+c[i%c.length]+'" style="animation-delay:'+d.toFixed(2)+'s"/>'}
  return s+'</g>'}
 /* ---------- trạng thái một agent trong một tính năng ---------- */
+// Phần dòng .now nói về dãy bàn dir. Dòng "Đang làm: F-022 code T-01; F-021 chờ cho push" ở dãy F-021 chỉ còn
+// "F-021 chờ cho push". null khi dòng không chia đoạn, dãy không phải tính năng, hay không đoạn nào có mã của dãy
+// (khi đó dùng cả dòng như cũ). Chờ bạn: đoạn đầu theo cả dòng ("Chờ bạn: …"); đoạn sau thì theo chữ trong đoạn
+function nowPart(a,dir){
+ const code=(String(dir||'').match(/^F-\d+/)||[])[0];if(!code)return null;
+ const parts=a.now.split(/\s*;\s*/).filter(Boolean);if(parts.length<2)return null;
+ const mine=parts.map((t,i)=>({t,i})).filter(p=>(p.t.match(/F-\d+/g)||[]).indexOf(code)>=0);if(!mine.length)return null;
+ const waitWord=/(^|[\s:])chờ (bạn|cho|duyệt|nghiệm thu|push|mr|merge)/i;
+ return{text:mine.map(p=>p.t).join('; '),wait:mine.some(p=>(p.i===0&&a.nowWait)||waitWord.test(p.t))}}
 function stateOf(a,dir){
  if(!a)return{kind:'bad',txt:'?',label:'Chưa khai báo trong agents.txt',on:false};
  const here=a.pending.filter(p=>p.indexOf(dir+'/')===0).length;
  // dir thuộc một trong các tính năng ids ("F-005")? ids rỗng (không biết) hay dir rỗng (cây nước) thì coi là có
- const inF=ids=>!dir||!ids.length||ids.some(F=>dir.indexOf(F+'-')===0);
+ // dir bắt đầu bằng '~' (dãy Làm trực tiếp) thì mọi dòng trạng thái đều tính là ở đây
+ const inF=ids=>!dir||dir[0]==='~'||!ids.length||ids.some(F=>dir.indexOf(F+'-')===0);
  // Agent đang chạy (subagent qua .sub, auto/window qua .job) chỉ hiện "…" ở dãy bàn của tính năng nó đang làm
  const runHere=a.running&&inF(a.runIn||[]),what=a.sub||a.job;
  if(runHere)return{kind:'run',txt:'…',label:a.sub?'Master đang gọi ('+a.sub+')':'Đang chạy'+(a.job?' ('+a.job+')':''),on:true};
  if(a.running&&!here)return{kind:'idle',txt:'z',label:'Đang chạy ở '+what,on:false};
- // Dòng .now của Master: có mã F-NNN thì chỉ hiện ở dãy bàn tính năng đó, không có mã thì hiện ở mọi dãy của Master
- if(a.now&&inF(a.now.match(/F-\d+/g)||[]))return a.nowWait?{kind:'wait',txt:'!',label:a.now,on:true}:{kind:'run',txt:'…',label:a.now,on:true};
- if(here)return{kind:'wait',txt:String(here),label:(Object.hasOwn(MODE_WAIT,a.mode)&&MODE_WAIT[a.mode])||'Có việc, cần mở phiên tay',on:true};
- // Bận ở tính năng khác (.now của Master, hay file chờ ở dãy khác): đừng ghi "Rảnh" kẻo bạn tưởng agent đang rảnh
- const nowIn=(a.now&&a.now.match(/F-\d+/g))||[];
- if(nowIn.length)return{kind:'idle',txt:'z',label:'Đang ở '+[...new Set(nowIn)].join(', ')+': '+a.now,on:false};
- const waitIn=[...new Set(a.pending.map(p=>(p.match(/F-\d+/)||[''])[0]).filter(Boolean))];
- if(waitIn.length)return{kind:'idle',txt:'z',label:'Có việc ở '+waitIn.join(', '),on:false};
+ // Dòng .now của Master: có mã F-NNN thì chỉ hiện ở dãy bàn tính năng đó, không có mã thì hiện ở mọi dãy của Master.
+ // Dòng nói về nhiều tính năng, chia đoạn bằng ";", thì mỗi dãy chỉ hiện các đoạn có mã của dãy đó (nowPart)
+ // Dòng bắt đầu bằng "Rảnh"/"Xong" (cùng luật với masterBusy): Master không làm gì, chỉ ghi lại việc vừa xong. Ngồi "z",
+ // nhãn vẫn là dòng đó; không hiện "…" như đang làm
+ if(a.now&&!a.nowMerged&&!here&&/^\s*(rảnh|xong)\b/i.test(a.now))return{kind:'idle',txt:'z',label:a.now,on:false,fromNow:true};
+ if(a.now&&!a.nowMerged&&inF(a.now.match(/F-\d+/g)||[])){
+  const p=nowPart(a,dir),label=p?p.text:a.now,wait=p?p.wait:a.nowWait;
+  return wait?{kind:'wait',txt:'!',label,on:true,fromNow:true}:{kind:'run',txt:'…',label,on:true,fromNow:true}}
+ if(here)return{kind:'wait',txt:String(here),label:MODE_WAIT[a.mode]||'Có việc, cần mở phiên tay',on:true};
  return{kind:'idle',txt:'z',label:'Rảnh',on:false};
 }
 
 /* ---------- dựng cảnh ---------- */
 const CW=0.6; // độ rộng một ký tự monospace so với cỡ chữ
 const cut=(t,n)=>t.length>n?t.slice(0,Math.max(1,n-1))+'…':t;
-// Khung rộng W. Tường cao tới FLOOR_Y. Các dãy bàn từ LX tới BR, cách nhau GAP (lối đi cho thú cưng).
+// Toạ độ văn phòng bắt đầu từ x=0, rộng OW. Tường cao tới FLOOR_Y. Các dãy bàn từ LX tới BR, cách nhau GAP (lối đi cho thú cưng).
 // Lối đi thảm đỏ từ AX, rộng AW, chính giữa là bàn của bạn. TOP: dãy bàn đầu tiên. Dưới cùng là góc nghỉ.
-// TOP: dãy bàn đầu tiên; lối chó mèo phía trên nó, q4(TOP-12)=204, nằm dưới hàng biển tên thứ ba ở cây nước (y 162-182),
-// để con vật (lớp #pets nằm trên cảnh) không che tên và không chặn cú bấm vào agent ở cây nước
-const W=720, FLOOR_Y=118, LX=24, BR=640, AX=652, AW=48, OWNER_X=AX+AW/2, COL0=LX+124, STEP=98, PER_ROW=5, ROW_H=130, HEAD=30, TOP=216, GAP=24;
-// HOLE_X: lỗ chuột ở chân tường, giữa cửa và bảng trắng, trên lối sát tường (lối này bắt đầu sau cây nước, xem BASE_X0).
-// DOOR_X: mép trái cửa (quản đốc của hoạt hình vui ra vào ở đây)
-const BED_X=200, HOLE_X=360, DOOR_X=298;
-// Khối gọn: tính năng có tối đa COMPACT_SEATS chỗ (Master và 1-2 người: làn nhanh, đang làm rõ, làm trực tiếp) chỉ rộng
-// nửa hàng, hai khối gọn chung một hàng, để vài việc nhỏ không mỗi việc chiếm cả một dãy bàn trống, đẩy dãy khác xuống dưới.
-// HALF_W đủ chỗ cho bàn Master, hai bàn và biển tên của bàn cuối: SEAT_DX + STEP + 72/2 + DESK_LBL_W/2 = 306
-const COMPACT_SEATS=3, MID_GAP=4, HALF_W=(BR-LX-MID_GAP)/2, SEAT_DX=COL0-LX;
-// Khối phiên chat (Master không cầm tính năng nào đang mở) không phải tính năng nào: màu trung tính, không lấy màu của bảng màu tính năng
-const DIRECT_COLOR='#6f7f94';
-// Biển tên rộng tối đa bằng khoảng cách tâm hai bàn kề nhau trừ 2, để không đè biển bên cạnh.
-// Bàn Master (rộng 100) cách bàn đầu tiên 102 đơn vị: biển Master rộng tới 2*102 - DESK_LBL_W
-const DESK_LBL_W=STEP-2, MASTER_LBL_W=108;
-// Cây nước: tối đa COOLER_MAX người đứng cách nhau COOLER_STEP, đỉnh đầu ở COOLER_Y; biển tên so le COOLER_ROWS hàng để mỗi biển rộng hơn
-const COOLER_X=162, COOLER_Y=80, COOLER_STEP=28, COOLER_ROWS=3, COOLER_MAX=5;
-// Sàn trống dưới bảng trắng, giữa lối chó mèo sát chân tường và lối trên dãy bàn đầu: nhãn pháo giấy, dưới nó là
-// bong bóng "watch.sh ngừng bất thường" (hai cái hiện cùng lúc cũng không chồng nhau, không che người hay cửa)
-const NOTE_X=436, PARTY_Y=127, DEAD_Y=147;
-const NIGHT=!!(window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches);
+// Từ trái sang phải: phòng chờ và góc giải trí (màn rộng, rộng LW, từ L0 tới LR), cột của bạn (bàn sếp ở trên,
+// lối đi thảm đỏ chạy xuống, rộng BW, từ -BW tới 0), rồi các phòng ban (từ 0 tới OW). Toạ độ phòng ban giữ như cũ.
+// Khung nhìn (viewBox) từ VX, rộng VW; khung càng rộng thì mỗi hàng càng nhiều bàn, nhân vật giữ gần đúng cỡ.
+const FLOOR_Y=118, LX=24, AW=48, BW=72, STEP=98, ROW_H=130, HEAD=30, TOP=192, GAP=24, HOLE_X=284;
+// cỡ hiển thị mong muốn (điểm ảnh mỗi đơn vị); cỡ nhỏ nhất còn hiện phòng chờ; cỡ nhỏ nhất khi thu cảnh cho vừa chiều cao cửa sổ
+const PX_PER_UNIT=1.6, MIN_WIDE_PX=1.2, MIN_PX=0.9;
+let WIDE=false, LW=0, L0=-BW, LR=-BW, VX=-BW, VW=792, OW=720, AX=-60, BR=708, OWNER_X=-36, PER_ROW=5, BED_X=200, SCENE_PX=1.6;
+// Chiều cao dành cho cảnh văn phòng: cả cửa sổ, trừ khung viền của khối (padding 6 và viền 3 mỗi bên)
+const sceneAvail=()=>Math.max(420,innerHeight-20);
+function layout(vwMin){
+ const sc=$('.scene'),cw=Math.max(320,(sc&&sc.clientWidth||1212)-12),fit=w=>cw/(w+BW+720)>=MIN_WIDE_PX;
+ LW=fit(300)?300:fit(192)?192:0;WIDE=LW>0; // phòng chờ rộng 300 (7 chỗ một hàng) hay 192 (4 chỗ), màn hẹp thì không có
+ LR=-BW;L0=LR-LW;VX=L0;
+ VW=Math.max(LW+BW+720,Math.round(cw/PX_PER_UNIT/4)*4,vwMin||0);
+ OW=VW+VX;BR=OW-12;OWNER_X=-BW/2;XR=OWNER_X;AX=OWNER_X-AW/2;
+ PER_ROW=Math.max(5,Math.floor((BR-LX-126)/STEP)); // một dãy đủ PER_ROW bàn rộng 126+PER_ROW*STEP, vừa khít BR-LX
+ BED_X=WIDE?L0+60:200;SCENE_PX=cw/VW;
+}
+// Ngày, chiều tà, đêm theo giờ thật của máy (không theo chế độ tối của hệ điều hành).
+// Xem thử giờ khác: thêm ?gio=21 vào địa chỉ trang
+let NIGHT=false,DUSK=false;
+const FORCE_H=(()=>{const v=new URLSearchParams(location.search).get('gio');return v!=null&&v!==''&&!isNaN(v)?Number(v):null})();
+function timeOfDay(){const h=FORCE_H!=null?FORCE_H:new Date().getHours();NIGHT=h>=19||h<6;DUSK=!NIGHT&&(h>=17||h<7)}
 const MOTION_OK=!window.matchMedia||!window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 // Nhớ chỗ của từng agent ở lần vẽ trước: đổi chỗ (cây nước ↔ bàn) thì cho đi bộ; tính năng vừa xong thì bắn pháo giấy
-const PREV_PLACE=new Map(),PREV_STATUS=new Map(),ARRIVE=new Map();let PARTY=[];
+const PREV_PLACE=new Map(),PREV_STATUS=new Map(),PREV_ITEM=new Map(),PREV_NOW=new Map(),PREV_RUN=new Map(),ARRIVE=new Map();let PARTY=[];
+// Chỗ của từng agent ở lần vẽ gần nhất: x, y (đỉnh đầu), say (chỗ bong bóng phản ứng), foot (chân, gần lối đi), kbY (mặt bàn cạnh bàn phím)
+let PLACES=new Map();const STARTLE=new Map(),CHEER=new Map();
 const WALK_MS=1400;
 // Agent vừa đi bộ tới chỗ mới: ẩn ở chỗ mới cho tới khi người đi bộ tới nơi (kể cả qua các lần làm mới 3 giây)
 const arriving=id=>{const t=ARRIVE.get(id);if(!t)return null;const e=Date.now()-t;return e<WALK_MS+50?e:null};
-// key: chỗ ngồi ("<dãy>/<ID>", "cooler/<ID>"), riêng cho từng chỗ vì một agent có thể ngồi ở nhiều dãy bàn
-const agG=(id,label,inner,key)=>{const e=arriving(id);
- return '<g class="ag'+(openId===id?' on':'')+(e!=null?' arrive':'')+(FUN.hide.has(key)?' away':'')+'"'+(e!=null?' style="animation-delay:-'+(e/1000).toFixed(2)+'s"':'')
-  +' data-id="'+esc(id)+'" data-k="'+esc(key)+'" tabindex="0" role="button" aria-label="'+esc(id+': '+label)+'"><title>'+esc(id+': '+label)+'</title>'+inner+'</g>'};
-// Tìm lại nhân vật sau khi vẽ lại: đúng chỗ ngồi nếu còn, không thì (vừa đổi chỗ) chỗ đầu tiên của agent đó
-const findAg=(root,key,id)=>(key&&root.querySelector('.ag[data-k="'+CSS.escape(key)+'"]'))||(id?root.querySelector('.ag[data-id="'+CSS.escape(id)+'"]'):null);
+const agG=(id,label,inner)=>{const e=arriving(id),now=Date.now();
+ const fx=((HIDE.get(id)||0)>now?' gone':'')+((STARTLE.get(id)||0)>now?' startle':'')+((CHEER.get(id)||0)>now?' cheer':'')+(CATDESK===id?' catted':'');
+ return '<g class="ag'+(openId===id?' on':'')+fx+(e!=null?' arrive':'')+'"'+(e!=null?' style="animation-delay:-'+(e/1000).toFixed(2)+'s"':'')
+  +' data-id="'+esc(id)+'" tabindex="0" role="button" aria-label="'+esc(id+': '+label)+'"><title>'+esc(id+': '+label)+'</title>'+inner+'</g>'};
 
+/* ---------- đã chờ bạn bao lâu ---------- */
+// Tính từ lần sửa cuối của file đang chờ bạn (hay dòng "Chờ bạn:" của Master), lấy cái sớm nhất trong tính năng
+/* ---------- Master làm trực tiếp ---------- */
+// Master chưa rảnh: dòng trạng thái (.now) còn hiệu lực, tức không trống, không bắt đầu bằng "Rảnh"/"Xong",
+// và nhánh nó nói chưa vào nhánh chính. Master như vậy mà không thuộc tính năng nào đang mở (làn trực tiếp,
+// chờ bạn push hay duyệt MR…) thì ngồi ở dãy bàn "Làm trực tiếp" trong văn phòng, không ra phòng chờ
+const masterBusy=a=>a.role==='master'&&!!a.now&&!a.nowMerged&&!/^\s*(rảnh|xong)\b/i.test(a.now);
+const DIRECT_W=116; // một bàn Master (rộng 100) và khoảng cách
+function directBlock(ids,byId){
+ const wait=ids.some(id=>(byId[id]||{}).nowWait),per=Math.max(1,Math.floor((BR-LX-16)/DIRECT_W)),rows=Math.ceil(ids.length/per),cols=Math.min(per,ids.length);
+ const f={id:'Làm trực tiếp',title:'',dir:'~direct',status:'in_dev',to:wait?'owner':'none',lane:'',items:[],members:ids,svLabel:wait?'chờ bạn':'đang làm'};
+ return{f,color:'#5b6b8a',direct:true,master:'',others:ids,rows,per,w:Math.max(240,16+cols*DIRECT_W),h:HEAD+rows*ROW_H+6}}
+function waitSince(f,id){let t=0;
+ S.owner.forEach(o=>{if(o.path.indexOf(f.dir+'/')===0&&o.at&&(!t||o.at<t))t=o.at});
+ const m=(S.masters||[]).find(m=>m.id===id&&m.waitOwner);if(m&&m.at&&(!t||m.at<t))t=m.at;return t}
+const durShort=ms=>{const m=Math.floor(ms/60000);if(m<1)return 'mới';if(m<60)return m+' phút';const h=Math.floor(m/60);if(h<24)return h+'g'+(m%60?String(m%60).padStart(2,'0'):'');return Math.floor(h/24)+' ngày'};
+const durLong=ms=>{const m=Math.floor(ms/60000);if(m<1)return 'vừa xong';if(m<60)return m+' phút';const h=Math.floor(m/60);if(h<24)return h+' giờ'+(m%60?' '+(m%60)+' phút':'');return Math.floor(h/24)+' ngày'+(h%24?' '+(h%24)+' giờ':'')};
+// dưới 30 phút xanh, dưới 2 giờ vàng, lâu hơn thì đỏ
+const waitCol=ms=>ms<30*60e3?'#3f8f4a':ms<2*3600e3?'#c98a12':'#c23b3b';
+function waitBadge(x,y,ms){const t='⏱ '+durShort(ms),w=t.length*4.4+10;
+ return '<g class="lbl">'+RR(x,y,w,12,3,waitCol(ms),K(.6))+T(x+w/2,y+8.6,7,'#ffffff',t)+'</g>'}
 // Một chỗ ngồi: màn hình, bàn, đồ trên bàn, người quay lưng, ghế, bong bóng, biển tên
 // Y: mép trên mặt bàn; đầu người ngồi ở Y+6, người đứng ở Y-2
 function station(f,id,a,x,w,top,isMaster,color){
  const Y=top+50,cx=x+w/2,role=a?a.role:(id.split('-')[0]||'coder');
- // Khối phiên chat chỉ có dòng .now (không file, có khi không mã F-NNN): đang làm, hay chờ bạn. Dòng không đổi quá
- // STALE_NOW_MS thì phiên có thể đã đóng: ngồi gật gù, không gõ phím, kẻo dòng từ mấy hôm trước trông như việc đang làm
- const since=f.direct?whenOf(a.nowAt):'',nowOld=f.direct&&!a.nowWait&&Date.now()-a.nowAt>STALE_NOW_MS;
- let st=!f.direct?stateOf(a,f.dir):a.nowWait?{kind:'wait',txt:'!',label:a.now,on:true}
-  :nowOld?{kind:'idle',txt:'z',label:a.now+' (không đổi từ '+since+', phiên có thể đã đóng)',on:false}:{kind:'run',txt:'…',label:a.now,on:true};
+ let st=stateOf(a,f.dir);
  // Master không còn file chờ nhưng tính năng đang chờ chủ dự án: hiện "!" thay vì "z" (như trước)
  if(isMaster&&st.kind==='idle'&&S.owner.some(o=>o.path.indexOf(f.dir+'/')===0))st={kind:'wait',txt:'!',label:'Chờ bạn (xem mục Cần bạn)',on:true};
  // Câu hỏi của agent này trong tính năng còn mở, chưa tới lượt nó: giơ tay
@@ -867,200 +1025,232 @@ function station(f,id,a,x,w,top,isMaster,color){
  if(role==='tester')s+=lensProp(cx+13,Y);
  if(bugs)s+=bug(x+4,Y+12);
  // Master chờ bạn: đứng dậy quay lại, giơ tờ giấy; còn lại ngồi quay lưng nhìn màn hình
- if(standUp)s+=chair(cx+20,Y+27)+standFront(cx-8,Y-2,L,role,color,'paper');
+ if(standUp){const since=waitSince(f,id);s+=chair(cx+20,Y+27)+standFront(cx-8,Y-2,L,role,color,'paper')+(since?waitBadge(cx+14,Y-17,Date.now()-since):'')}
  else s+=(a?sitBack(cx,Y+6,L,role,color,pose):'<g opacity=".45">'+sitBack(cx,Y+6,L,role,'#8f9bb0','idle')+'</g>')+chair(cx,Y+27);
- // khối phiên chat: tiêu đề khối đã ghi dòng .now, biển tên chỉ ghi từ lúc nào (biết việc nhỏ kéo dài bao lâu)
- const short=f.direct?(standUp?'chờ bạn':nowOld?'không đổi':'đang làm')+' từ '+since:shortOf(a,st,asking,f.id);
- s+=bubble(cx,top+4,bubbleTxt,bubbleKind)+label(cx,Y+56,id,short,asking?'wait':st.kind,isMaster?MASTER_LBL_W:DESK_LBL_W);
- // có việc mà chưa ai làm (bong bóng số, không giơ tay hỏi): quản đốc tới nhắc (hoạt hình vui); không có chuyển động
- // thì chỉ vẽ cái roi nhỏ cạnh bong bóng, cùng ý. Đang chạy ở tính năng khác (subagent, auto có việc xếp hàng ở dãy này)
- // thì không ai lười cả: không nhắc
- const running=!!(a&&a.running);
- if(pose==='wait'&&/^\d+$/.test(st.txt)&&!running&&!funMotion())s+=whipIcon(cx+bubbleW(bubbleTxt)/2+2,top+3);
- const key=(f.dir||'direct')+'/'+id;
- // chỗ ngồi cho hoạt hình vui (vươn vai, nói chuyện, reo mừng, quản đốc); y như người đứng ở bàn (Y-2), giống chỗ của người đi bộ
- FUN.spots.set(key,{id,key,zone:'desk',x:cx,y:Y-2,pose:standUp?'stand':a?pose:'ghost',kind:st.kind,txt:st.txt,run:running,dir:f.dir,role,color});
- return agG(id,st.label+(asking?' · đang chờ Master trả lời câu hỏi':'')+(bugs?' · có lỗi Tester báo':''),s,key);
-}
-
-// Tiêu đề khối: tên, nhãn trạng thái, nhãn làn. Mọi thứ cắt cho vừa bề rộng khối w (khối gọn chỉ nửa hàng).
-// Tính năng: nhãn trạng thái ngắn và quan trọng ("chờ bạn nghiệm thu") nên cắt tên trước, tên chỉ giữ chắc HEAD_TITLE_KEEP
-// ký tự (mã F-NNN). Khối phiên chat: giữ nguyên tên ("Làm trực tiếp · master-NN"), cắt dòng .now ở nhãn trạng thái
-const HEAD_FS=8.5, CHIP_FS=7.5, LANE_FS=7, HEAD_TITLE_KEEP=10;
-function blockHead(b,x,y,w){
- const lane=LANE_NOTE[b.f.lane],lnw=lane?lane.chip.length*CW*LANE_FS+10:0;
- // chỗ cho tên và nhãn trạng thái: khung tiêu đề từ x+4 tới x+w-4, đệm 6 hai bên và giữa các nhãn
- const room=w-26-(lane?lnw+6:0),keep=b.f.direct?b.title.length:Math.min(b.title.length,HEAD_TITLE_KEEP);
- const sv=cut(b.status,Math.max(6,Math.floor((room-keep*CW*HEAD_FS-12)/(CW*CHIP_FS)))),svw=sv.length*CW*CHIP_FS+12;
- const lbl=cut(b.title,Math.floor((room-svw)/(CW*HEAD_FS))),lw=lbl.length*CW*HEAD_FS,lx=x+22+lw+svw;
- let s=RR(x+4,y+6,lw+svw+18+(lane?lnw+6:0),18,4,b.color)+T(x+10,y+18.5,HEAD_FS,'#ffffff',lbl,'start')
-  +'<rect x="'+(x+16+lw)+'" y="'+(y+9)+'" width="'+svw+'" height="12" rx="3" fill="'+(b.warn?'#ffe066':'rgba(255,255,255,.88)')+'"/>'+T(x+16+lw+svw/2,y+17.8,CHIP_FS,b.warn?'#7a2a00':'#3b2a20',sv);
- if(lane)s+='<g role="img" aria-label="'+esc(lane.full)+'"><title>'+esc(lane.full)+'</title>'
-  +RR(lx,y+9,lnw,12,3,'rgba(255,255,255,.16)',' stroke="#ffffff" stroke-width="1"')+T(lx+lnw/2,y+17.6,LANE_FS,'#ffffff',lane.chip)+'</g>';
- return s;
-}
-// Xếp khối thành hàng: khối lớn chiếm cả hàng; khối gọn rộng nửa hàng, khối gọn kế tiếp lấp nửa còn trống của hàng
-// trước (kể cả khi có khối lớn xen giữa), để vài việc nhỏ không mỗi việc một hàng
-function layoutRows(blocks){
- const rows=[];let half=null;
- blocks.forEach(b=>{
-  if(!b.compact){rows.push({h:b.h,cells:[{b,x:LX,w:BR-LX}]});return}
-  if(half){half.cells.push({b,x:LX+HALF_W+MID_GAP,w:HALF_W});half.h=Math.max(half.h,b.h);half=null;return}
-  half={h:b.h,cells:[{b,x:LX,w:HALF_W}]};rows.push(half);
- });
- return rows;
+ s+=bubble(cx,top+4,bubbleTxt,bubbleKind)+label(cx,Y+56,id,shortOf(a,st,asking),asking?'wait':st.kind,w+18);
+ return agG(id,st.label+(asking?' · đang chờ Master trả lời câu hỏi':'')+(bugs?' · có lỗi Tester báo':''),s);
 }
 
 function build(){
+ timeOfDay();{const ss=seasonOf();SEASON=ss.s;HATS=ss.hats}GLOWS=[];GAME_POS={};
  const byId=Object.fromEntries(S.agents.map(a=>[a.id,a]));
  const now=Date.now();
- FUN.spots.clear(); // station() và cây nước ghi lại chỗ của từng nhân vật ở lần vẽ này
- // tính năng vừa chuyển sang "xong" ở lần làm mới này: pháo giấy 6 giây, người trong nhóm reo mừng (hoạt hình vui)
- S.features.forEach(f=>{const p=PREV_STATUS.get(f.dir);if(p&&p!=='done'&&f.status==='done'){PARTY.push({id:f.id,at:now});funCheer(f.members)}PREV_STATUS.set(f.dir,f.status)});
+ // tính năng vừa chuyển sang "xong" ở lần làm mới này: pháo giấy 6 giây
+ // tính năng vừa xong (done, hay delivered: đã giao chờ merge) ở lần làm mới này: pháo hoa toàn màn hình, cả văn phòng reo.
+ // Một việc (T-xx) vừa kiểm tra đạt hay xong: pháo giấy và reo ở dãy bàn đó. Lần tải trang đầu tiên không tính (chưa có trạng thái cũ)
+ const FIN=x=>x==='done'||x==='delivered',TFIN=x=>x==='verified'||x==='done',celeb=[];
+ S.features.forEach(f=>{const p=PREV_STATUS.get(f.dir);
+  if(p&&p!==f.status)news(f.id+' → '+stOf(f));
+  if(p&&!FIN(p)&&FIN(f.status)){if(f.status==='done')PARTY.push({id:f.id,at:now});celeb.push({big:true,f})}
+  PREV_STATUS.set(f.dir,f.status);
+  f.items.forEach(it=>{if(it.kind!=='tasks')return;const q=PREV_ITEM.get(it.path);
+   if(q&&q!==it.status)news(f.id+' '+it.id+' → '+stVi(it.status));
+   if(q&&!TFIN(q)&&TFIN(it.status)&&!FIN(f.status))celeb.push({f,it});PREV_ITEM.set(it.path,it.status)})});
  PARTY=PARTY.filter(p=>now-p.at<6000);
- // tính năng đã xong hay đã giao rời văn phòng (chỉ còn trên bảng trắng); màu lấy từ FEAT_COLOR
- const blocks=S.features.filter(f=>f.status!=='done'&&f.status!=='delivered').map(f=>{
-  const ms=f.members.filter(m=>m===f.master);
-  const others=f.members.filter(m=>m!==f.master).sort((a,b)=>{const ra=(byId[a]||{}).role||'',rb=(byId[b]||{}).role||'';return ra===rb?a.localeCompare(b):(ra==='coder'?-1:rb==='coder'?1:ra.localeCompare(rb))});
-  const rows=Math.max(1,Math.ceil(others.length/PER_ROW)),master=ms[0]||f.master||'';
-  return{f,color:FEAT_COLOR.get(f.dir)||COLORS[0],master,others,rows,h:HEAD+rows*ROW_H+6,
-   // chỗ Master luôn để dành (bàn người khác bắt đầu sau nó), nên chỉ đếm người khác: tối đa COMPACT_SEATS - 1
-   title:f.id+' · '+f.title,status:stOf(f),warn:f.to==='owner',compact:others.length<COMPACT_SEATS};
- });
- const featBlocks=blocks.slice(),members=new Set(blocks.flatMap(b=>[b.master,...b.others]));
- // Master có .now mà không cầm tính năng nào đang mở vẫn là đang làm việc: ngồi ở một khối gọn riêng, không đứng ở cây nước.
- // Chỉ ghi "Làm trực tiếp" khi dòng .now nói vậy (làn trực tiếp: Master tự sửa 1-3 file, không có file trong workflow/).
- // Còn lại là "Phiên chat": chờ xác nhận làn, watch.sh dừng, tính năng đã giao chờ MR… không phải đang sửa việc nhỏ
- S.agents.filter(a=>a.role==='master'&&a.now&&!members.has(a.id)).forEach(a=>blocks.push({
-  f:{dir:'',id:'',title:'',items:[],direct:true},color:DIRECT_COLOR,master:a.id,others:[],rows:1,h:HEAD+ROW_H+6,
-  title:(/làn trực tiếp/i.test(a.now)?'Làm trực tiếp':'Phiên chat')+' · '+a.id,status:directNow(a.now),warn:a.nowWait,compact:true}));
- const busy=new Set(blocks.flatMap(b=>[b.master,...b.others]));
- // Cây nước chỉ vẽ COOLER_MAX người: ai đang chạy hay đang chờ được ưu tiên chỗ (sort ổn định, giữ thứ tự agents.txt trong nhóm)
- const freeRank=a=>{const k=stateOf(a,'').kind;return k==='wait'||k==='bad'?0:k==='run'?1:2};
- const free=S.agents.filter(a=>!busy.has(a.id)).sort((a,b)=>freeRank(a)-freeRank(b));
+ // bảng tin: Master đổi dòng trạng thái, agent bắt đầu chạy hay xong lượt
+ S.agents.forEach(a=>{const pn=PREV_NOW.get(a.id),pr=PREV_RUN.get(a.id);
+  if(pn!==undefined&&a.now&&pn!==a.now)news(a.id+': '+a.now);
+  if(pr!==undefined&&pr!==!!a.running)news(a.id+(a.running?' bắt đầu chạy'+(a.sub||a.job?' '+(a.sub||a.job):''):' xong lượt chạy'));
+  PREV_NOW.set(a.id,a.now||'');PREV_RUN.set(a.id,!!a.running)});
+ // Xếp chỗ. Cảnh cao hơn cửa sổ thì nới khung rộng ra (cảnh thu nhỏ lại, mỗi hàng nhiều bàn hơn nên cũng thấp đi)
+ // tới khi vừa, nhưng không nhỏ hơn MIN_PX điểm ảnh mỗi đơn vị
+ let blocks,busy,free,lanes,laneL,PERR=4,RROWS=0,CAP=5,d0=0,H=0,laneB=0,vwMin=0;
+ for(let pass=0;pass<24;pass++){
+  layout(vwMin);
+  // tính năng đã xong rời văn phòng (chỉ còn trên bảng trắng); màu giữ theo thứ tự gốc
+  blocks=S.features.map((f,i)=>[f,i]).filter(([f])=>f.status!=='done'&&f.status!=='delivered').map(([f,i])=>{
+   const ms=f.members.filter(m=>m===f.master);
+   const others=f.members.filter(m=>m!==f.master).sort((a,b)=>{const ra=(byId[a]||{}).role||'',rb=(byId[b]||{}).role||'';return ra===rb?a.localeCompare(b):(ra==='coder'?-1:rb==='coder'?1:ra.localeCompare(rb))});
+   const rows=Math.max(1,Math.ceil(others.length/PER_ROW)),cols=Math.max(1,Math.min(PER_ROW,others.length));
+   return{f,color:COLORS[i%COLORS.length],master:ms[0]||f.master||'',others,rows,w:126+cols*STEP,h:HEAD+rows*ROW_H+6};
+  });
+  {const inF=new Set(blocks.flatMap(b=>[b.master,...b.others])),dm=S.agents.filter(a=>masterBusy(a)&&!inF.has(a.id)).map(a=>a.id);
+   if(dm.length)blocks.push(directBlock(dm,byId))}
+  busy=new Set(blocks.flatMap(b=>[b.master,...b.others]));
+  free=S.agents.filter(a=>!busy.has(a.id));
+  // các dãy bàn rộng vừa đủ số bàn; dãy nhỏ xếp cạnh nhau trên một tầng nếu đủ chỗ; giữa các tầng là lối đi cho thú cưng
+  lanes=[q4(TOP-12)];let y=TOP,shelf=null;const shelves=[];
+  blocks.forEach(b=>{if(!shelf||shelf.x+b.w>BR){shelf={x:LX,h:0,items:[]};shelves.push(shelf)}b.x=shelf.x;shelf.x+=b.w+16;shelf.items.push(b);shelf.h=Math.max(shelf.h,b.h)});
+  shelves.forEach(sh=>{sh.items.forEach(b=>{b.y=y;b.hh=sh.h});lanes.push(q4(y+sh.h+GAP/2));y+=sh.h+GAP});
+  if(!blocks.length)lanes.push(q4(TOP+80));
+  laneL=lanes[lanes.length-1];
+  // phòng chờ (màn rộng): mỗi hàng 7 chỗ (2 sofa 3 chỗ, 1 ghế bành) hay 4 chỗ, 1–3 hàng; góc giải trí bên dưới, từ lối d0.
+  // Khung cao bằng phần cao hơn giữa phòng ban và phòng chờ; lối laneB dưới cùng chạy suốt bề ngang (bội số của 4 để nối được)
+  PERR=LW>=290?7:4;RROWS=WIDE?Math.min(3,Math.max(1,Math.ceil(free.length/PERR))):0;CAP=WIDE?RROWS*PERR:5;
+  d0=WIDE?q4(140+(RROWS-1)*104+86):0;
+  laneB=q4(Math.max(laneL+60,WIDE?d0+(LW>=290?112:192):0));H=laneB+14;
+  const avail=sceneAvail(),cw=SCENE_PX*VW;
+  if(H*SCENE_PX<=avail+1||SCENE_PX<=MIN_PX+.001)break;
+  // nới dần 5% một lần: khung rộng ra thì cảnh cũng thấp đi, nên nới từ từ để giữ nhân vật to nhất mà vẫn vừa
+  vwMin=Math.min(Math.ceil(cw/MIN_PX/4)*4,Math.ceil(VW*1.05/4)*4);
+ }
+ // cảnh thấp hơn cửa sổ (màn máy tính) thì kéo dài sàn xuống cho văn phòng chiếm hết chiều cao màn hình;
+ // màn điện thoại (cảnh đã nhỏ hơn MIN_PX) thì thôi, kẻo sàn trống dài
+ if(SCENE_PX>=MIN_PX&&H*SCENE_PX<sceneAvail()){laneB=Math.max(laneB,Math.floor((sceneAvail()/SCENE_PX-14)/4)*4);H=laneB+14}
+ // phòng chờ còn chỗ (cột trái cao hơn mức cần) thì kê thêm hàng sofa, tối đa 3 hàng; chỗ trống còn lại do góc giải trí lấp
+ if(WIDE)while(RROWS<3){const d2=q4(140+RROWS*104+86);if(d2+(LW>=290?112:192)>laneB)break;RROWS++;d0=d2;CAP=RROWS*PERR}
  const done=S.features.filter(f=>f.status==='done'),delivered=S.features.filter(f=>f.status==='delivered');
  // agent đổi khu (cây nước ↔ bàn) so với lần vẽ trước: ghi mốc để ẩn ở chỗ mới tới khi người đi bộ tới nơi
- if(MOTION_OK)S.agents.forEach(a=>{const q=PREV_PLACE.get(a.id),z=busy.has(a.id)?'desk':'cooler';if(q&&q.zone!==z)ARRIVE.set(a.id,now)});
- // vị trí các dãy bàn, các lối đi ngang (cho thú cưng) và góc nghỉ dưới cùng
- const rowsL=layoutRows(blocks),lanes=[q4(TOP-12)];let y=TOP;
- rowsL.forEach(r=>{r.y=y;lanes.push(q4(y+r.h+GAP/2));y+=r.h+GAP});
- if(!rowsL.length)lanes.push(q4(TOP+80));
- const laneL=lanes[lanes.length-1],laneB=laneL+60,H=laneB+14;
- const need=ownerWaits().total;
+ if(PLAY&&(!WIDE||PLAY.ids.some(id=>busy.has(id)||!byId[id])))PLAY=null;
+ if(MOTION_OK)S.agents.forEach(a=>{const q=PREV_PLACE.get(a.id),z=busy.has(a.id)?'desk':PLAY&&PLAY.ids.includes(a.id)?'play':'cooler';if(q&&q.zone!==z)ARRIVE.set(a.id,now)});
+ const need=S.owner.length+(S.masters||[]).filter(m=>m.waitOwner).length;
  const watch=(S.watch||{state:'never'}).state;
  // chỗ của từng agent ở lần vẽ này: để so với lần trước và cho đi bộ
  const place=new Map();
- // ---- tường, sàn, đồ trang trí: chỉ để nhìn, trình đọc màn hình bỏ qua (số liệu đã có ở huy hiệu và băng rôn)
- let s=defs()+'<g aria-hidden="true">'+wall()+R(0,FLOOR_Y,W,H-FLOOR_Y,'url(#fl)')+R(0,FLOOR_Y,W,5,'rgba(60,30,10,.12)');
+ // ---- tường, sàn, đồ trang trí
+ let s=defs()+wall()+R(VX,FLOOR_Y,VW,H-FLOOR_Y,'url(#fl)')+(WIDE?R(L0,FLOOR_Y,LW,H-FLOOR_Y,'url(#lf)'):'')+R(VX,FLOOR_Y,VW,5,'rgba(60,30,10,.12)');
  if(need)s+=P('M298 118 l50 0 l16 28 l-82 0z','rgba(255,214,140,.25)');
- s+=aisle(AX,FLOOR_Y,AW,H-FLOOR_Y)+bunting(64,290,11,4)+bunting(514,646,11,3);
- s+=bookshelf(10,28,48,84)+cooler(66)+pantry(102)+sconce(134,30)+windowPane(152,18,80,46)+clock(266,40,watch==='running')+door(DOOR_X,need>0)
-  +P('M'+(HOLE_X-5)+' 117.5 l0 -4 q5 -7 10 0 l0 4z','#2b1d16')+whiteboard()+calendar(520,20)+poster(560,16)+sconce(604,30)+plantBig(616,FLOOR_Y);
- s+=lounge(laneB-4);
- if(NIGHT)s+=R(0,0,W,H,'rgba(20,30,70,.18)')+E(134,34,26,20,'url(#glow)')+E(604,34,26,20,'url(#glow)')+E(22,laneB-52,30,26,'url(#glow)');
- s+='</g>';
+ s+=aisle(AX,FLOOR_Y,AW,H-FLOOR_Y)+(SEASON==='noel'?fairyLights(64,290,11,4)+fairyLights(514,OW-6,11,3):SEASON==='tet'?bunting(514,OW-6,11,3):bunting(64,290,11,4)+bunting(514,OW-6,11,3));
+ s+=bookshelf(10,28,48,84)+cooler(66)+pantry(102)+sconce(134,30)+windowPane(152,18,80,46)+clk('clock','',clock(266,40,watch==='running'),'Bấm để xem watch.sh quét lúc nào')+door(298,need>0)
+  +clk('cheese','',R(HOLE_X-12,104,24,16,'transparent')+P('M'+(HOLE_X-5)+' 117.5 l0 -4 q5 -7 10 0 l0 4z','#2b1d16'),'Bấm để đặt phô mai trước hang chuột')+whiteboard()+calendar(520,20)+poster(560,16)+fillWall(600,OW-52)+sconce(OW-40,30)+(SEASON==='noel'?xmasTree(OW-28,FLOOR_Y):SEASON==='tet'?blossomTree(OW-28,FLOOR_Y,'#f7a8c4'):plantBig(OW-28,FLOOR_Y));
+ // Tết: băng rôn vẽ sau cửa sổ cho khỏi bị che; đèn lồng treo chỗ trống trên tường
+ if(SEASON==='tet')s+=tetBanner(70,284)+lantern(88,20)+lantern(356,20)+lantern(OW-60,20)+(WIDE?lantern(L0+Math.round(LW*.3),20):'');
+ // biển đếm số lần bạn đuổi trộm hôm nay, dưới đồng hồ
+ s+=RR(242,56,48,11,2,'#3b2a20',K(.5))+T(266,63.6,5.6,'#ffe9b0','Đuổi trộm: '+thiefCount());
+ s+=lounge(laneB-4,!WIDE);
+ if(WIDE)s+=loungeWall(S.agents.filter(a=>a.running).length,need,done.length)+partition(LR,lanes.concat(laneB),H)
+  +RR(L0+6,128,LW-20,RROWS*104-10,10,'#c96f5a',' fill-opacity=".18" stroke="#c96f5a" stroke-opacity=".5" stroke-width="1.5"')+playCorner(d0,laneB);
+ if(DUSK)s+=R(VX,0,VW,H,'rgba(255,140,60,.08)');
+ if(NIGHT)s+=R(VX,0,VW,H,'rgba(20,30,70,.18)')+GLOWS.map(([x,y])=>E(x,y,26,20,'url(#glow)')).join('')+E(22,laneB-52,30,26,'url(#glow)')+(WIDE?E(LW>=290?L0+165:L0+88,49,56,36,'url(#glow)'):'');
  if(need)s+=bubble(323,6,'!'+need,'bad');
- // ---- bảng trắng: các tính năng đang làm, rồi các tính năng đã giao, đã xong
- s+=T(NOTE_X,26,8.5,'#3b2a20','CÁC TÍNH NĂNG');
- const board=featBlocks.map(b=>({f:b.f,color:b.color})).concat(delivered.map(f=>({f,color:DELIVERED_COLOR})),done.slice().reverse().map(f=>({f,color:DONE_COLOR})));
+ // ---- bảng trắng: các tính năng đang làm, rồi các tính năng đã xong
+ s+=T(436,26,8.5,'#3b2a20','CÁC TÍNH NĂNG');
+ const board=blocks.filter(b=>!b.direct).map(b=>({f:b.f,color:b.color})).concat(delivered.map(f=>({f,color:'#7f9cc2'})),done.slice().reverse().map(f=>({f,color:'#b9b0a3'})));
  board.slice(0,4).forEach((b,i)=>{const y=31+i*16.5;
-  s+=RR(371,y+1,6,6,1.5,b.color)+T(381,y+7.5,7.5,'#3b2a20',cut(b.f.id+' '+b.f.title,Math.floor(122/(CW*7.5))),'start')+T(381,y+15,7.2,b.f.to==='owner'?'#b23030':'#6b5c4e',stOf(b.f),'start')});
- if(board.length>4)s+=T(502,99,7,'#6b5c4e','+'+(board.length-4)+' nữa','end');
- if(!board.length)s+=T(NOTE_X,60,7.5,'#6b5c4e','(chưa có)');
- // pháo giấy: một nhãn chung trên sàn dưới bảng trắng (nền trắng, đọc được), nhiều tính năng xong cùng lúc không chồng chữ
- if(PARTY.length){const last=PARTY[PARTY.length-1];s+=confetti(NOTE_X,14,now-last.at)+bubble(NOTE_X,PARTY_Y,cut('🎉 '+PARTY.map(p=>p.id).join(', ')+' xong!',26),'run')}
- // ---- cây nước: agent rảnh đứng uống nước; biển tên so le COOLER_ROWS hàng để không đè nhau
- // .fig: hình và bong bóng, ẩn khi người đó đang ở lớp #fun (đi chơi); khung chọn và biển tên luôn ở lại
- free.slice(0,COOLER_MAX).forEach((a,k)=>{const cx=COOLER_X+k*COOLER_STEP,y=COOLER_Y,st=stateOf(a,''),key='cooler/'+a.id;
-  place.set(a.id,{x:cx,y,zone:'cooler'});
-  FUN.spots.set(key,{id:a.id,key,zone:'cooler',x:cx,y,pose:'stand',kind:st.kind,txt:st.txt,dir:'',role:a.role,color:'#8f9bb0'});
-  s+=agG(a.id,st.label,selBox(cx-13,y-22,26,66)+'<g class="fig">'+standFront(cx,y,look(a.id),a.role,'#8f9bb0','cup').replace('class="sip"','class="sip" style="animation-delay:-'+(k*0.9)+'s"')
-   +bubble(cx,y-18,st.txt,st.kind)+'</g>'+label(cx,y+40+(k%COOLER_ROWS)*(LBL_H+1),a.id,shortOf(a,st,false),st.kind,COOLER_ROWS*COOLER_STEP-2),key)});
+  s+=clk('board',b.f.dir,R(368,y,136,16,'transparent')+RR(371,y+1,6,6,1.5,b.color)+T(381,y+7.5,7.5,'#3b2a20',cut(b.f.id+' '+b.f.title,Math.floor(122/(CW*7.5))),'start')+T(381,y+15,6.6,b.f.to==='owner'?'#b23030':'#6b5c4e',stOf(b.f),'start'),'Bấm để xem file của '+b.f.id)});
+ if(board.length>4)s+=clk('board','',T(502,99,6.5,'#6b5c4e','+'+(board.length-4)+' nữa','end'),'Bấm để xem tất cả');
+ if(!board.length)s+=T(436,60,7.5,'#6b5c4e','(chưa có)');
+ PARTY.forEach(p=>{s+=confetti(436,14,now-p.at)+T(436,124,8.5,'#b23030','🎉 '+p.id+' xong!')});
+ // ---- phòng chờ (màn rộng): agent rảnh ngồi sofa, mỗi người một việc (uống nước, đọc sách, xem điện thoại, ngủ gật);
+ // có việc chờ thì không ngủ. Biển tên so le hai hàng để không đè nhau
+ // mỗi hàng: sofa 3 chỗ (96), [sofa 3 chỗ], ghế bành 1 chỗ (32), cách nhau 10
+ const FURN=LW>=290?[[L0+14,96,'#c8775a'],[L0+120,96,'#c8775a'],[L0+226,32,'#5b7fbf']]:[[L0+14,96,'#c8775a'],[L0+120,32,'#5b7fbf']];
+ const SX=FURN.flatMap(([x,w])=>w===96?[x+16,x+48,x+80]:[x+16]);
+ if(WIDE)for(let r=0;r<RROWS;r++){const y=140+r*104;
+  FURN.forEach(([x,w,c])=>s+=sofaBack(x,y,w,c));
+  free.slice(r*PERR,(r+1)*PERR).forEach((a,j)=>{if(PLAY&&PLAY.ids.includes(a.id))return;const k=r*PERR+j,cx=SX[j],st=stateOf(a,'');
+   const act=actOf(a,st);
+   place.set(a.id,{x:cx,y,zone:'cooler',say:y-34,foot:y+44});
+   s+=agG(a.id,st.label,selBox(cx-14,y-21,28,80)+standFront(cx,y,look(a.id),a.role,'#8f9bb0',act,true).replace('class="sip"','class="sip" style="animation-delay:-'+(k*0.9)+'s"')
+    +bubble(cx,y-18,act==='nap'&&st.txt==='z'?'zz':st.txt,st.kind)+label(cx,y+40+(j%2)*18,a.id,shortOf(a,st,false),st.kind,56))});
+  FURN.forEach(([x,w,c])=>s+=sofaArms(x,y,w,c))}
+ // hai người đang chơi: đứng hai đầu bàn, bảng tỉ số ở trên
+ if(PLAY&&GAME_POS[PLAY.game]){const g=GAME_POS[PLAY.game],y=g.b-40;
+  PLAY.ids.forEach((id,i)=>{const a=byId[id];if(!a)return;const x=i?Math.min(LR-20,g.x+g.w+9):Math.max(L0+12,g.x-9);
+   place.set(id,{x,y,zone:'play',say:y-30,foot:g.b+4});s+=agG(id,'Đang chơi '+GAME_NAME[PLAY.game],standFront(x,y,look(id),a.role,'#8f9bb0',''))});
+  s+=RR(g.x+g.w/2-17,g.b-52,34,11,3,'#3b2a20',K(.5))+T(g.x+g.w/2,g.b-44,7,'#ffe066',PLAY.score[0]+' - '+PLAY.score[1])}
+ if(WIDE&&free.length>CAP)s+=T(L0+LW/2,140+RROWS*104-8,7,'#3b2a20','… và '+(free.length-CAP)+' người nữa (xem chú thích)');
+ if(!WIDE&&free.length>5)s+=T(232,166,7,'#3b2a20','+'+(free.length-5)+' người nữa');
+ // ---- cây nước (màn hẹp): agent rảnh đứng uống nước
+ if(!WIDE)free.slice(0,5).forEach((a,k)=>{const cx=162+k*28,y=80,st=stateOf(a,'');
+  place.set(a.id,{x:cx,y,zone:'cooler',say:y-34,foot:y+44});
+  s+=agG(a.id,st.label,selBox(cx-13,y-22,26,66)+standFront(cx,y,look(a.id),a.role,'#8f9bb0','cup').replace('class="sip"','class="sip" style="animation-delay:-'+(k*0.9)+'s"')
+   +bubble(cx,y-18,st.txt,st.kind)+label(cx,y+40+(k%2)*20,a.id,shortOf(a,st,false),st.kind,62))});
  // ---- bàn của bạn, lối đi thảm đỏ chạy thẳng xuống
- {const cx=OWNER_X,L={hair:'#2d2d3a',skin:'#f5cfa6',style:'short',pants:'#3a3f5c'};
+ // Bạn đang đi một vòng văn phòng (lớp #pets): bàn để ghế trống, bong bóng đi theo người
+ NEED_N=need;
+ {const cx=OWNER_X,away=!!(CRIT.boss&&CRIT.boss.mode!=='desk');
   let o=RR(cx-17,46,34,38,4,'#4a3b6b',K(1))+RR(cx-15,48,30,3,1.5,'#6a5a95');
-  o+=standFront(cx,58,L,'boss','#2f6fe0','')+desk(cx-36,86,72,true)+laptopBack(cx,89)+cup(cx+20,80,true)+plantSmall(cx-25,92);
-  o+=RR(cx-15,100,30,11,2,'#3b2a20',K(.6))+T(cx,108.5,8,'#f2c14e','BẠN')+bubble(cx,28,need?'!'+need:'z',need?'bad':'idle');
+  o+=(away?chair(cx,62):standFront(cx,58,BOSS_L,'boss','#2f6fe0',''))+desk(cx-36,86,72,true)+laptopBack(cx,89)+cup(cx+20,80,!away)+plantSmall(cx-25,92);
+  o+=RR(cx-15,100,30,11,2,'#3b2a20',K(.6))+T(cx,108.5,8,'#f2c14e','BẠN')+(away?'':bubble(cx,28,need?'!'+need:'z',need?'bad':'idle'));
   s+='<g id="owner" tabindex="0" role="button" aria-label="'+esc(need?'Bàn của bạn: '+need+' việc chờ bạn':'Bàn của bạn: không có việc chờ')+'" style="cursor:pointer"><title>'+(need?need+' việc chờ bạn: bấm để xem':'Không có việc chờ bạn')+'</title>'+o+'</g>'}
- // ---- các dãy bàn: mỗi ô (bx, bw) là một khối, khối gọn rộng nửa hàng
- rowsL.forEach(row=>row.cells.forEach(({b,x:bx,w:bw})=>{
-  const f=b.f,y=row.y,right=bx+bw;
-  // .bh: bấm vào tiêu đề khối không tính là bấm sàn (không ném bóng cho chó)
-  s+=rugBlock(bx,y,bw,b.h,b.color)+'<g class="bh">'+blockHead(b,bx,y,bw)+'</g>';
+ // ---- các dãy bàn
+ blocks.forEach(b=>{
+  const f=b.f,y=b.y,X=b.x,R2=b.x+b.w,C0=X+124;
+  s+=rugBlock(X,y,b.w,b.hh,b.color);
+  const sv=f.svLabel||stOf(f),svw=sv.length*CW*7.5+12,lbl=cut(f.title?f.id+' · '+f.title:f.id,Math.floor((b.w-22-svw)/(CW*8.5))),lw=lbl.length*CW*8.5;
+  s+=RR(X+4,y+6,Math.min(lw+svw+24,b.w-12),18,4,b.color)+T(X+10,y+18.5,8.5,'#ffffff',lbl,'start')
+   +'<rect x="'+(X+16+lw)+'" y="'+(y+9)+'" width="'+svw+'" height="12" rx="3" fill="'+(f.to==='owner'?'#ffe066':'rgba(255,255,255,.88)')+'"/>'+T(X+16+lw+svw/2,y+17.8,7.5,f.to==='owner'?'#7a2a00':'#3b2a20',sv)
+   +(LANE_NOTE[f.lane]&&X+28+lw+svw+LANE_NOTE[f.lane].length*CW*7<R2-8?T(X+24+lw+svw,y+18,7,'#3b2a20',LANE_NOTE[f.lane],'start'):'');
   const rowTop=r=>y+HEAD+r*ROW_H;
-  // đồ giữa các bàn (cây, tủ hồ sơ, thùng rác) và cây ở cuối dãy; khối chỉ có Master thì đặt cây ở góc phải
-  for(let r=0;r<b.rows;r++){const n=Math.min(PER_ROW,b.others.length-r*PER_ROW);
-   for(let c=0;c<n;c++){const gx=bx+SEAT_DX+c*STEP+72+13;if(c===n-1&&gx>right-14)break;
-    s+=gapDeco(c===n-1?0:hashN(f.dir+r+'/'+c)%4,c===n-1?Math.min(gx+12,right-18):gx,rowTop(r)+80)}}
-  if(!b.others.length)s+=gapDeco(0,right-18,rowTop(0)+80);
+  // đồ giữa các bàn (cây, tủ hồ sơ, thùng rác) và cây ở cuối dãy
+  if(!b.direct)for(let r=0;r<b.rows;r++){const n=Math.min(PER_ROW,b.others.length-r*PER_ROW);
+   for(let c=0;c<n;c++){const gx=C0+c*STEP+72+13;if(c===n-1&&gx>R2-14)break;
+    s+=gapDeco(c===n-1?0:hashN(f.dir+r+'/'+c)%4,c===n-1?Math.min(gx+12,R2-18):gx,rowTop(r)+80)}}
   const seat=(id,x,w,top,isM)=>{
-   if(!place.has(id))place.set(id,{x:x+w/2,y:top+48,zone:'desk'});
+   if(!place.has(id))place.set(id,{x:x+w/2,y:top+48,zone:'desk',say:top+34,foot:top+112,kbY:top+57});
    s+=station(f,id,byId[id],x,w,top,isM,b.color);
   };
-  if(b.master)seat(b.master,bx+8,100,rowTop(0),true);
-  b.others.forEach((id,k)=>{const r=Math.floor(k/PER_ROW),c=k%PER_ROW;seat(id,bx+SEAT_DX+c*STEP,72,rowTop(r),false)});
- }));
+  // dãy "Làm trực tiếp": toàn bàn Master (hai màn hình), mỗi người một bàn
+  if(b.direct)b.others.forEach((id,k)=>{const r=Math.floor(k/b.per),c=k%b.per;seat(id,X+8+c*DIRECT_W,100,rowTop(r),true)});
+  else{
+   if(b.master)seat(b.master,X+8,100,rowTop(0),true);
+   b.others.forEach((id,k)=>{const r=Math.floor(k/PER_ROW),c=k%PER_ROW;seat(id,C0+c*STEP,72,rowTop(r),false)})}
+ });
  if(!blocks.length)s+=T((LX+BR)/2,TOP+44,9,'#3b2a20',done.length?'Không có tính năng nào đang làm':'Chưa có tính năng nào (workflow/F-*)');
  // ---- người đi bộ: agent vừa đổi chỗ (cây nước → bàn, bàn → cây nước). Vẽ ở lớp riêng #walk,
  // lần làm mới 3 giây (thay toàn bộ #office) không cắt ngang người đang đi
  const walkers=[];
  if(MOTION_OK)place.forEach((p,id)=>{const q=PREV_PLACE.get(id);if(!q||q.zone===p.zone)return;
   const a=byId[id];if(!a)return;
-  // đang đi chơi (lớp #fun) thì được gọi vào bàn: đi từ chỗ đang đứng, không từ cây nước
-  const from=funTakeBack(id)||q;
-  walkers.push({x0:from.x,y0:from.y,x1:p.x,y1:p.y,svg:standFront(0,0,look(id),a.role,'#8f9bb0','')})});
- PREV_PLACE.clear();place.forEach((p,id)=>PREV_PLACE.set(id,p));
+  walkers.push({x0:q.x,y0:q.y,x1:p.x,y1:p.y,svg:standFront(0,0,look(id),a.role,'#8f9bb0','')})});
+ PREV_PLACE.clear();place.forEach((p,id)=>PREV_PLACE.set(id,p));PLACES=place;
  ARRIVE.forEach((t,id)=>{if(now-t>WALK_MS+100)ARRIVE.delete(id)});
- // ---- watch.sh ngừng bất thường: tắt đèn. Lớp tối không nhận chuột để vẫn bấm được nhân vật bên dưới;
- // bong bóng đặt trên sàn trống dưới bảng trắng, không che cửa hay người ở cây nước
- if(watch==='dead'){const t='watch.sh ngừng bất thường',bw=t.length*8.5*CW+10;
-  s+='<g pointer-events="none">'+R(0,0,W,H,'rgba(10,10,30,.38)')+'<g class="bub bob">'+RR(NOTE_X-bw/2,DEAD_Y,bw,16,4,'#ffe6e3',K(1.5))+T(NOTE_X,DEAD_Y+11.5,8.5,'#b23030',t)+'</g></g>'}
- const svg=$('#office');
- // thay cả SVG mỗi lần vẽ: nhớ ai đang được chọn bằng bàn phím (đúng chỗ ngồi) để trả lại tiêu điểm, kẻo Tab phải đi lại từ đầu trang
- const fe=document.activeElement,refocus=fe&&svg.contains(fe)?{owner:fe.id==='owner',key:fe.dataset.k,id:fe.dataset.id}:null;
- svg.setAttribute('viewBox','0 0 '+W+' '+H);svg.innerHTML=s;
- // lớp người đi bộ, chó mèo nằm trên lớp tối của #office: tự làm tối theo, kẻo đèn tắt mà chúng vẫn sáng
- const wk=$('#walk');wk.setAttribute('viewBox','0 0 '+W+' '+H);wk.classList.toggle('dim',watch==='dead');
- const pets=$('#pets');pets.setAttribute('viewBox','0 0 '+W+' '+H);pets.classList.toggle('dim',watch==='dead');
- const fun=$('#fun');fun.setAttribute('viewBox','0 0 '+W+' '+H);fun.classList.toggle('dim',watch==='dead');
- funAfterBuild(laneB);
+ // ---- watch.sh chết: tắt đèn
+ if(watch==='dead')s+=R(VX,0,VW,H,'rgba(10,10,30,.38)')+'<g class="bub bob">'+'<rect x="219" y="62" width="94" height="16" rx="4" fill="#ffe6e3" stroke="'+OL+'" stroke-width="1.5"/>'+T(266,74,8.5,'#b23030','watch.sh đã dừng')+'</g>';
+ const vb=VX+' 0 '+VW+' '+H,svg=$('#office');svg.setAttribute('viewBox',vb);svg.innerHTML=s;
+ const wk=$('#walk');wk.setAttribute('viewBox',vb);
+ $('#pets').setAttribute('viewBox',vb);
  walkers.forEach(w=>{const g=document.createElementNS('http://www.w3.org/2000/svg','g');g.setAttribute('class','walker');g.innerHTML=w.svg;wk.appendChild(g);
   const an=g.animate([{transform:'translate('+w.x0+'px,'+w.y0+'px)'},{transform:'translate('+w.x1+'px,'+w.y1+'px)'}],{duration:WALK_MS,easing:'ease-in-out',fill:'forwards'});
   an.onfinish=()=>g.remove();setTimeout(()=>g.remove(),WALK_MS+800)}); // dự phòng: tab chạy nền thì hoạt hình có thể dừng
  // ---- lối đi cho chó, mèo, chuột: dải sàn sát chân tường, lối giữa các dãy bàn, hai lối dọc hai bên, lối trước góc nghỉ.
- // Lớp #pets nằm trên cảnh nên con vật không được đi hay ngồi đè lên chỗ bấm được (che chữ, chặn cú bấm): lối sát chân tường
- // chỉ chạy từ sau cây nước (BASE_X0) tới trước lối đi thảm đỏ (BASE_END), một lối dọc nối nó xuống lối trên dãy bàn đầu;
- // lối dọc bên phải bắt đầu dưới biển "BẠN"
- const segs=[[BASE_X0,BASE_Y,BASE_END,BASE_Y],[BASE_X0,BASE_Y,BASE_X0,lanes[0]],[XL,lanes[0],XL,laneB],[XR,SPOT_Y,XR,laneL],[XL,laneB,632,laneB]].concat(lanes.map(v=>[XL,v,XR,v]));
- const sig=JSON.stringify(segs);if(sig!==GSIG){GSIG=sig;setGraph(makeGraph(segs),laneB)}
- // bấm hay Enter vào nhân vật: mở bảng chi tiết và đưa tiêu điểm vào đó (trình đọc màn hình đọc tên agent)
- svg.querySelectorAll('.ag').forEach(g=>{const go=()=>{openId=g.dataset.id;openKey=g.dataset.k;KEY_DETAIL='';build();showDetail();$('#detailTitle').focus({preventScroll:true})};g.addEventListener('click',go);g.addEventListener('keydown',onActivate(go))});
- const ow=svg.querySelector('#owner');
- ow.addEventListener('click',toNeed);ow.addEventListener('keydown',onActivate(toNeed));
- if(refocus){const n=refocus.owner?ow:findAg(svg,refocus.key,refocus.id);if(n)n.focus({preventScroll:true})}
- const lg=$('#legend');lg.replaceChildren();
- lg.append(el('span',null,'Màn hình chạy code, tay gõ phím = đang làm · gõ ngón tay = có việc chờ (số trên bong bóng) · giơ tay "?" = đang chờ Master trả lời · bọ đỏ trên bàn = có lỗi Tester báo · Master đứng dậy quay lại giơ giấy "!" = chờ bạn · gật gù "z" = không có việc ở dãy này · bóng mờ "?" = ID chưa khai trong agents.txt'),
-  el('span',null,'Dãy bàn nhỏ (Master và 1-2 người) chỉ rộng nửa hàng · khối xám = Master đang làm trong phiên chat, không cầm tính năng nào đang mở: "Làm trực tiếp" là tự sửa việc nhỏ, không có file trong workflow/; "Phiên chat" là việc khác (chọn làn, chờ MR…)'),
-  el('span',null,'Cửa mở = có việc chờ bạn · đồng hồ đứng = watch.sh không chạy · đèn tắt = watch.sh ngừng bất thường · bấm (hoặc chạm) vào ai để mở chi tiết · bấm bàn "BẠN" để tới mục Cần bạn · bấm vào chó, mèo, chuột để vuốt ve (tắt hoạt hình vui thì chỉ nghe chúng kêu) · bấm sàn trống để ném bóng cho chó'),
-  el('span',null,'Hoạt hình vui (nút bên dưới, chỉ để vui, không phải trạng thái): ai rảnh ở cây nước thỉnh thoảng đi pha cà phê (máy bốc khói), đọc sách, ngắm cửa sổ, ngồi sofa rồi quay về; ai rảnh ở bàn vươn vai; bong bóng tán gẫu, máy bay giấy; tính năng xong thì cả nhóm reo mừng; chó ghé cây nước xin xoa đầu, mèo nằm sofa hay trèo lên bàn người đang chờ. Người đi vắng vẫn bấm được ở chỗ cũ (biển tên còn đó), bấm hay Tab tới là về ngay; chó mèo đang ngồi cạnh ai, trên bàn ai thì bấm vào đó vẫn mở chi tiết người đó'),
-  el('span',null,'Quản đốc cầm roi = có việc mà chưa ai làm (chưa được đánh thức): thỉnh thoảng quản đốc vào từ cửa, quất roi vào không khí cạnh người đó (với Master thì thổi còi) rồi đi tiếp. Tắt hoạt hình vui hay máy giảm chuyển động: chỉ có cái roi nhỏ cạnh bong bóng số'));
- if(free.length>COOLER_MAX)lg.append(el('span',null,'Ở cây nước, không hiện hết: '+free.slice(COOLER_MAX).map(a=>{const st=stateOf(a,'');return a.id+(st.kind==='idle'?'':' ('+st.label+')')}).join(', ')));
+ // Màn rộng: các lối ngang đi xuyên vách sang phòng chờ, thêm lối dọc trong phòng chờ và lối quanh góc giải trí
+ // Lối dọc: theo thảm đỏ (XR) và mép phải phòng ban (XO); màn rộng thêm lối dọc sát vách phòng chờ (LV) và mép trái (LL)
+ const LV=LR-20,LL=L0+16,XO=q4(OW-16),XW=WIDE?LV:XR;
+ const segs=[[XR,BASE_Y,XO,BASE_Y],[XR,BASE_Y,XR,laneB],[XO,BASE_Y,XO,laneB],[WIDE?LL:XR,laneB,XO,laneB]].concat(lanes.map(v=>[XW,v,XO,v]),
+  WIDE?[[LV,lanes[0],LV,laneB],[LL,d0,LV,d0],[LL,d0,LL,laneB]]:[]);
+ const sig=JSON.stringify(segs);if(sig!==GSIG){GSIG=sig;setGraph(makeGraph(segs),BED_X+','+laneB)}
+ svg.querySelectorAll('.obj').forEach(g=>g.addEventListener('click',e=>{e.stopPropagation();objAct(g.dataset.act,g.dataset.k,g)}));
+ svg.querySelectorAll('.ag').forEach(g=>{const go=()=>{const id=g.dataset.id,p=PLACES.get(id),a=byId[id];
+   if(p&&p.zone==='cooler'&&WIDE&&a&&actOf(a,stateOf(a,''))==='nap'){WOKE.set(id,Date.now()+20000);react(id,pick(['Hả? Tôi đâu có ngủ!','Ơ… đang nghĩ thôi mà','Dậy rồi, dậy rồi!']),2600)}
+   openId=id;build();showDetail()};g.addEventListener('click',go);g.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();go()}})});
+ const ow=svg.querySelector('#owner'),toNeed=()=>$('#needBox').scrollIntoView({behavior:MOTION_OK?'smooth':'auto',block:'start'});
+ ow.addEventListener('click',toNeed);ow.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();toNeed()}});
+ // ăn mừng (sau khi đã có chỗ của mọi người ở lần vẽ này)
+ celeb.forEach(c=>c.big?bigParty(c.f):smallParty(c.f,c.it));
+ // chú thích (bảng #help): chỉ vẽ lại khi đang mở, hoặc khi danh sách người rảnh không hiện hết đổi
+ const over=free.length>CAP?free.slice(CAP).map(a=>a.id).join(', '):'';
+ if(!$('#help').hidden||LEGEND_OVER!==over){LEGEND_OVER=over;legend(over)}
 }
+let LEGEND_OVER=null;
+const LEGEND=[
+ ['Nhân vật',['Màn hình chạy code, tay gõ phím: đang làm','Gõ ngón tay: có việc chờ (số trên bong bóng)','Giơ tay "?": đang chờ Master trả lời câu hỏi','Bọ đỏ trên bàn: có lỗi Tester báo',
+  'Master đứng dậy quay lại giơ giấy "!": chờ bạn; ⏱ bên cạnh là đã chờ bao lâu (xanh dưới 30 phút, vàng dưới 2 giờ, đỏ lâu hơn)','Gật gù "z": rảnh; ở phòng chờ thì ngồi sofa','Bóng mờ "?": ID chưa khai trong agents.txt',
+  'Thỉnh thoảng một người hiện bong bóng việc mình đang làm']],
+ ['Văn phòng',['Cửa mở: có việc chờ bạn','Đồng hồ đứng, đèn tắt: watch.sh không chạy','Trời ngoài cửa sổ theo giờ thật (xem thử giờ khác: thêm ?gio=21 vào địa chỉ trang)',
+  'Một việc kiểm tra đạt: cả dãy reo, có pháo giấy','Một tính năng xong: pháo hoa toàn màn hình (bấm bất kỳ đâu để tắt)','Thỉnh thoảng bạn rời bàn đi một vòng văn phòng']],
+ ['Bấm vào đồ vật',['Bể cá: cho cá ăn · máy cà phê: pha cà phê, có người ra lấy · máy bán nước: rơi một lon','Poster SHIP IT: phóng tên lửa · cửa sổ: đổi thời tiết (mưa, tuyết, quang) · đèn tường: bật, tắt · chậu cây: lắc lư, có khi nở hoa',
+  'TV phòng chờ: đổi kênh (số liệu, tin mới, đồng hồ) · đồng hồ: watch.sh quét lúc nào · một dòng trên bảng trắng: mở danh sách file của tính năng đó',
+  'Bát ăn: cho chó ăn · hang chuột: đặt phô mai · bàn bi lắc, bóng bàn: rủ hai người rảnh ra chơi (lâu lâu họ cũng tự rủ nhau)']],
+ ['Mùa lễ',['Tháng 12: cây thông, dây đèn nháy, tuyết ngoài cửa sổ (từ ngày 20 ai cũng đội mũ Noel); dịp Tết: cây đào, cây mai, đèn lồng, băng rôn','Xem thử: thêm ?mua=noel hay ?mua=tet vào địa chỉ trang']],
+ ['Bấm thử',['Rê chuột vào một người để xem trạng thái, bấm để mở chi tiết (file đang chờ, log)','Bấm bàn "BẠN": tới mục Cần bạn','Bấm chó: nó đuổi người gần nhất; bấm liền 3 lần: nó lăn một vòng',
+  'Bấm mèo: nó nhảy lên bàn nằm cạnh bàn phím; bấm liền 3 lần: nó kêu grừ grừ ❤','Bấm chuột: nó chạy về hang','Bấm người đang ngủ gật ở phòng chờ: họ giật mình tỉnh','Biển dưới đồng hồ đếm số lần bạn đuổi tên trộm hôm nay','Lâu lâu có tên trộm ghé (chỉ là trò vui): bấm vào để đuổi']]];
+function legend(over){const lg=$('#legend');lg.replaceChildren();
+ LEGEND.forEach(([h,items])=>{const ul=el('ul');items.forEach(t=>ul.append(el('li',null,t)));lg.append(el('h3',null,h),ul)});
+ if(over)lg.append(el('h3',null,'Rảnh, không hiện hết'),el('p',null,over))}
 
 /* ---------- chó, mèo, chuột chạy khắp văn phòng ---------- */
 // Lối đi là lưới điểm cách nhau 4 đơn vị dọc các đoạn thẳng; con vật đi theo đường ngắn nhất (BFS) giữa hai điểm.
 // Chó đi dạo, thỉnh thoảng ra ngồi cạnh bàn bạn hay về ổ ngủ. Chuột chui ra từ lỗ chân tường chạy một vòng rồi về,
 // mèo rượt theo; chuột về lỗ thì mèo ngồi canh. Chó đi sát mèo thì mèo giật mình nhảy lên rồi bỏ chạy.
 // Lớp #pets riêng, không bị thay khi trang làm mới 3 giây.
-const XL=16,XR=OWNER_X,BASE_Y=124,q4=v=>Math.round(v/4)*4;
-// BASE_END: lối sát tường dừng ở đây (trước bàn của bạn); SPOT_Y: chó ngồi trên thảm đỏ ngay dưới bàn, không che biển "BẠN"
-const BASE_END=q4(AX-32),SPOT_Y=q4(FLOOR_Y+42);
-// BASE_X0: lối sát tường bắt đầu sau mép phải biển tên cuối ở cây nước (COOLER_RIGHT) thêm nửa bề ngang con vật,
-// để con vật không đè lên chân người đứng uống nước và hàng biển tên đầu (y 120-140)
-const PET_HALF_W=16,COOLER_RIGHT=COOLER_X+(COOLER_MAX-1)*COOLER_STEP+(COOLER_ROWS*COOLER_STEP-2)/2,BASE_X0=q4(COOLER_RIGHT+PET_HALF_W);
-let G=null,GSIG='',HOLE='',GUARD='',BED='',SPOT='';const CRIT={};
+const BASE_Y=124,q4=v=>Math.round(v/4)*4;let XR=-36;
+let G=null,GSIG='',HOLE='',GUARD='',BED='',SPOT='',DOOR='';const CRIT={};
+// Tên trộm: lâu lâu mới xuất hiện (5–10 phút; chế độ xem thử thì chừng một phút)
+const thiefGap=first=>S&&S.demo?(first?300:900+Math.random()*700):(first?3600+Math.random()*2400:6000+Math.random()*6000);
+// Bạn (chủ dự án) thỉnh thoảng rời bàn đi một vòng: dừng ở vài chỗ nói một câu, chó có khi lẽo đẽo theo, rồi về bàn
+const BOSS_L={hair:'#2d2d3a',skin:'#f5cfa6',style:'short',pants:'#3a3f5c'};
+const BOSS_SAY=['Cố lên!','Tốt lắm!','Đẹp đấy!','Hmm…','Nghỉ tí ☕','Ổn chứ?','Nhanh nào!'];
+const bossGap=()=>1200+Math.random()*1200; // 60–120 giây giữa hai vòng (nhịp 50ms)
+// Chỗ dừng kế tiếp: một điểm ngẫu nhiên không quá xa chỗ đang đứng, để một vòng chỉ mất chừng nửa phút tới một phút
+const nearNode=(a,max)=>{let best=null;for(let i=0;i<24;i++){const k=randNode(),e=dist(G.get(k),a);if(e>40&&e<=max)return k;if(!best||e<dist(G.get(best),a))best=k}return best};
+let NEED_N=0;
+// Bạn rời bàn hay về bàn: vẽ lại văn phòng ngay để bàn có (hay không có) người
+const setAway=()=>{if(S)keepScroll(build)};
+// Toạ độ đầu, cuối đoạn được làm tròn về bội số của 4, để các đoạn cắt nhau luôn chung điểm (nối được với nhau)
 function makeGraph(segs){const g=new Map();
- segs.forEach(([x0,y0,x1,y1])=>{const n=Math.max(Math.abs(x1-x0),Math.abs(y1-y0))/4,sx=Math.sign(x1-x0)*4,sy=Math.sign(y1-y0)*4;let prev=null;
+ segs.map(s=>s.map(q4)).forEach(([x0,y0,x1,y1])=>{const n=Math.max(Math.abs(x1-x0),Math.abs(y1-y0))/4,sx=Math.sign(x1-x0)*4,sy=Math.sign(y1-y0)*4;let prev=null;
   for(let i=0;i<=n;i++){const x=x0+sx*i,y=y0+sy*i,id=x+','+y;if(!g.has(id))g.set(id,{x,y,nb:[]});
    if(prev&&!g.get(id).nb.includes(prev)){g.get(id).nb.push(prev);g.get(prev).nb.push(id)}prev=id}});
  return g}
@@ -1073,25 +1263,32 @@ const dist=(a,b)=>Math.abs(a.x-b.x)+Math.abs(a.y-b.y);
 const goTo=(a,id)=>{a.path=route(nodeAt(a.x,a.y),id)};
 // Chỗ xa con vật a nhất trong vài điểm bốc ngẫu nhiên (để mèo chạy trốn)
 const farNode=a=>{let b=randNode();for(let i=0;i<6;i++){const k=randNode();if(dist(G.get(k),a)>dist(G.get(b),a))b=k}return b};
-function setGraph(g,laneB){
- G=g;HOLE=HOLE_X+','+BASE_Y;GUARD=(HOLE_X+16)+','+BASE_Y;BED=BED_X+','+laneB;SPOT=XR+','+SPOT_Y;
+function setGraph(g,bed){
+ G=g;HOLE=HOLE_X+','+BASE_Y;GUARD=(HOLE_X+16)+','+BASE_Y;BED=bed;SPOT=XR+','+BASE_Y;DOOR=q4(323)+','+BASE_Y;
  const at=id=>G.get(id);
  if(!CRIT.dog){
   const c=at(randNode());
   CRIT.dog={x:at(BED).x,y:at(BED).y,dir:1,path:[],mode:'sleep',pose:'sleep',wait:120,spd:1.5,odo:0,say:'',sayT:0,jump:0};
   CRIT.cat={x:c.x,y:c.y,dir:-1,path:[],mode:'roam',pose:'sit',wait:40,spd:1.3,odo:0,say:'',sayT:0,jump:0,re:0};
   CRIT.mouse={x:at(HOLE).x,y:at(HOLE).y,dir:-1,path:[],mode:'hide',pose:'walk',wait:90,spd:2.6,odo:0,say:'',sayT:0,jump:0,hidden:true,trips:0};
-  Object.entries(CRIT).forEach(([n,a])=>petInit(n,a));
+  CRIT.boss={x:at(SPOT).x,y:at(SPOT).y,dir:1,path:[],mode:'desk',pose:'stand',wait:300,spd:1.8,odo:0,say:'',sayT:0,jump:0,stops:0,pause:0};
+  CRIT.thief={x:at(DOOR).x,y:at(DOOR).y,dir:1,path:[],mode:'away',pose:'stand',wait:thiefGap(true),spd:1,odo:0,say:'',sayT:0,jump:0,loot:false};
   return}
- // bố cục đổi (thêm, bớt dãy bàn): đặt từng con vào điểm gần nhất trên lối đi mới, đang ngủ thì ngủ tiếp. Con đang ngồi
- // cạnh người ở cây nước, trên bàn, trên sofa thì giữ chỗ: petRelayout() cho nó đi theo chỗ đó
- Object.values(CRIT).forEach(a=>{if(petKeepsPlace(a))return;const n=at(nodeAt(a.x,a.y));a.x=n.x;a.y=n.y;a.path=[];if(a.mode!=='sleep'&&a.mode!=='nap'&&a.mode!=='hide')a.mode='roam';a.wait=10});
+ // bố cục đổi (thêm, bớt dãy bàn): đặt từng con vào điểm gần nhất trên lối đi mới, đang ngủ thì ngủ tiếp
+ const b=CRIT.boss,th=CRIT.thief;
+ if(CATDESK)catDesk('');
+ Object.values(CRIT).forEach(a=>{const n=at(nodeAt(a.x,a.y));a.x=n.x;a.y=n.y;a.path=[];a.hop=null;if(a!==b&&a!==th&&a.mode!=='sleep'&&a.mode!=='nap'&&a.mode!=='hide'&&a.mode!=='follow')a.mode='roam';a.wait=a===b||a===th?a.wait:10});
  if(CRIT.dog.mode==='sleep'){const n=at(BED);CRIT.dog.x=n.x;CRIT.dog.y=n.y}
  if(CRIT.mouse.hidden){const n=at(HOLE);CRIT.mouse.x=n.x;CRIT.mouse.y=n.y}
- petRelayout();
+ // bạn đang đi vòng thì đi tiếp tới một chỗ mới (hay về bàn), đang đứng xem thì đứng xem tiếp
+ if(b.mode==='desk'){const n=at(SPOT);b.x=n.x;b.y=n.y}else if(!b.pause)goTo(b,b.mode==='back'?SPOT:nearNode(b,300))
+ // tên trộm đang trong văn phòng thì chuồn ra cửa luôn
+ if(th.mode!=='away'&&th.mode!=='peek'){th.mode='run';goTo(th,DOOR)}
+ // bát còn đầy thì chó vẫn chạy về ăn (bát có thể đã dời chỗ theo bố cục mới)
+ if(BOWL_FULL&&BOWL&&CRIT.dog.mode!=='sleep'){CRIT.dog.mode='toeat';goTo(CRIT.dog,nodeAt(BOWL.x+12,BOWL.y))}
 }
 // Đi theo đường đã tính; k: số nhịp 50ms đã trôi qua. Trả về true khi tới nơi
-function move(a,k){let left=a.spd*k*(a.boost?1.6:1);const sx=a.x,sy=a.y;
+function move(a,k){let left=a.spd*k*(a.boost?(a.flee?2.2:1.6):1);const sx=a.x,sy=a.y;
  while(left>1e-6&&a.path.length){const n=G.get(a.path[0]);if(!n){a.path=[];break}
   const dx=n.x-a.x,dy=n.y-a.y;
   if(dx){a.dir=Math.sign(dx);if(Math.abs(dx)<=left){left-=Math.abs(dx);a.x=n.x}else{a.x+=a.dir*left;left=0}}
@@ -1100,1253 +1297,521 @@ function move(a,k){let left=a.spd*k*(a.boost?1.6:1);const sx=a.x,sy=a.y;
  a.odo+=Math.abs(a.x-sx)+Math.abs(a.y-sy);return !a.path.length}
 const say=(a,t,n)=>{a.say=t;a.sayT=n||14};
 function think(k){
- const d=CRIT.dog,c=CRIT.cat,m=CRIT.mouse;
- [d,c,m].forEach(a=>{if(a.sayT>0)a.sayT-=k;if(a.jump>0)a.jump-=k});
- // con đang được vuốt ve (a.pet) đứng yên, giữ nguyên đường đang đi: vuốt xong đi tiếp
+ const d=CRIT.dog,c=CRIT.cat,m=CRIT.mouse,b=CRIT.boss,th=CRIT.thief;
+ [d,c,m,b,th].forEach(a=>{if(a.sayT>0)a.sayT-=k;if(a.jump>0)a.jump-=k});
+ // bạn: ngồi bàn một lúc, rồi đi qua vài chỗ ngẫu nhiên, mỗi chỗ đứng nhìn và nói một câu, xong về bàn
+ if(b.mode==='desk'){if((b.wait-=k)<=0){b.mode='tour';b.stops=2+Math.floor(Math.random()*3);b.pause=0;goTo(b,nearNode(b,360));setAway();
+  if(d.mode==='roam'&&Math.random()<.6){d.mode='follow';d.re=0}}}
+ else if(b.pause>0){if((b.pause-=k)<=0){if(b.stops>0)goTo(b,nearNode(b,300));else{b.mode='back';goTo(b,SPOT)}}}
+ else if(move(b,k)){
+  if(b.mode==='back'){b.mode='desk';b.wait=bossGap();if(d.mode==='follow'){d.mode='roam';d.wait=20}setAway()}
+  else{b.stops--;b.pause=50+Math.random()*50;say(b,BOSS_SAY[Math.floor(Math.random()*BOSS_SAY.length)],40)}}
+ b.pose=b.path.length?'walk':'stand';
  // chuột: trốn trong lỗ, chui ra chạy một hai vòng rồi về
- if(m.pet>0){}
- else if(m.mode==='hide'){if((m.wait-=k)<=0){m.hidden=false;m.mode='out';m.trips=1+Math.floor(Math.random()*2);goTo(m,randNode())}}
+ if(m.mode==='hide'){if(CHEESE&&m.wait>30)m.wait=30;if((m.wait-=k)<=0){m.hidden=false;
+  if(CHEESE){m.mode='cheese';goTo(m,nodeAt(CHEESE.x,CHEESE.y))}else{m.mode='out';m.trips=1+Math.floor(Math.random()*2);goTo(m,randNode())}}}
  else if(move(m,k)){
-  if(m.mode==='home'){m.mode='hide';m.hidden=true;m.wait=160+Math.random()*260;if(c.mode==='chase'){c.mode='guard';c.wait=90+Math.random()*90;goTo(c,GUARD)}}
+  if(m.mode==='home'){m.mode='hide';m.hidden=true;m.flee=false;m.wait=160+Math.random()*260;if(c.mode==='chase'){c.mode='guard';c.wait=90+Math.random()*90;goTo(c,GUARD)}}
+  else if(m.mode==='cheese'){CHEESE=null;say(m,'Chít! 🧀',30);m.mode='home';m.flee=true;goTo(m,HOLE);if(c.mode==='guard'){c.jump=12;say(c,'!',12)}}
+  else if(CHEESE){m.mode='cheese';goTo(m,nodeAt(CHEESE.x,CHEESE.y))}
   else if(m.trips-->0)goTo(m,randNode());else{m.mode='home';goTo(m,HOLE)}}
- m.boost=!m.hidden&&c.mode==='chase'&&dist(m,c)<16;
+ // bị bấm (flee) hay mèo sát gót thì chạy nhanh hơn
+ m.boost=!m.hidden&&(m.flee||c.mode==='chase'&&dist(m,c)<16);
  if(m.boost&&m.sayT<=0)say(m,'Chít!',12);
- // mèo: thấy chuột thì rượt (đang ngủ thì thỉnh thoảng mới tỉnh); đang được vuốt ve, đang trèo lên bàn hay sofa thì kệ chuột
- if(!m.hidden&&c.pet<=0&&c.mode!=='chase'&&c.mode!=='flee'&&c.mode!=='perch'&&(c.mode!=='nap'||Math.random()<.008*k)){c.mode='chase';c.re=0;say(c,'Meo!')}
- if(c.pet>0){}
- else if(c.mode==='perch')catPerch(c,k);
- // chuột đang được vuốt ve: mèo dừng lại cách một quãng, không đè lên nó
- else if(c.mode==='chase'){c.spd=2.1;if((c.re-=k)<=0){c.re=6;goTo(c,nodeAt(m.x,m.y))}if(m.pet<=0||dist(c,m)>PET_CHASE_HOLD)move(c,k)}
+ // mèo: đang nhảy lên, xuống bàn thì bay theo đường cong; đang nằm trên bàn thì kệ chuột
+ const onDesk=c.hop||c.mode==='todesk'||c.mode==='ondesk';
+ if(c.hop){const h=c.hop;h.t=Math.min(1,h.t+k/10);c.x=h.x0+(h.x1-h.x0)*h.t;c.y=h.y0+(h.y1-h.y0)*h.t-Math.sin(h.t*Math.PI)*16;if(h.t>=1){c.hop=null;c.x=h.x1;c.y=h.y1}}
+ else if(c.mode==='todesk'){c.spd=2.4;if(move(c,k)){const p=c.desk;c.dir=p.x+14>c.x?1:-1;c.hop={x0:c.x,y0:c.y,x1:p.x+14,y1:p.kbY,t:0};c.mode='ondesk';c.wait=170+Math.random()*90;catDesk(p.id)}}
+ else if(c.mode==='purr'){if((c.wait-=k)<=0){c.mode='roam';c.wait=20}}
+ else if(c.mode==='ondesk'){if((c.wait-=k)<=0){const n=G.get(nodeAt(c.x,c.desk.foot));c.hop={x0:c.x,y0:c.y,x1:n.x,y1:n.y,t:0};c.mode='roam';c.wait=30;catDesk('')}}
+ // mèo: thấy chuột thì rượt (đang ngủ thì thỉnh thoảng mới tỉnh)
+ else if(!m.hidden&&c.mode!=='chase'&&c.mode!=='flee'&&(c.mode!=='nap'||Math.random()<.008*k)){c.mode='chase';c.re=0;say(c,'Meo!')}
+ if(onDesk||c.mode==='purr'){}
+ else if(c.mode==='chase'){c.spd=2.1;if((c.re-=k)<=0){c.re=6;goTo(c,nodeAt(m.x,m.y))}move(c,k)}
  else if(c.mode==='guard'){c.spd=1.5;if(move(c,k)){c.dir=HOLE_X<c.x?-1:1;if((c.wait-=k)<=0){c.mode='roam';c.wait=10}}}
  else if(c.mode==='flee'){c.spd=3;if(move(c,k)){c.mode='roam';c.wait=30}}
  else if(c.mode==='nap'){if((c.wait-=k)<=0){c.mode='roam';c.wait=0}}
- else{c.spd=1.3;if(c.path.length)move(c,k);else if((c.wait-=k)<=0){if(Math.random()<.3){c.mode='nap';c.wait=220+Math.random()*260}else{goTo(c,randNode());c.wait=25+Math.random()*90}}}
- c.pose=critPose(c);
- // chó: đi dạo, ra ngồi cạnh bàn bạn, hay về ổ ngủ; nhặt bóng, ghé cây nước thì dogPlay lo
- d.spd=d.mode==='fetch'||d.mode==='bring'?FETCH_DOG_SPD:DOG_SPD;
- if(d.pet>0){}
- else if(dogPlay(d,k)){}
+ else{c.spd=1.3;if(c.path.length){c.yarn=0;move(c,k)}
+  else if(c.yarn>0){c.yarn-=k;if(Math.random()<.03*k)c.dir=-c.dir}
+  else if(Math.random()<.003*k)c.yarn=110;
+  else if((c.wait-=k)<=0){if(Math.random()<.3){c.mode='nap';c.wait=220+Math.random()*260}else{goTo(c,randNode());c.wait=25+Math.random()*90}}}
+ c.pose=c.hop?'walk':c.mode==='nap'||c.mode==='ondesk'?'sleep':c.path.length?'walk':'sit';
+ // chó: đi dạo, ra ngồi cạnh bàn bạn, hay về ổ ngủ
+ if(d.mode!=='follow')d.spd=1.5;
+ if(d.mode==='follow'){if(b.mode==='desk'){d.mode='roam';d.wait=20}
+  else{d.spd=1.9;if((d.re-=k)<=0){d.re=8;if(dist(d,b)>16)goTo(d,nodeAt(b.x,b.y));else d.path=[]}move(d,k)}}
  else if(d.mode==='sleep'){if((d.wait-=k)<=0){d.mode='roam';d.wait=0}}
  else if(d.mode==='bed'){if(move(d,k)){d.mode='sleep';d.wait=260+Math.random()*320}}
+ // bị bấm: chạy tới người gần nhất rồi sủa vòng quanh, người đó giật mình; không có ai gần thì chạy nhanh ra chỗ xa
+ else if(d.mode==='hunt'){d.spd=2.8;if(move(d,k)){d.mode='bark';d.wait=70;say(d,'Gâu gâu!',40);startle(d.tgt);
+  // chạy qua lại giữa chỗ đứng và một điểm cách vài bước, vừa chạy vừa sủa
+  d.home=nodeAt(d.x,d.y);let n=d.home;for(let i=0;i<4;i++){const nb=G.get(n).nb;n=nb[Math.floor(Math.random()*nb.length)]}d.alt=n}}
+ else if(d.mode==='bark'){d.spd=2.2;if(!d.path.length)goTo(d,nodeAt(d.x,d.y)===d.home?d.alt:d.home);move(d,k);
+  if(d.sayT<=0)say(d,'Gâu gâu!',20);if((d.wait-=k)<=0){d.mode='roam';d.wait=30;d.path=[]}}
+ else if(d.mode==='zoom'){d.spd=3.6;if(move(d,k)){d.mode='roam';d.wait=20}}
+ // bát đầy: chạy về ăn rồi vẫy đuôi; bấm liền 3 lần: lăn một vòng
+ else if(d.mode==='toeat'){d.spd=2.6;if(move(d,k)){d.mode='eat';d.wait=80;if(BOWL)d.dir=BOWL.x<d.x?-1:1;say(d,'Măm măm…',60)}}
+ else if(d.mode==='eat'){if((d.wait-=k)<=0){BOWL_FULL=false;setAway();d.mode='roam';d.wait=40;say(d,'Gâu! 😋',30)}}
+ else if(d.mode==='trick'){if((d.wait-=k)<=0){d.mode='roam';d.wait=30}}
+ // thấy trộm: đuổi theo sủa ầm ĩ tới khi nó ra khỏi cửa
+ else if(d.mode==='chaseThief'){d.spd=3;if((d.re-=k)<=0){d.re=6;if(th.mode==='away'||th.mode==='peek'){d.mode='roam';d.wait=20}else goTo(d,nodeAt(th.x,th.y))}move(d,k);if(d.sayT<=0)say(d,'Gâu!',12)}
  else if(d.path.length)move(d,k);
  else if((d.wait-=k)<=0){const r=Math.random();
   if(r<.15){d.mode='bed';goTo(d,BED)}else if(r<.3){goTo(d,SPOT);d.wait=60+Math.random()*80}else{goTo(d,randNode());d.wait=20+Math.random()*70}}
- d.pose=critPose(d);
- // chó đi sát mèo: mèo giật mình nhảy lên rồi chạy đi; chó thấy chuột thì sủa (đang ngậm bóng thì không sủa được)
- if(d.pose==='walk'&&c.mode!=='flee'&&c.mode!=='perch'&&c.pet<=0&&c.jump<=0&&dist(d,c)<14){c.jump=12;say(c,'!',12);if(!d.carry)say(d,'Gâu!');c.mode='flee';goTo(c,farNode(c))}
- if(!m.hidden&&d.pose!=='sleep'&&!d.carry&&d.sayT<=0&&dist(d,m)<18)say(d,'Gâu!');
+ d.pose=d.mode==='sleep'?'sleep':d.path.length?'walk':'sit';
+ // chó đi sát mèo: mèo giật mình nhảy lên rồi chạy đi; chó thấy chuột thì sủa
+ if(d.pose==='walk'&&!onDesk&&!c.hop&&c.mode!=='flee'&&c.jump<=0&&dist(d,c)<14){c.jump=12;say(c,'!',12);say(d,'Gâu!');c.mode='flee';goTo(c,farNode(c))}
+ if(!m.hidden&&d.pose!=='sleep'&&d.sayT<=0&&dist(d,m)<18)say(d,'Gâu!');
+ // tên trộm: thỉnh thoảng thò đầu nhìn qua cửa sổ; có lúc lẻn qua cửa vào lấy bánh trên một bàn rồi chuồn.
+ // Chó đang thức mà thấy (trong tầm 220) thì đuổi, trộm bỏ chạy
+ if(th.mode==='away'){th.counted=false;if((th.wait-=k)<=0){th.mode='peek';th.wait=110}}
+ else if(th.mode==='peek'){if(th.wait>=80&&th.wait-k<80)say(th,pick(['Hehe…','Có ai không?','👀']),40);
+  if((th.wait-=k)<=0){const desks=[...PLACES].filter(([,p])=>p.zone==='desk');
+   if(desks.length&&!th.scared&&Math.random()<.55){const [id,p]=pick(desks),n=G.get(DOOR);th.x=n.x;th.y=n.y;th.tgt={id,...p};th.mode='sneak';goTo(th,nodeAt(p.x,p.foot));say(th,'Suỵt…',40)}
+   else{th.mode='away';th.scared=false;th.wait=thiefGap()}}}
+ else if(th.mode==='sneak'){th.spd=1.3;if(move(th,k)){th.mode='grab';th.wait=50;say(th,'Hehe 🍩',40);react(th.tgt.id,'Ơ, bánh của tôi!',2600,700)}}
+ else if(th.mode==='grab'){if((th.wait-=k)<=0){th.loot=true;th.mode='leave';goTo(th,DOOR)}}
+ else if(th.mode==='leave'||th.mode==='run'){th.spd=th.mode==='run'?3.2:1.5;if(move(th,k)){th.mode='away';th.loot=false;th.wait=thiefGap();if(d.mode==='chaseThief'){d.mode='roam';d.wait=20}}}
+ th.pose=th.path.length?'walk':'stand';
+ if((th.mode==='sneak'||th.mode==='grab'||th.mode==='leave')&&d.mode!=='sleep'&&d.mode!=='bed'&&dist(d,th)<180){
+  d.mode='chaseThief';d.re=0;say(d,'Gâu gâu!',40);th.mode='run';say(th,'Chuồn thôi!',40);goTo(th,DOOR)}
 }
-// Dáng: ngủ (cả lúc mèo cuộn tròn trên bàn, sofa), được vuốt (ngồi, chó vui quá thì lăn ngửa), đi hay ngồi
-function critPose(a){
- if(a.mode==='nap'||a.mode==='sleep'||a.perch&&a.perch.phase==='sit'&&a.perch.nap&&a.perch.t>=CAT_NAP_AFTER)return 'sleep';
- if(a.pet>0)return a.roll?'roll':'sit';
- return a.path.length||a.free.length?'walk':'sit'}
-// Nhấc lên khỏi chân: nhảy giật mình (jump) và nhảy lên sofa, ghế lười (hopLift)
-const critLift=a=>(a.jump>0?-Math.sin(Math.max(0,Math.min(1,(12-a.jump)/12))*Math.PI)*9:0)-(a.hopLift||0);
 /* hình con vật: gốc toạ độ ở giữa chân, mặt quay sang phải */
-// carry: ngậm bóng (ném bóng cho chó); roll: lăn ra ngửa bụng, bốn chân chổng lên (được vuốt ve nhiều)
-function dogArt(pose,fr,wag,carry){const c='#c98d52',d='#8a5a30',l='#f3dcb8';
+function dogArt(pose,fr,wag){const c='#c98d52',d='#8a5a30',l='#f3dcb8';
  const head=(x,y)=>C(x,y,5,c,K(.9))+E(x+4,y+1.5,3.2,2.3,l,K(.6))+C(x+6.8,y+.7,1,OL)+C(x+1.2,y-1.4,.9,OL)+P('M'+(x-3)+' '+(y-4)+' q-3.5 2 -2 8 q2.5 -1 3 -6z',d,K(.6));
- const ball=(x,y)=>carry?'<g transform="translate('+x+','+y+')">'+ballArt()+'</g>':'';
- if(pose==='roll')return LN('M-9 -4 q-5 '+(wag?-5:0)+' -8 '+(wag?-7:-2),c,2.4)
-  +[-7.5,-3.5,1,5].map((x,i)=>RR(x,-16+(i%3?-1:0),3,8,1.4,c,K(.6))+E(x+1.5,-15.6+(i%3?-1:0),1.9,1.3,l,K(.4))).join('')
-  +E(0,-5,10,5,c,K(.9))+E(-.6,-7.4,6.6,2.4,l)+RR(5.4,-8.4,2.2,5.4,1,'#d64545')
-  +C(10.4,-4.6,4.8,c,K(.9))+P('M7.4 -1.6 q-1.6 4 1.6 5.4 q1 -2.4 .8 -4.6z',d,K(.6))+E(13.4,-3.2,2.6,1.8,l,K(.6))+C(15.4,-3.6,.9,OL)
-  +LN('M8.4 -6.8 q1 -1.2 2 0 M11.6 -7 q1 -1.2 2 0',OL,.7)+E(12.8,-.8,1.1,1.6,'#f08a9a',K(.4));
  if(pose==='sleep')return LN('M-10 -3 q-4 3 1 4',c,2.4)+E(0,-4.6,11,4.8,c,K(.9))+E(-2,-2.6,6,1.6,l)+C(8,-4.6,4.6,c,K(.9))+P('M5.5 -8 q-3 1 -2 6 q2 -1 3 -4z',d,K(.6))
   +E(11.4,-3.3,2.6,1.9,l,K(.6))+C(13.7,-3.7,.9,OL)+LN('M7.6 -5.4 q1 .9 2 0',OL,.7)+T(6,-13,7,'#8a7a6a','z','middle').replace('<text','<text class="zzz"');
  if(pose==='sit')return LN('M-6 -2 q-5 '+(wag?-3:1)+' -8 '+(wag?-6:-3),c,2.4)+E(-2,-3,6,3,c,K(.8))+E(0,-9,6,7,c,K(.9))+E(2,-8,3,4,l)
-  +RR(2,-6,3,6,1.4,c,K(.6))+RR(5,-6,3,6,1.4,c,K(.6))+head(4,-17)+RR(1,-12.5,6,2,1,'#d64545')+C(4,-10.2,1,'#f2c14e')+ball(10,-10.4);
+  +RR(2,-6,3,6,1.4,c,K(.6))+RR(5,-6,3,6,1.4,c,K(.6))+head(4,-17)+RR(1,-12.5,6,2,1,'#d64545')+C(4,-10.2,1,'#f2c14e');
  const o=fr?1.6:-1.6;
  return LN('M-9 -9 q-5 '+(wag?-4:-2)+' -4 -9',c,2.4)+RR(-8-o,-6,3,6,1.4,d,K(.6))+RR(4+o,-6,3,6,1.4,d,K(.6))
-  +E(0,-9,10,5,c,K(.9))+E(1,-6.6,7,1.8,l)+RR(-6+o,-6,3,6,1.4,c,K(.6))+RR(6-o,-6,3,6,1.4,c,K(.6))+head(10,-14)+RR(6,-10.6,5,2,1,'#d64545')+C(8.5,-8.4,1,'#f2c14e')+ball(16,-7.4)}
-// happy: được vuốt ve, mắt nhắm tít
-function catArt(pose,fr,jump,happy){const c='#8d96a8',d='#5d6576',w='#eef1f6';
- const eye=(x,y)=>happy?LN('M'+(x+.6)+' '+(y-.2)+' q1 -1.3 2 0',OL,.7):C(x+1.6,y-.6,jump?1.2:.9,jump?'#ffffff':'#2b2b2b',jump?K(.5):'');
+  +E(0,-9,10,5,c,K(.9))+E(1,-6.6,7,1.8,l)+RR(-6+o,-6,3,6,1.4,c,K(.6))+RR(6-o,-6,3,6,1.4,c,K(.6))+head(10,-14)+RR(6,-10.6,5,2,1,'#d64545')+C(8.5,-8.4,1,'#f2c14e')}
+function catArt(pose,fr,jump){const c='#8d96a8',d='#5d6576',w='#eef1f6';
  const head=(x,y)=>P('M'+(x-3)+' '+(y-2.5)+' l.6 -5 l3.2 3z',c,K(.6))+P('M'+(x+1.6)+' '+(y-3.6)+' l2.4 -3.8 l1 4.6z',c,K(.6))+C(x,y,4.3,c,K(.8))
-  +E(x+2.8,y+1.2,1.9,1.3,w)+eye(x,y)+C(x+4.3,y+.6,.6,'#f3a3a3')+LN('M'+(x+3)+' '+(y+1.2)+' l3.2 -.6 M'+(x+3)+' '+(y+1.8)+' l3.2 .7',d,.4);
+  +E(x+2.8,y+1.2,1.9,1.3,w)+C(x+1.6,y-.6,jump?1.2:.9,jump?'#ffffff':'#2b2b2b',jump?K(.5):'')+C(x+4.3,y+.6,.6,'#f3a3a3')+LN('M'+(x+3)+' '+(y+1.2)+' l3.2 -.6 M'+(x+3)+' '+(y+1.8)+' l3.2 .7',d,.4);
  if(pose==='sleep')return LN('M-7 -1.5 q2 3 10 2',d,1.8)+E(0,-3.6,7.5,3.6,c,K(.8))+LN('M-3 -6.6 l.8 2 M0 -7 l.4 2 M3 -6.8 l0 2',d,.7)+C(5,-4,3.3,c,K(.7))
   +P('M3 -6 l.6 -3 l2 2z',c,K(.5))+P('M6 -6.6 l1.8 -2.4 l.6 3z',c,K(.5))+LN('M5 -4 q.8 .7 1.6 0',OL,.6)+'<text class="zzz" x="2" y="-11" font-size="6" fill="#8a7a6a" text-anchor="middle">z</text>';
  if(pose==='sit')return LN('M-3 -1 q-7 0 -5 -7',c,2)+E(0,-6,5,6,c,K(.8))+E(2,-5,2.4,4,w)+RR(1,-4,2.2,4,1,c,K(.5))+RR(3.6,-4,2.2,4,1,c,K(.5))+head(2,-13.5);
  const o=fr?1.2:-1.2;
  return LN('M-7 -7 q-6 -1 -6 '+(fr?-9:-8),c,2)+RR(-6-o,-4,2,4,1,d)+RR(4+o,-4,2,4,1,d)+E(0,-6.5,8,3.6,c,K(.8))
   +LN('M-3 -9.6 l1 2.4 M0 -10 l.5 2.4 M3 -9.8 l0 2.3',d,.8)+RR(-5+o,-4,2,4,1,c,K(.5))+RR(5-o,-4,2,4,1,c,K(.5))+head(8,-10)}
-// blush: được vuốt ve, má ửng hồng, mắt nhắm
-function mouseArt(fr,blush){const c='#a5978a';
- return LN('M-4 -2 q-4 -2.4 -7 0',' #d8b4a8',.8)+C(-2+(fr?1:0),-.4,.8,c)+C(2-(fr?1:0),-.4,.8,c)+E(0,-2.6,4.2,2.6,c,K(.6))+C(2.4,-4.6,1.6,blush?'#ff8fa8':'#f3b3b3',K(.4))
-  +E(4.2,-2.4,1.9,1.6,c)+C(6.1,-2.6,.55,'#f3a3a3')+(blush?E(4,-1.3,1.5,.8,'#ff5f86',' opacity=".85"')+LN('M3.7 -3.1 q.6 -.7 1.2 0',OL,.5):C(4.4,-3,.45,OL))}
-const critSayW=t=>t.length*4.4+8;
-function critSay(y,t){const w=critSayW(t);return RR(-w/2,y,w,11,3,'#ffffff',K(.9))+P('M-2 '+(y+10.4)+' l2 3 l2 -3z','#ffffff')+T(0,y+8,7,'#3b2a20',t)}
+function mouseArt(fr){const c='#a5978a';
+ return LN('M-4 -2 q-4 -2.4 -7 0',' #d8b4a8',.8)+C(-2+(fr?1:0),-.4,.8,c)+C(2-(fr?1:0),-.4,.8,c)+E(0,-2.6,4.2,2.6,c,K(.6))+C(2.4,-4.6,1.6,'#f3b3b3',K(.4))
+  +E(4.2,-2.4,1.9,1.6,c)+C(6.1,-2.6,.55,'#f3a3a3')+C(4.4,-3,.45,OL)}
+// Tên trộm kiểu hoạt hình: mũ len, mặt nạ đen, áo sọc, túi bị sau lưng; loot: cầm bánh donut
+const THIEF_L={hair:'#1f1a17',skin:'#e8b585',style:'short',pants:'#2d2d3a'};
+function thiefBody(cx,y,loot){
+ const hat=HATS;HATS=false; // tên trộm đội mũ len, không đội mũ Noel
+ let s=C(cx-12,y+19,6,'#c9a46a',K(.8))+LN('M'+(cx-15)+' '+(y+14)+' l5 0','#8a6a3a',1.2)+standFront(cx,y,THIEF_L,'thief','#3b3b4a','');HATS=hat;
+ s+=R(cx-9,y+16.5,18,1.8,'rgba(255,255,255,.6)')+R(cx-9,y+21,18,1.8,'rgba(255,255,255,.6)');
+ s+=P('M'+(cx-7.9)+' '+(y+5)+' C'+(cx-8.6)+' '+(y-6)+' '+(cx+8.6)+' '+(y-6)+' '+(cx+7.9)+' '+(y+5)+'Z','#22222c',K(.8))+RR(cx-8.3,y+2.6,16.6,3,1.5,'#3b3b4a',K(.6))+C(cx,y-4,1.8,'#3b3b4a',K(.5));
+ s+=RR(cx-7.2,y+5.8,14.4,3.8,1.9,'#111111')+C(cx-2.8,y+7.7,1.15,'#ffffff')+C(cx+2.8,y+7.7,1.15,'#ffffff')+C(cx-2.6,y+7.8,.5,'#111')+C(cx+3,y+7.8,.5,'#111');
+ if(loot)s+=C(cx+12.5,y+23.5,3.6,'#d9935a',K(.6))+C(cx+12.5,y+23,2.7,'#f08fb0')+C(cx+12.5,y+23.5,1.2,'#f5e7d6');
+ return s}
+function critSay(y,t){const w=t.length*4.4+8;return RR(-w/2,y,w,11,3,'#ffffff',K(.9))+P('M-2 '+(y+10.4)+' l2 3 l2 -3z','#ffffff')+T(0,y+8,7,'#3b2a20',t)}
 function drawCrit(){
  const svg=$('#pets');if(!svg||!CRIT.dog)return;
  const t=performance.now();
- ['dog','cat','mouse'].forEach(n=>{const a=CRIT[n];let g=svg.querySelector('[data-c="'+n+'"]');
+ ['dog','cat','mouse','boss','thief'].forEach(n=>{const a=CRIT[n];let g=svg.querySelector('[data-c="'+n+'"]');
   if(!g){g=document.createElementNS('http://www.w3.org/2000/svg','g');g.setAttribute('data-c',n);g.setAttribute('class','crit');svg.appendChild(g);g.addEventListener('pointerdown',()=>poke(n))}
-  // đang được vuốt ve: chó vẫy đuôi nhanh hơn, mèo nhắm mắt, chuột đỏ má
-  const hide=n==='mouse'&&a.hidden,fr=Math.floor(a.odo/5)%2,wag=(a.pose==='sit'||a.pose==='roll')&&n==='dog'?Math.floor(t/(a.pet>0?PET_WAG_MS:180))%2:0;
-  const happy=a.pet>0,talk=a.sayT>0?a.say:'',key=[a.pose,fr,a.dir,talk,a.jump>0,hide,wag,happy,a.carry,!!a.hand].join('|');
-  g.setAttribute('transform','translate('+a.x.toFixed(1)+','+(a.y+critLift(a)).toFixed(1)+')');
-  g.classList.toggle('nohit',!!a.nohit);
+  if(n==='thief'){
+   const talk=a.sayT>0?a.say:'';
+   if(a.mode==='away'){if(g._k!=='away'){g._k='away';g.innerHTML='';g.removeAttribute('transform')}return}
+   if(a.mode==='peek'){
+    // thò đầu sau ô kính cửa sổ (cắt theo khung kính), nhô lên, ngó qua lại rồi thụt xuống; song cửa vẽ đè lên
+    const up=Math.max(0,Math.min(1,(110-a.wait)/12,a.wait/12)),px=Math.round(192+Math.sin(t/650)*18),py=Math.round(34+(1-up)*26);
+    const key='peek'+px+'|'+py+'|'+talk;if(g._k===key)return;g._k=key;g.removeAttribute('transform');
+    g.innerHTML='<defs><clipPath id="winclip"><rect x="155" y="21" width="74" height="40"/></clipPath></defs>'
+     +'<g clip-path="url(#winclip)"><g transform="translate('+px+','+py+')">'+R(-10,-2,20,30,'transparent')+thiefBody(0,0,false)+'</g></g>'
+     +R(190.5,20,3,44,'#f4efe6')+R(154,39.5,76,3,'#f4efe6')+(talk&&up>.8?'<g transform="translate('+px+','+(py-16)+')">'+critSay(0,talk)+'</g>':'');
+    return}
+   const key=[a.mode,a.pose,talk,a.loot].join('|');
+   g.setAttribute('transform','translate('+a.x.toFixed(1)+','+a.y.toFixed(1)+')');
+   if(g._k===key)return;g._k=key;
+   g.innerHTML=R(-13,-40,26,41,'transparent')+'<g class="'+(a.pose==='walk'?'walker':'')+'">'+thiefBody(0,-38,a.loot)+'</g>'+(talk?critSay(-54,talk):'');
+   return}
+  if(n==='boss'){
+   // bạn đi một vòng: người đứng thẳng (chân bước khi đi), bong bóng việc chờ bạn đi theo trên đầu
+   const out=a.mode!=='desk',talk=a.sayT>0?a.say:'',key=[out,a.pose,talk,NEED_N].join('|');
+   g.setAttribute('transform','translate('+a.x.toFixed(1)+','+a.y.toFixed(1)+')');
+   if(g._k===key)return;g._k=key;
+   if(!out){g.innerHTML='';return}
+   g.innerHTML=R(-13,-40,26,41,'transparent')+'<g class="'+(a.pose==='walk'?'walker':'')+'">'+standFront(0,-38,BOSS_L,'boss','#2f6fe0','')+'</g>'
+    +(NEED_N?bubble(0,-57,'!'+NEED_N,'bad'):'')+(talk?critSay(NEED_N?-71:-53,talk):'');
+   return}
+  const hide=n==='mouse'&&a.hidden,fr=Math.floor(a.odo/5)%2,wag=a.pose==='sit'&&n==='dog'?Math.floor(t/180)%2:0;
+  const roll=n==='dog'&&a.mode==='trick'?Math.round((1-a.wait/40)*24)*15:0,yarn=n==='cat'&&a.yarn>0&&a.pose==='sit'?Math.floor(t/120):-1;
+  const talk=a.sayT>0?a.say:'',key=[a.pose,fr,a.dir,talk,a.jump>0,hide,wag,roll,yarn].join('|');
+  const lift=a.jump>0?-Math.sin(Math.max(0,Math.min(1,(12-a.jump)/12))*Math.PI)*9:0;
+  g.setAttribute('transform','translate('+a.x.toFixed(1)+','+(a.y+lift).toFixed(1)+')');
   if(g._k===key)return;g._k=key;
   if(hide){g.innerHTML='';return}
-  const art=n==='dog'?dogArt(a.pose,fr,wag,a.carry):n==='cat'?catArt(a.pose,fr,a.jump>0,happy):mouseArt(fr,happy);
-  // đang có tay vuốt: bong bóng nằm trên tay (petSayTop). Bong bóng không nhận chuột: không che cú bấm vào biển tên, bàn BẠN
-  const top=Math.min(n==='dog'?(a.pose==='sit'?-36:a.pose==='sleep'?-24:a.pose==='roll'?-28:-32):n==='cat'?(a.pose==='sit'?-32:-27):-20,petSayTop(a));
-  g.innerHTML=R(-12,n==='mouse'?-8:-20,24,n==='mouse'?9:21,'transparent')+'<g transform="scale('+a.dir+',1)">'+art+'</g>'+(talk?'<g pointer-events="none">'+critSay(top,talk)+'</g>':'');
- })}
-// Bấm vào con vật: đang ngủ thì tỉnh dậy; hoạt hình vui bật thì được vuốt ve (petStart: kêu, tay, tim), tắt thì chỉ kêu như cũ
-function poke(n){const a=CRIT[n];if(!a||(n==='mouse'&&a.hidden))return;
- if(n==='dog'&&a.mode==='sleep'){a.mode='roam';a.wait=12}
- if(n==='cat'&&a.mode==='nap'){a.mode='roam';a.wait=12}
- if(FUN.on)petStart(n,a);else say(a,PET_PLAIN[n],16);
+  let art=n==='dog'?dogArt(a.pose,fr,wag):n==='cat'?catArt(a.pose,fr,a.jump>0):mouseArt(fr);
+  if(roll)art='<g transform="rotate('+roll+' 0 -8)">'+art+'</g>';
+  if(yarn>=0){const yx=11+Math.sin(t/180)*4;art+=LN('M5 -3 Q'+(yx-3)+' 0 '+yx+' -3','#e0457b',.6)+C(yx,-3.4,3.4,'#e0457b',K(.5))+LN('M'+(yx-2.4)+' -5 q2.4 1.6 4.8 0 M'+(yx-2.6)+' -2.6 q2.6 1.4 5.2 0','#b8325f',.5)}
+  const top=n==='dog'?(a.pose==='sit'?-36:a.pose==='sleep'?-24:-32):n==='cat'?(a.pose==='sit'?-32:-27):-20;
+  g.innerHTML=R(-12,n==='mouse'?-8:-20,24,n==='mouse'?9:21,'transparent')+'<g transform="scale('+a.dir+',1)">'+art+'</g>'+(talk?critSay(top,talk):'');
+ });
+ // miếng phô mai trước hang chuột
+ let ch=svg.querySelector('#cheese');if(!ch){ch=document.createElementNS('http://www.w3.org/2000/svg','g');ch.id='cheese';svg.insertBefore(ch,svg.firstChild)}
+ const chk=CHEESE?CHEESE.x+','+CHEESE.y:'';if(ch._k!==chk){ch._k=chk;ch.innerHTML=CHEESE?P('M'+(CHEESE.x-6)+' '+CHEESE.y+' l12 0 l-2 -7z','#ffd23f',K(.6))+C(CHEESE.x-2,CHEESE.y-2,.9,'#e0a12b')+C(CHEESE.x+2.5,CHEESE.y-1.5,.8,'#e0a12b'):''}
+ // bong bóng phản ứng của người (giật mình, reo hò, bị mèo chiếm bàn), vẽ trên cùng
+ const now=Date.now();REACT=REACT.filter(r=>r.until>now);
+ const vis=REACT.filter(r=>r.from<=now&&PLACES.has(r.id)),rk=vis.map(r=>r.id+r.txt+r.from).join('|');
+ let rg=svg.querySelector('#react');if(!rg){rg=document.createElementNS('http://www.w3.org/2000/svg','g');rg.id='react';svg.appendChild(rg)}
+ if(rg._k!==rk){rg._k=rk;rg.innerHTML=vis.map(r=>{const p=PLACES.get(r.id);return '<g transform="translate('+p.x+','+p.say+')">'+critSay(0,r.txt)+'</g>'}).join('')}
+}
+/* ---------- phản ứng của người: bong bóng chữ, giật mình, reo hò ---------- */
+// REACT: bong bóng chữ hiện trên đầu một agent (theo chỗ của họ ở lần vẽ gần nhất) từ lúc from tới until.
+// STARTLE, CHEER: agent đang giật mình (nảy lên một cái), đang reo (nhún liên tục); CATDESK: agent đang bị mèo nằm cạnh bàn phím
+let REACT=[],CATDESK='';
+const pick=a=>a[Math.floor(Math.random()*a.length)];
+function react(id,txt,ms,delay){const now=Date.now(),from=now+(delay||0);REACT.push({id,txt,from,until:from+(ms||2000)})}
+// Thêm lớp CSS cho mọi chỗ ngồi của agent ngay (không chờ lần vẽ 3 giây), và ghi nhớ cho các lần vẽ sau tới khi hết hạn
+function markAg(map,cls,id,ms){const until=Date.now()+ms;map.set(id,until);
+ document.querySelectorAll('#office .ag').forEach(g=>{if(g.dataset.id===id){g.classList.remove(cls);void g.getBoundingClientRect();g.classList.add(cls)}});
+ setTimeout(()=>{if((map.get(id)||0)<=Date.now())document.querySelectorAll('#office .ag.'+cls).forEach(g=>{if(g.dataset.id===id)g.classList.remove(cls)})},ms+50)}
+function startle(p){if(!p)return;
+ if(p.id==='boss'){say(CRIT.boss,pick(['Á!','Ơ kìa!','Hú hồn!']),30);return}
+ react(p.id,pick(['Á!','Ơ!','Hú hồn!','Gì thế?']),1800);markAg(STARTLE,'startle',p.id,950)}
+function catDesk(id){const old=CATDESK;CATDESK=id;
+ document.querySelectorAll('#office .ag').forEach(g=>{if(g.dataset.id===old)g.classList.remove('catted');if(id&&g.dataset.id===id)g.classList.add('catted')});
+ if(id)react(id,pick(['Ơ kìa mèo!','Mèo ơi…','Gõ sao giờ?']),2600,500)}
+// Người gần con vật a nhất (tính tới chỗ chân họ trên lối đi), trong phạm vi max; bạn đang đi vòng cũng tính
+// min: bỏ qua người đứng quá sát (để con vật phải chạy một đoạn mới tới)
+function nearestPerson(a,max,deskOnly,min){let best=null,bd=max;min=min||0;
+ PLACES.forEach((p,id)=>{if(deskOnly&&p.zone!=='desk')return;const e=Math.abs(p.x-a.x)+Math.abs(p.foot-a.y);if(e>=min&&e<bd){bd=e;best={id,...p}}});
+ const b=CRIT.boss;if(!deskOnly&&b&&b.mode!=='desk'){const e=dist(a,b);if(e>=min&&e<bd)best={id:'boss',x:b.x,y:b.y,foot:b.y}}
+ return best}
+// Bấm vào con vật. Chó: sủa rồi đuổi người gần nhất (không có ai gần thì chạy nhanh ra chỗ xa).
+// Mèo: kêu rồi nhảy lên bàn gần nhất, nằm cạnh bàn phím một lúc (người ngồi đó ngừng gõ). Chuột: chạy thục mạng về hang.
+function poke(n){const a=CRIT[n];if(!a)return;
+ const combo=()=>{a.clicks=(a.clicks||[]).filter(x=>Date.now()-x<1500);a.clicks.push(Date.now());if(a.clicks.length<3||!MOTION_OK)return false;a.clicks=[];return true};
+ if(n==='dog'&&combo()){a.mode='trick';a.wait=40;a.path=[];say(a,pick(['🐾 Lăn nè!','Gâu! Xem nè!','Đưa chân nè 🐾']),36);drawCrit();return}
+ if(n==='cat'&&combo()){if(a.mode==='ondesk'||a.mode==='todesk')catDesk('');a.hop=null;a.mode='purr';a.wait=70;a.path=[];say(a,'Grừ grừ ❤',50);
+  fx([0,1,2,3,4].map(i=>'<g class="heart" style="animation-delay:'+(i*.18).toFixed(2)+'s">'+T(Math.round(a.x-8+i*4),Math.round(a.y-16),8,'#e0457b','❤')+'</g>').join(''),2200);drawCrit();return}
+ if(n==='dog'){say(a,'Gâu!',16);
+  if(MOTION_OK){const tg=nearestPerson(a,640,false,60);if(tg){a.tgt=tg;a.mode='hunt';goTo(a,nodeAt(tg.x,tg.foot))}
+   if(!tg||!a.path.length){a.mode='zoom';goTo(a,nearNode(a,260))}}
+  else if(a.mode==='sleep'){a.mode='roam';a.wait=12}}
+ else if(n==='cat'){say(a,'Meo!',16);
+  if(MOTION_OK&&!a.hop&&a.mode!=='ondesk'&&a.mode!=='todesk'){const p=nearestPerson(a,480,true);
+   if(p){a.desk=p;a.mode='todesk';goTo(a,nodeAt(p.x,p.foot))}else{a.mode='flee';goTo(a,farNode(a))}}
+  else if(a.mode==='nap'){a.mode='roam';a.wait=12}}
+ else if(n==='thief'){if(a.mode==='peek'){say(a,'Ối!',16);a.wait=Math.min(a.wait,12);a.scared=true}
+  else if(a.mode!=='away'&&a.mode!=='run'){say(a,'Á! Bị lộ rồi!',40);a.loot=false;a.mode='run';goTo(a,DOOR)}
+  if(a.mode!=='away'&&!a.counted){a.counted=true;const nn=thiefCount(true);news('Bạn đuổi tên trộm (lần '+nn+' hôm nay)');keepScroll(build)}}
+ else if(n==='boss'){if(NEED_N)$('#needBox').scrollIntoView({behavior:MOTION_OK?'smooth':'auto',block:'start'});else say(a,'Chào!',20)}
+ else if(!a.hidden){say(a,'Chít!',16);if(MOTION_OK){a.mode='home';a.flee=true;goTo(a,HOLE)}}
  drawCrit()}
+/* ---------- ăn mừng ---------- */
+const CHEERS=['Yeah!','Xong rồi!','🎉','Tuyệt!','Hú hú!','Đỉnh!','Hoan hô!'];
+// Pháo giấy rơi ở (x,y) trong lớp #pets, tự xoá sau 3 giây
+function burst(x,y){if(!MOTION_OK)return;const fx=$('#pets');if(!fx)return;
+ const g=document.createElementNS('http://www.w3.org/2000/svg','g');g.innerHTML=confetti(x,y,0);fx.appendChild(g);setTimeout(()=>g.remove(),3000)}
+// Một việc (T-xx) vừa kiểm tra đạt hay xong: người trong tính năng đó reo, pháo giấy trên chỗ người làm
+function smallParty(f,it){const ids=f.members.filter(id=>PLACES.has(id));
+ ids.forEach((id,i)=>{react(id,pick(CHEERS),3200,i*160);markAg(CHEER,'cheer',id,3000)});
+ const p=PLACES.get(it.assignee)||PLACES.get(ids[0]);if(p)burst(p.x,p.say-6)}
+// Một tính năng vừa xong: pháo hoa toàn màn hình, cả văn phòng reo, chó mèo cũng góp vui
+function bigParty(f){
+ [...PLACES.keys()].forEach((id,i)=>{react(id,pick(CHEERS),4500,(i%12)*140);markAg(CHEER,'cheer',id,4200)});
+ if(CRIT.dog){say(CRIT.boss,'Tuyệt vời!',60);say(CRIT.dog,'Gâu gâu!',40);say(CRIT.cat,'Meo meo!',40)}
+ fireworks(f.id+' xong!',f.title)}
+// Pháo hoa trên một canvas phủ toàn màn hình (không chặn chuột), chừng 6 giây; bấm bất kỳ đâu thì tắt
+function fireworks(head,sub){
+ const tx=el('div','fwText');tx.append(el('div',null,'🎉 '+head));if(sub)tx.append(el('div','fwSub',sub));document.body.append(tx);
+ let cv=null;const kill=()=>{tx.remove();if(cv)cv.remove();document.removeEventListener('pointerdown',kill)};
+ document.addEventListener('pointerdown',kill);setTimeout(()=>tx.remove(),4800);
+ if(!MOTION_OK)return;
+ cv=document.createElement('canvas');cv.className='fw';document.body.append(cv);
+ const ctx=cv.getContext('2d'),dpr=window.devicePixelRatio||1,Wd=innerWidth,Hd=innerHeight;
+ cv.width=Wd*dpr;cv.height=Hd*dpr;ctx.scale(dpr,dpr);
+ const cols=['#ff5d5d','#ffd23f','#5fe08a','#5aa9ff','#c58bff','#ff9f43','#ffffff'];
+ let rockets=[],parts=[],t0=0,last=0,nextR=0;
+ function boom(r){const n=60+Math.floor(Math.random()*30),c2=pick(cols);
+  for(let i=0;i<n;i++){const a=i/n*Math.PI*2,v=2+Math.random()*4;parts.push({x:r.x,y:r.y,vx:Math.cos(a)*v,vy:Math.sin(a)*v,life:1,c:i%3?r.c:c2})}}
+ function frame(t){if(!cv.isConnected)return;if(!t0){t0=last=t}const dt=Math.min(3,(t-last)/16.7),e=t-t0;last=t;
+  ctx.globalCompositeOperation='destination-out';ctx.fillStyle='rgba(0,0,0,.25)';ctx.fillRect(0,0,Wd,Hd);ctx.globalCompositeOperation='lighter';
+  if(e<4300&&e>=nextR){nextR=e+220+Math.random()*260;rockets.push({x:Wd*(.12+Math.random()*.76),y:Hd,vx:(Math.random()-.5)*1.5,vy:-Math.sqrt(.5*Hd*(.45+Math.random()*.35)),c:pick(cols)})}
+  rockets=rockets.filter(r=>{r.x+=r.vx*dt;r.y+=r.vy*dt;r.vy+=.25*dt;ctx.fillStyle=r.c;ctx.fillRect(r.x-1.5,r.y-1,3,7);if(r.vy>-1.2){boom(r);return false}return true});
+  parts=parts.filter(p=>{p.vx*=.985;p.vy=p.vy*.985+.07*dt;p.x+=p.vx*dt;p.y+=p.vy*dt;p.life-=.0125*dt;
+   if(p.life<=0)return false;ctx.globalAlpha=p.life;ctx.fillStyle=p.c;ctx.beginPath();ctx.arc(p.x,p.y,2.2,0,6.283);ctx.fill();return true});
+  ctx.globalAlpha=1;
+  if(e>6500||(e>4300&&!rockets.length&&!parts.length)){kill();return}
+  requestAnimationFrame(frame)}
+ requestAnimationFrame(frame)}
+/* ---------- bấm vào đồ vật ---------- */
+function objAct(act,k,g){const pt=svgPt(g),[kx,ky]=String(k||'').split(',').map(Number);
+ switch(act){
+  case 'fish':feedFish(kx,ky);break;
+  case 'coffee':brew(kx);break;
+  case 'vend':vend(kx,ky);break;
+  case 'rocket':rocket();break;
+  case 'window':WEATHER=WEATHERS[(WEATHERS.indexOf(WEATHER)+1)%WEATHERS.length];store.set('weather',WEATHER);keepScroll(build);fxSay(pt.x,Math.max(4,pt.y-14),WEATHER_NAME[WEATHER]);break;
+  case 'lamp':if(LAMP_OFF.has(k))LAMP_OFF.delete(k);else LAMP_OFF.add(k);keepScroll(build);break;
+  case 'plant':g.classList.remove('sway');void g.getBoundingClientRect();g.classList.add('sway');
+   if(!BLOOM.has(k)&&Math.random()<.4){BLOOM.add(k);setTimeout(()=>keepScroll(build),700);fxSay(pt.x,pt.y-14,'🌸 Nở hoa!')}break;
+  case 'tv':TV_CH=(TV_CH+1)%3;keepScroll(build);break;
+  case 'clock':{const w=S.watch||{state:'never'},sec=Math.round((Date.now()-(w.at||0))/1000);
+   fxSay(pt.x,Math.max(4,pt.y-14),w.state==='running'?'watch.sh quét '+(sec<60?sec+' giây':Math.round(sec/60)+' phút')+' trước':w.state==='dead'?'watch.sh dừng từ '+hh(w.at):'watch.sh không chạy',3000);break}
+  case 'board':openFeature(k);break;
+  case 'bowl':fillBowl(pt);break;
+  case 'cheese':putCheese(pt);break;
+  case 'game':if(!startGame(k))fxSay(pt.x,pt.y-16,PLAY?'Đang có người chơi rồi':'Cần ít nhất 2 người rảnh');break;
+ }}
+// Bể cá: rắc thức ăn, hai con cá bơi lên đớp
+function feedFish(x,b){if(isNaN(x))return;let s='';
+ for(let i=0;i<9;i++)s+='<g class="flake" style="animation-delay:'+(i*.12).toFixed(2)+'s">'+R(Math.round(x+10+Math.random()*56),b-57,1.8,1.8,'#c98d52')+'</g>';
+ fx(s+'<g class="fishup">'+fish(x+30,b-32,'#f28c28')+'</g><g class="fishup f2">'+fish(x+50,b-28,'#9a5fd6')+'</g>',3400);fxSay(x+38,b-80,'Măm măm! 🐟')}
+// Máy pha cà phê: bốc hơi, rồi một người rảnh đi tới lấy cốc
+function brew(x){if(isNaN(x))return;fx('<g class="steam">'+RR(x+11,60,1.4,5,.7,'rgba(255,255,255,.9)')+RR(x+14,58,1.4,5,.7,'rgba(255,255,255,.8)')+'</g>',3200);
+ fxSay(x+13,34,'Đang pha… ☕',1600);setTimeout(()=>fxSay(x+13,34,'Xong! ☕',1800),1700);
+ const idle=[...PLACES].filter(([id,p])=>p.zone==='cooler'&&!((HIDE.get(id)||0)>Date.now()));
+ if(idle.length){const id=pick(idle)[0];trip(id,x+14,80,1800,()=>fxSay(x+14,46,pick(['Thơm quá ☕','Cà phê đây rồi!','Cảm ơn nhé!']),1800))}}
+// Máy bán nước: một lon rơi xuống khay
+function vend(x,b){if(isNaN(x))return;fx('<g class="candrop">'+RR(x+14,b-34,5,8,1.5,pick(['#f2c14e','#4fa35a','#3f7ee0','#e05555']),K(.4))+'</g>',1600);fxSay(x+20,b-68,'Cạch! 🥤',1800)}
+// Poster SHIP IT: tên lửa phóng vụt ra khỏi màn hình, để lại khói
+function rocket(){fxSay(577,2,'🚀 Ship it!',2200);if(!MOTION_OK)return;
+ const r=fx('<g class="rk">'+P('M0 -9 q5 5 3.5 14 l-7 0 q-1.5 -9 3.5 -14z','#f4f1ea',K(.6))+C(0,-2,1.8,'#8fd3f4',K(.4))+P('M-3.5 3 l-3 5 l3 -1z','#e05555',K(.4))+P('M3.5 3 l3 5 l-3 -1z','#e05555',K(.4))
+  +'<g class="flame">'+P('M-2 5 l2 6 l2 -6z','#f2a03b')+'</g></g>',2400);if(!r)return;
+ const x0=577,y0=34,x1=OW+80,y1=-140,dur=1700;
+ r.animate([{transform:'translate('+x0+'px,'+y0+'px) rotate(0deg)'},{transform:'translate('+(x0+40)+'px,'+(y0-40)+'px) rotate(30deg)'},{transform:'translate('+x1+'px,'+y1+'px) rotate(55deg)'}],{duration:dur,easing:'ease-in',fill:'forwards'});
+ for(let i=1;i<9;i++)setTimeout(()=>{const t=i/9,x=x0+(x1-x0)*t*t,y=y0+(y1-y0)*t*t;fx('<g class="puff">'+C(Math.round(x),Math.round(y+8),3,'rgba(230,230,230,.8)')+'</g>',1100)},i*dur/10)}
+// Bảng trắng: bấm vào một tính năng thì mở danh sách file của nó
+function openFeature(dir){if(dir)OPEN.set('feat:'+dir,true);render();
+ const d=dir&&[...document.querySelectorAll('#files details')].find(x=>x.dataset.dir===dir);
+ (d||$('#filesBox')).scrollIntoView({behavior:MOTION_OK?'smooth':'auto',block:'center'});if(d){d.classList.add('flash');setTimeout(()=>d.classList.remove('flash'),1600)}}
+// Bát ăn: đổ thức ăn, chó chạy về ăn
+function fillBowl(pt){if(!BOWL||BOWL_FULL)return;BOWL_FULL=true;keepScroll(build);fxSay(pt.x,pt.y-18,'Chó ơi, ăn cơm! 🦴');
+ const d=CRIT.dog;if(d&&MOTION_OK&&G){d.mode='toeat';d.hop=null;goTo(d,nodeAt(BOWL.x+12,BOWL.y))}else setTimeout(()=>{BOWL_FULL=false;keepScroll(build)},8000)}
+// Phô mai trước hang chuột: chuột thò ra lấy rồi chạy, mèo đứng rình
+function putCheese(pt){if(CHEESE)return;CHEESE={x:HOLE_X+28,y:BASE_Y};fxSay(pt.x,pt.y-16,'🧀 Mồi đây…');
+ const m=CRIT.mouse,c=CRIT.cat;if(m&&m.hidden)m.wait=Math.min(m.wait,30);
+ if(c&&MOTION_OK&&!c.hop&&c.mode!=='ondesk'&&c.mode!=='todesk'&&c.mode!=='chase'){c.mode='guard';c.wait=220;goTo(c,GUARD);say(c,'Rình… 👀',40)}}
+/* ---------- người rảnh rủ nhau ra chơi bi lắc, bóng bàn ---------- */
+// PLAY: ván đang chơi {game, ids:[hai người], score, until, next}; lâu lâu tự bắt đầu, hay bấm vào bàn để gọi người ra chơi
+let PLAY=null,PLAY_AT=Date.now()+60000,PLAY_TICK=0;
+const GAME_NAME={foos:'bi lắc',ping:'bóng bàn'};
+function startGame(game){if(PLAY||!WIDE||!GAME_POS[game]||!MOTION_OK)return false;
+ const now=Date.now(),ids=[...PLACES].filter(([id,p])=>p.zone==='cooler'&&!((HIDE.get(id)||0)>now)).map(([id])=>id);if(ids.length<2)return false;
+ const a=pick(ids),b=pick(ids.filter(x=>x!==a));
+ PLAY={game,ids:[a,b],score:[0,0],until:now+(S.demo?20000:30000)+Math.random()*12000,next:now+WALK_MS+2500};
+ news(a+' và '+b+' ra chơi '+GAME_NAME[game]);keepScroll(build);return true}
+function playTick(){const now=Date.now();
+ if(!PLAY){if(WIDE&&MOTION_OK&&now>PLAY_AT){PLAY_AT=now+(S&&S.demo?40000:90000)+Math.random()*90000;const gs=Object.keys(GAME_POS);if(gs.length)startGame(pick(gs))}return}
+ if(now>PLAY.until){const w=PLAY.score[0]>=PLAY.score[1]?0:1;react(PLAY.ids[w],'Thắng rồi! 🏆',3000);react(PLAY.ids[1-w],'Ván sau nhé!',2600,400);
+  news(PLAY.ids[w]+' thắng '+GAME_NAME[PLAY.game]+' '+Math.max(...PLAY.score)+'-'+Math.min(...PLAY.score));PLAY=null;keepScroll(build);return}
+ if(now>PLAY.next){PLAY.next=now+2500+Math.random()*2500;const w=Math.random()<.5?0:1;PLAY.score[w]++;
+  react(PLAY.ids[w],pick(['Vàooo!','Ăn rồi!','Hay!','Đỡ nè!']),1800);react(PLAY.ids[1-w],pick(['Ối!','Tiếc quá','Lần sau!']),1800,300);keepScroll(build)}}
+// Người ngồi phòng chờ làm gì, cố định theo ID; có việc chờ hay vừa bị đánh thức thì không ngủ
+function actOf(a,st){let act=['cup','book','phone','nap'][hashN(a.id)%4];if(act==='nap'&&(st.kind!=='idle'||(WOKE.get(a.id)||0)>Date.now()))act='phone';return act}
+/* ---------- nhân vật nói việc thật ---------- */
+// Cứ 8–15 giây, một người đang ngồi bàn nói việc mình đang làm (mã và tên việc, hay dòng trạng thái của Master);
+// thỉnh thoảng người ở phòng chờ nói chuyện phiếm
+const IDLE_SAY=['Cà phê ngon ghê ☕','Chờ việc thôi…','Có ai cần giúp không?','Nghỉ tí đã','Hôm nay ổn áp ghê','Zzz…'];
+function jobText(a){const m=(a.sub||a.job||'').match(/(F-\d+)\s+([TB]-\d+)/);
+ if(m){const f=S.features.find(x=>x.id===m[1]),it=f&&f.items.find(i=>i.id===m[2]);return m[2]+(it&&it.title?': '+it.title:'')}
+ return a.now&&!a.nowWait?a.now:''}
+let CHAT_AT=Date.now()+4000;
+function chatter(){if(!S||!PLACES.size)return;
+ const now=Date.now(),talking=new Set(REACT.filter(r=>r.until>now).map(r=>r.id));
+ const busy=S.agents.filter(a=>(PLACES.get(a.id)||{}).zone==='desk'&&!talking.has(a.id)&&jobText(a));
+ const idle=[...PLACES.keys()].filter(id=>PLACES.get(id).zone==='cooler'&&!talking.has(id));
+ if(busy.length&&(Math.random()<.75||!idle.length)){const a=pick(busy);react(a.id,cut(jobText(a),32),4500)}
+ else if(idle.length)react(pick(idle),pick(IDLE_SAY),3500)}
 let lastT=0;
 function critLoop(t){requestAnimationFrame(critLoop);
  if(!G||!CRIT.dog){lastT=t;return}
  const k=lastT?Math.min(3,(t-lastT)/50):1;lastT=t;
  if(MOTION_OK)think(k);else[CRIT.dog,CRIT.cat,CRIT.mouse].forEach(a=>{if(a.sayT>0)a.sayT-=k});
- petFrame(k);
+ const nw=Date.now();if(nw>CHAT_AT){CHAT_AT=nw+8000+Math.random()*7000;chatter()}
+ if(nw>PLAY_TICK){PLAY_TICK=nw+500;playTick()}
  drawCrit()}
 requestAnimationFrame(critLoop);
 
-/* ---------- Hoạt hình vui: lớp #fun, vòng lặp chung, điểm đến (POI). Chỉ để vui, không phải trạng thái ----------
- Chạy hoàn toàn trong trình duyệt, không đọc hay ghi gì thêm. Vẽ trên lớp #fun (aria-hidden, không nhận chuột) nằm giữa
- #walk và #pets: lần làm mới 3 giây (thay cả #office) không cắt ngang, chó mèo vẫn ở trên cùng và bấm được.
- Một vòng requestAnimationFrame với đồng hồ riêng FUN.clock: tab ẩn hay nút "Hoạt hình vui" tắt thì đồng hồ đứng, mọi thứ dừng.
- API cho các phần sau:
-  funMotion()                 được chuyển động: đang bật và máy không đặt giảm chuyển động (không thì chỉ hiện bong bóng thoại)
-  FUN.spots                   chỗ của từng nhân vật ở lần vẽ gần nhất, key giống data-k ("<dãy>/<ID>", "direct/<ID>", "cooler/<ID>"):
-                              {id,key,zone:'desk'|'cooler',x,y (đỉnh đầu người đứng),pose (type|wait|idle|hand|stand|ghost),kind,
-                              txt (chữ trên bong bóng trạng thái: số việc chờ, "…", "z", "!", "?"),run (chỉ ở bàn: agent đang
-                              chạy, có khi ở tính năng khác),dir,role,color}
-  FUN_POI, funSeatY(def)      điểm đến lấy theo đồ đã vẽ: {zone:'top'|'lounge',seats:[x…],pose:'front'|'back'|'sit',hold,say:[…],carry}
-  funEvery(ms,fn)             việc định kỳ; funLater(ms,fn): hẹn một lần. Cả hai theo FUN.clock
-  funSay(x,y,text,ms)         bong bóng thoại, (x,y): tâm và mép trên; trả về bong bóng (funUnsay(b) để gỡ sớm),
-                              chồng lên bong bóng đang hiện thì bỏ qua và trả về false
-  funDialog(whereA,whereB,[câu,đáp])  hai người nói lần lượt; where(): {x,y} của bong bóng lúc nói, null nếu người đó đã đi
-  funBorrow(spot,kind)        mượn nhân vật ở chỗ spot (chưa ai mượn: !FUN.hide.has(spot.key); muốn có chuyển động thì kiểm
-                              funMotion() trước): ẩn hình ở #office (khung bấm, biển tên giữ nguyên), trả về actor
-                              {id,x,y,pose:'front'|'back'|'sit'|'seat',hold,carry,lift,t,tick(actor)}; tick chạy mỗi khung (nhảy, vươn vai)
-  funWalk(actor,{x,y},done)   đi trên sàn trống: dải chân tường (y = FUN_TOP_Y), lối dọc mép trái, dải trước góc nghỉ
-                              (y = FUN.loungeY); điểm ngoài ba dải đó thì đi thẳng như người đi bộ đổi chỗ. Đường dài thì đi
-                              nhanh hơn FUN_SPEED cho tới nơi trong FUN_WALK_MAX_MS (đặt actor.speed). Tới nơi gọi done().
-                              Giảm chuyển động thì tới thẳng nơi; nhảy, vươn vai (tick) thì phần gọi tự kiểm funMotion()
-  funRelease(actor)           xoá actor khỏi #fun, hiện lại hình ở #office (kèm bong bóng a.bubble nếu có)
-  funStep(obj,dt)             cho đối tượng tự quản (không mượn ai, như quản đốc) đi theo obj.path; obj.speed: tốc độ riêng
-                              (mặc định FUN_SPEED); chỉ vẽ bằng funDraw khi obj nằm trong FUN.actors
-  funAddon({frame,build,clear})  phần thêm tự lo vòng đời: frame(dt) mỗi khung khi đồng hồ chạy, build() sau mỗi lần vẽ
-                              #office (FUN.spots đã đủ), clear() khi tắt nút (lớp #fun bị xoá sạch ngay sau đó) */
-const SVGNS='http://www.w3.org/2000/svg';
-const FUN_PREF_KEY='monitor.funAnim';
-const FUN_DT_MAX_MS=100; // một khung tiến tối đa ngần này: tab vừa hiện lại thì không nhảy cóc
-// Sàn trống cho người (cao 38): dải chân tường (đỉnh đầu như người ở cây nước, chân ngay trên hàng biển tên đầu), lối dọc
-// bên trái thảm các dãy bàn (LX), dải trước đồ góc nghỉ. Lối giữa các dãy bàn chỉ đủ cho chó mèo: người đi ở đó che biển tên
-const FUN_TOP_Y=COOLER_Y,FUN_AISLE_X=12,FUN_LOUNGE_DY=40;
-const FUN_SPEED=.06; // đơn vị cảnh mỗi ms: đi dạo, chậm hơn người được gọi vào bàn
-// Một chặng đi chơi tối đa ngần này: đi đủ tốc độ dạo xuống góc nghỉ của văn phòng nhiều dãy bàn mất gần nửa phút mỗi chiều,
-// phần lớn ở lối dọc ngoài màn hình, cây nước vắng hẳn (hết người tán gẫu)
-const FUN_WALK_MAX_MS=9000;
-const FUN_MAX_AWAY=2; // tối đa ngần này người đi chơi cùng lúc, cây nước không vắng hẳn
-const FUN_TRIP_EVERY_MS=4000,FUN_TRIP_CHANCE=.35,FUN_STAY_MS=6000,FUN_STAY_VAR_MS=7000;
-const FUN_CHAT_EVERY_MS=6500,FUN_CHAT_CHANCE=.5,FUN_SAY_MS=2300,FUN_REPLY_GAP_MS=250,FUN_NEAR=50;
-const FUN_STRETCH_EVERY_MS=5000,FUN_STRETCH_CHANCE=.3,FUN_STRETCH_MS=2600,FUN_STRETCH_RISE=4,FUN_YAWN_CHANCE=.3;
-const FUN_CHEER_WAIT_MS=250,FUN_CHEER_MS=2600,FUN_CHEER_HOP_MS=420,FUN_CHEER_HOP=6;
-// Chỗ bong bóng: ở dải chân tường cao hơn bong bóng "z" của người ở cây nước; ở bàn đè lên màn hình (dưới bong bóng
-// trạng thái, trên đầu người ngồi); ở góc nghỉ ngay trên đầu
-const FUN_TOP_TALK_DY=36,FUN_DESK_TALK_DY=24,FUN_HEAD_TALK_DY=18,FUN_BUBBLE_H=13,FUN_BUBBLE_TAIL=4;
-// Người ngồi ở bàn: đỉnh đầu và ghế so với y của chỗ (người đứng), đúng như station() vẽ
-const FUN_SEAT_DY=8,FUN_CHAIR_DY=21;
-const FUN_WINDOW_R=232; // mép phải cửa sổ: người ở cây nước đứng trước cửa sổ thì quay lưng ngắm trời ngay tại chỗ
-const FUN_SIT_POSES=['type','wait','idle','hand'];
-// x là tâm người. cooler: người ở cây nước đã ở đây rồi, để dành cho phần sau (người từ bàn ra uống nước)
-const FUN_POI={
- cooler:{zone:'top',seats:[79],pose:'front',hold:'cup',say:['💧'],noTrip:true},
- bookshelf:{zone:'top',seats:[34],pose:'front',hold:'book',say:['📖 Hay ghê','📖'],carry:'book'},
- coffee:{zone:'top',seats:[114],pose:'back',hold:'',say:['☕ Cà phê nào','☕'],carry:'cup'},
- window:{zone:'top',seats:[],here:true,pose:'back',hold:'',say:[NIGHT?'🌙 Khuya rồi':'☀️ Đẹp trời ghê','☁️']},
- whiteboard:{zone:'top',seats:[520],pose:'back',hold:'',say:['📋']},
- plant:{zone:'top',seats:[598],pose:'back',hold:'',say:['🌱','🌱 Lớn nhanh nhé']},
- sofa:{zone:'lounge',seats:[76,120],pose:'sit',hold:'',say:['😌 Nghỉ tí','🛋️']},
- beanbag:{zone:'lounge',seats:[290],pose:'sit',hold:'',say:['😴']},
- vending:{zone:'lounge',seats:[558],pose:'back',hold:'',say:['🥤','🥤 Hết nước ngọt?'],carry:'cup'},
-};
-const FUN_SMALL_TALK=[['Trưa nay ăn gì?','Bún chả nhé!'],['Cà phê không?','Đi luôn ☕'],['Bug này lạ ghê','Tắt bật lại chưa?'],
- ['Mai deploy à?','Thứ Sáu thì thôi 😅'],['Rảnh quá 😎','Sướng thế!'],['Ai lấy cốc tôi?','Con mèo đấy 🐱'],['Mưa to ghê','Ở lại code tiếp']];
-const FUN_DESK_TALK=[['Test xanh chưa?','Đợi tí'],['Test xanh chưa?','Xanh rồi ✓'],['Có bug nào không?','Một con 🐞'],['Có bug nào không?','Sạch bong ✨'],['Xem giúp nhé?','Ok, để tôi']];
-// Bong bóng reo mừng: ở cây nước chỉ một biểu tượng (người đứng cách nhau 28, chữ dài sẽ chồng lên nhau)
-const FUN_CHEER_DESK=['🎉 Yeah!','Xong rồi! 🎉','Tuyệt! 🙌'],FUN_CHEER_COOLER=['🎉','🙌','🥳'];
-const FUN={on:true,clock:0,loungeY:0,spots:new Map(),hide:new Set(),actors:new Set(),timers:[],jobs:[],says:[],addons:[]};
-const funMotion=()=>FUN.on&&MOTION_OK;
-const funPick=arr=>arr[Math.floor(Math.random()*arr.length)];
-const funSeatY=def=>def.zone==='lounge'?FUN.loungeY:FUN_TOP_Y;
-function funEvery(ms,fn){FUN.jobs.push({ms,fn,next:FUN.clock+ms})}
-function funLater(ms,fn){FUN.timers.push({at:FUN.clock+ms,fn})}
-function funAddon(o){FUN.addons.push(o)}
-const funMarkAway=(key,on)=>{const n=findAg($('#office'),key,null);if(n)n.classList.toggle('away',on)};
-const funFocusId=()=>{const fe=document.activeElement;return fe&&fe.classList&&fe.classList.contains('ag')?fe.getAttribute('data-id'):null};
-
-function funSay(x,y,text,ms){
- if(!FUN.on)return false;
- const w=bubbleW(text),bx=Math.max(2,Math.min(W-2-w,x-w/2)),tx=Math.max(bx+5,Math.min(bx+w-5,x));
- const box={x:bx,y,w,h:FUN_BUBBLE_H+FUN_BUBBLE_TAIL};
- if(FUN.says.some(b=>b.x<box.x+box.w&&box.x<b.x+b.w&&b.y<box.y+box.h&&box.y<b.y+b.h))return false;
- const g=document.createElementNS(SVGNS,'g');
- g.innerHTML=RR(bx,y,w,FUN_BUBBLE_H,3.5,'#ffffff',' stroke="'+OL+'" stroke-width="1.3"')
-  +'<path d="M'+(tx-2.5)+' '+(y+12.3)+' l2.5 4 l2.5 -4" fill="#ffffff" stroke="'+OL+'" stroke-width="1.3" stroke-linejoin="round"/>'
-  +T(bx+w/2,y+9.6,8.5,'#3b2a20',text);
- $('#funSays').appendChild(g);box.g=g;FUN.says.push(box);
- funLater(ms,()=>funUnsay(box));
- return box}
-// Gỡ một bong bóng sớm (người nói đã về chỗ hay bị gọi đi)
-function funUnsay(box){if(!box)return;box.g.remove();FUN.says=FUN.says.filter(b=>b!==box)}
-function funDialog(whereA,whereB,lines){
- const a=whereA();if(!a||!funSay(a.x,a.y,lines[0],FUN_SAY_MS))return;
- // người kia đáp khi bong bóng đầu đã tắt: hai bong bóng không bao giờ chồng nhau
- funLater(FUN_SAY_MS+FUN_REPLY_GAP_MS,()=>{const b=whereB();if(b)funSay(b.x,b.y,lines[1],FUN_SAY_MS)});
-}
-// Chỗ bong bóng của người ở chỗ key, lúc nói (người đó đã đi vắng hay đổi chỗ thì null)
-const funSpotTalk=(key,dy)=>()=>{const s=FUN.spots.get(key);return s&&!FUN.hide.has(key)?{x:s.x,y:s.y-dy}:null};
-
-function funBorrow(spot,kind){
- const g=document.createElementNS(SVGNS,'g');$('#funActors').appendChild(g);
- const a={id:spot.id,home:spot.key,kind,role:spot.role,color:spot.color,L:look(spot.id),x:spot.x,y:spot.y,hx:spot.x,hy:spot.y,
-  pose:'front',hold:'',carry:'',lift:0,t:0,path:[],arrive:null,tick:null,seat:null,staying:false,homing:false,bubble:null,g,art:''};
- FUN.actors.add(a);FUN.hide.add(spot.key);funMarkAway(spot.key,true);
- return a}
-function funRelease(a){
- if(!FUN.actors.delete(a))return;
- a.g.remove();funUnsay(a.bubble);FUN.hide.delete(a.home);funMarkAway(a.home,false)}
-// Đang ở dải nào của sàn trống (top: chân tường, lounge: góc nghỉ, aisle: lối dọc trái), other: chỗ khác (bàn)
-function funZoneOf(p){
- if(Math.abs(p.y-FUN_TOP_Y)<1)return 'top';
- if(FUN.loungeY&&Math.abs(p.y-FUN.loungeY)<1)return 'lounge';
- return Math.abs(p.x-FUN_AISLE_X)<1?'aisle':'other'}
-// Cùng dải thì đi thẳng; khác dải thì vòng qua lối dọc bên trái (không băng qua các dãy bàn)
-function funPath(from,to){
- const zf=funZoneOf(from),zt=funZoneOf(to);
- if(zf==='other'||zt==='other'||zf===zt)return[{x:to.x,y:to.y}];
- const pts=zf==='aisle'?[]:[{x:FUN_AISLE_X,y:from.y}];
- return pts.concat(zt==='aisle'?[{x:to.x,y:to.y}]:[{x:FUN_AISLE_X,y:to.y},{x:to.x,y:to.y}])}
-// Máy đặt giảm chuyển động: không lướt trên sàn, tới thẳng nơi (khung sau gọi done).
-// Đường dài (văn phòng nhiều dãy bàn: góc nghỉ ở rất xa) thì rảo bước cho kịp trong FUN_WALK_MAX_MS
-function funWalk(a,to,done){
- if(!MOTION_OK){a.x=to.x;a.y=to.y}
- a.path=funPath(a,to);a.arrive=done||null;
- let len=0,at=a;
- a.path.forEach(p=>{len+=Math.hypot(p.x-at.x,p.y-at.y);at=p});
- a.speed=Math.max(FUN_SPEED,len/FUN_WALK_MAX_MS)}
-function funStep(a,dt){
- a.t+=dt;
- let left=(a.speed||FUN_SPEED)*dt;
- while(left>0&&a.path.length){const p=a.path[0],dx=p.x-a.x,dy=p.y-a.y,d=Math.hypot(dx,dy);
-  if(d<=left){a.x=p.x;a.y=p.y;left-=d;a.path.shift()}else{a.x+=dx/d*left;a.y+=dy/d*left;left=0}}
- if(!a.path.length&&a.arrive){const f=a.arrive;a.arrive=null;f()}
- if(a.tick)a.tick(a);
- if(FUN.actors.has(a))funDraw(a)}
-// Chỉ vẽ lại hình khi đổi dáng; mỗi khung chỉ đổi transform
-function funDraw(a){
- const walking=a.path.length>0,key=a.pose+'|'+(walking?a.carry:a.hold)+'|'+walking;
- if(key!==a.art){a.art=key;a.g.setAttribute('class',walking?'walker':'');
-  const art=walking?standFront(0,0,a.L,a.role,a.color,a.carry):a.pose==='back'?standBack(0,0,a.L,a.role,a.color)
-   :a.pose==='seat'?sitBack(0,0,a.L,a.role,a.color,'stretch'):standFront(0,0,a.L,a.role,a.color,a.pose==='sit'?'sit':a.hold);
-  // ngồi ở bàn: ghế vẽ lại phía trước người (như ở #office), người nhổm lên thì ghế đứng yên
-  a.g.innerHTML='<g>'+art+'</g>'+(a.pose==='seat'?chair(a.x,a.y+FUN_CHAIR_DY):'')}
- a.g.firstChild.setAttribute('transform','translate('+a.x.toFixed(1)+','+(a.y-a.lift).toFixed(1)+')')}
-
-/* ----- người rảnh ở cây nước đi chơi rồi về ----- */
-const funCount=kind=>[...FUN.actors].filter(a=>a.kind===kind).length;
-// Chỉ người rảnh thật (không chạy, không có việc chờ), chưa đi, không vừa đi bộ tới, và không đang được bạn chọn hay Tab tới
-const funCanLeave=s=>s.zone==='cooler'&&s.kind==='idle'&&!FUN.hide.has(s.key)&&s.id!==openId&&s.id!==funFocusId()&&arriving(s.id)==null;
-function funFreeSeats(spot){
- const out=[];
- Object.entries(FUN_POI).forEach(([name,def])=>{
-  if(def.noTrip||(def.zone==='lounge'&&!FUN.loungeY))return;
-  if(def.here){if(spot.x<=FUN_WINDOW_R)out.push({name,def,x:spot.x});return}
-  def.seats.forEach(x=>{if(![...FUN.actors].some(a=>a.seat&&a.seat.name===name&&a.seat.x===x))out.push({name,def,x})})});
- return out}
-function funTrip(){
- if(!funMotion()||funCount('trip')>=FUN_MAX_AWAY||Math.random()>FUN_TRIP_CHANCE)return;
- const spot=funPick([...FUN.spots.values()].filter(funCanLeave));if(!spot)return;
- const seat=funPick(funFreeSeats(spot));if(!seat)return;
- const a=funBorrow(spot,'trip');a.seat=seat;
- funWalk(a,{x:seat.x,y:funSeatY(seat.def)},()=>funArrive(a));
-}
-const funTalkAt=a=>FUN.actors.has(a)&&a.staying?{x:a.x,y:a.y-(funZoneOf(a)==='top'?FUN_TOP_TALK_DY:FUN_HEAD_TALK_DY)}:null;
-function funArrive(a){
- const d=a.seat.def;a.pose=d.pose;a.hold=d.hold;a.staying=true;
- // có người đi chơi khác ngồi, đứng gần (sofa hai chỗ…): nói chuyện với nhau thay vì nói một mình; đợi bong bóng
- // lúc tới nơi của người kia tắt đã, kẻo hai bong bóng chồng nhau và câu chuyện bị bỏ qua
- const mate=[...FUN.actors].find(b=>b!==a&&b.kind==='trip'&&b.staying&&Math.abs(b.y-a.y)<1&&Math.abs(b.x-a.x)<=FUN_NEAR);
- if(mate)funLater(FUN_SAY_MS+FUN_REPLY_GAP_MS,()=>funDialog(()=>funTalkAt(a),()=>funTalkAt(mate),funPick(FUN_SMALL_TALK)));
- else{const p=funTalkAt(a);a.bubble=funSay(p.x,p.y,funPick(d.say),FUN_SAY_MS)}
- funLater(FUN_STAY_MS+Math.random()*FUN_STAY_VAR_MS,()=>funGoHome(a));
-}
-// Về chỗ ở cây nước (chỗ có thể đã dời vì người khác tới, đi); mất chỗ thì biến mất luôn
-function funGoHome(a){
- if(!FUN.actors.has(a)||a.homing)return;
- const s=FUN.spots.get(a.home);if(!s){funRelease(a);return}
- a.homing=true;a.staying=false;a.carry=a.seat?a.seat.def.carry||'':'';
- funWalk(a,{x:s.x,y:s.y},()=>funRelease(a));
-}
-// Bạn bấm hay Tab tới chỗ của người đang đi vắng: về ngay (không đi bộ), để khung chọn, bảng chi tiết khớp với hình
-function funRecall(){const fid=funFocusId();FUN.actors.forEach(a=>{if(a.kind==='trip'&&(a.id===openId||a.id===fid))funRelease(a)})}
-// build(): người đang đi chơi được gọi vào bàn. Trả về chỗ đang đứng (người đi bộ xuất phát từ đó) và xoá hình ở #fun
-function funTakeBack(id){
- const a=[...FUN.actors].find(b=>b.id===id&&b.kind==='trip');if(!a)return null;
- const at={x:a.x,y:a.y};funRelease(a);return at}
-
-/* ----- vươn vai ở bàn, nói chuyện, reo mừng ----- */
-const funSeat=(a,spot)=>{a.pose='seat';a.y=spot.y+FUN_SEAT_DY};
-function funStretch(){
- if(!funMotion()||Math.random()>FUN_STRETCH_CHANCE)return;
- const spot=funPick([...FUN.spots.values()].filter(s=>s.zone==='desk'&&s.pose==='idle'&&!FUN.hide.has(s.key)&&arriving(s.id)==null));if(!spot)return;
- const a=funBorrow(spot,'stretch');funSeat(a,spot);
- a.tick=b=>{b.lift=Math.sin(Math.min(1,b.t/FUN_STRETCH_MS)*Math.PI)*FUN_STRETCH_RISE;if(b.t>=FUN_STRETCH_MS)funRelease(b)};
- if(Math.random()<FUN_YAWN_CHANCE)funSay(spot.x,spot.y-FUN_DESK_TALK_DY,'🥱',FUN_SAY_MS);
-}
-// Tán gẫu: hai người rảnh đứng cạnh nhau ở cây nước, hoặc Coder hỏi Tester cùng dãy bàn
-function funChat(){
- if(Math.random()>FUN_CHAT_CHANCE)return;
- const all=[...FUN.spots.values()].filter(s=>s.pose!=='ghost'&&!FUN.hide.has(s.key));
- const cool=all.filter(s=>s.zone==='cooler'&&s.kind==='idle').sort((p,q)=>p.x-q.x);
- const near=cool.slice(1).map((s,i)=>[cool[i],s]).filter(([p,q])=>q.x-p.x<=COOLER_STEP+1);
- const desk=all.filter(s=>s.zone==='desk'),pairs=[];
- desk.filter(s=>s.role==='coder').forEach(c=>desk.forEach(t=>{if(t.role==='tester'&&t.dir===c.dir)pairs.push([c,t])}));
- if(pairs.length&&(!near.length||Math.random()<.5)){const [c,t]=funPick(pairs);
-  funDialog(funSpotTalk(c.key,FUN_DESK_TALK_DY),funSpotTalk(t.key,FUN_DESK_TALK_DY),funPick(FUN_DESK_TALK));return}
- if(!near.length)return;
- const pr=funPick(near);if(Math.random()<.5)pr.reverse();
- funDialog(funSpotTalk(pr[0].key,FUN_TOP_TALK_DY),funSpotTalk(pr[1].key,FUN_TOP_TALK_DY),funPick(FUN_SMALL_TALK));
-}
-// build(): tính năng vừa xong. Chờ người đi bộ (bàn → cây nước) tới nơi rồi mới reo
-function funCheer(ids){if(FUN.on)funLater(WALK_MS+FUN_CHEER_WAIT_MS,()=>ids.forEach((id,i)=>funCheerOne(id,i)))}
-function funCheerOne(id,i){
- const trip=[...FUN.actors].find(a=>a.id===id&&a.kind==='trip');
- if(trip){const p=funTalkAt(trip);if(p)funSay(p.x,p.y,FUN_CHEER_COOLER[i%3],FUN_CHEER_MS);return}
- const spot=[...FUN.spots.values()].find(s=>s.id===id&&s.pose!=='ghost'&&!FUN.hide.has(s.key));if(!spot)return;
- const atCooler=spot.zone==='cooler';
- funSay(spot.x,spot.y-(atCooler?FUN_TOP_TALK_DY:FUN_DESK_TALK_DY),(atCooler?FUN_CHEER_COOLER:FUN_CHEER_DESK)[i%3],FUN_CHEER_MS);
- // giảm chuyển động hay Master đang đứng chờ bạn: chỉ bong bóng
- if(!funMotion()||!(atCooler||FUN_SIT_POSES.includes(spot.pose)))return;
- const a=funBorrow(spot,'cheer'),hop=atCooler?FUN_CHEER_HOP:FUN_CHEER_HOP/2;
- if(atCooler)a.hold='cheer';else funSeat(a,spot);
- a.tick=b=>{b.lift=Math.abs(Math.sin(b.t/FUN_CHEER_HOP_MS*Math.PI))*hop;if(b.t>=FUN_CHEER_MS)funRelease(b)};
-}
-
-/* ----- giữ lớp #fun khớp với #office sau mỗi lần vẽ ----- */
-// Bố cục đổi (thêm, bớt dãy bàn) thì góc nghỉ dời: người đang ở đó, đường đi tới đó dời theo
-function funShiftLounge(old,nw){
- const fix=p=>{if(Math.abs(p.y-old)<1)p.y=nw;else if(p.y>FUN_TOP_Y+1&&p.y>nw)p.y=nw};
- FUN.actors.forEach(a=>{if(a.kind==='trip'){fix(a);a.path.forEach(fix)}});
-}
-function funAfterBuild(laneB){
- const ly=laneB-FUN_LOUNGE_DY;
- if(FUN.loungeY&&ly!==FUN.loungeY)funShiftLounge(FUN.loungeY,ly);
- FUN.loungeY=ly;
- FUN.actors.forEach(a=>{const s=FUN.spots.get(a.home);
-  if(!s){funRelease(a);return}
-  // vươn vai, reo mừng ở chỗ đã dời hay người đó bắt đầu làm việc: thôi luôn
-  if(a.kind!=='trip'){if(s.x!==a.hx||s.y!==a.hy||(a.kind==='stretch'&&s.pose!=='idle'))funRelease(a);return}
-  // có việc (chạy, chờ): về ngay, không đi bộ (như funRecall), kẻo bong bóng trạng thái ở cây nước (trong hình đang ẩn)
-  // bị giấu suốt quãng đường về
-  if(s.kind!=='idle'){funRelease(a);return}
-  if(a.homing){const p=a.path[a.path.length-1];if(p){p.x=s.x;p.y=s.y}return}
-  // Chỗ ở cây nước dời (người khác tới, đi): chỉ người ngắm cửa sổ tại chỗ cũ phải dời theo,
-  // người đang ở chỗ khác cứ chơi tiếp, lúc về funGoHome đọc chỗ mới
-  if(s.x!==a.hx&&a.seat&&a.seat.def.here)funGoHome(a);
-  a.hx=s.x;
- });
- FUN.addons.forEach(o=>{if(o.build)o.build()});
-}
-function funClear(){
- FUN.addons.forEach(o=>{if(o.clear)o.clear()});
- [...FUN.actors].forEach(funRelease);FUN.timers=[];FUN.says=[];
- $('#funActors').replaceChildren();$('#funSays').replaceChildren();
-}
-
-/* ----- vòng lặp chung ----- */
-let funLast=0;
-function funLoop(t){requestAnimationFrame(funLoop);
- const dt=funLast?Math.min(FUN_DT_MAX_MS,t-funLast):0;funLast=t;
- if(!FUN.on||!S||document.hidden)return;
- FUN.clock+=dt;
- // tách việc tới hạn ra trước khi chạy: việc vừa chạy có thể hẹn thêm việc mới
- const due=FUN.timers.filter(x=>x.at<=FUN.clock);FUN.timers=FUN.timers.filter(x=>x.at>FUN.clock);due.forEach(x=>x.fn());
- FUN.jobs.forEach(j=>{if(FUN.clock>=j.next){j.next=FUN.clock+j.ms;j.fn()}});
- funRecall();
- FUN.actors.forEach(a=>funStep(a,dt));
- FUN.addons.forEach(o=>{if(o.frame)o.frame(dt)});
-}
-funEvery(FUN_TRIP_EVERY_MS,funTrip);
-funEvery(FUN_CHAT_EVERY_MS,funChat);
-funEvery(FUN_STRETCH_EVERY_MS,funStretch);
-requestAnimationFrame(funLoop);
-
-/* ----- nút "Hoạt hình vui": nhớ lựa chọn trong trình duyệt này ----- */
-// Trình duyệt chặn localStorage (chế độ riêng tư, chặn dữ liệu trang): bỏ qua, mặc định bật; chỉ là tuỳ chọn hiển thị
-function funPrefGet(){try{return localStorage.getItem(FUN_PREF_KEY)!=='off'}catch(e){return true}}
-function funPrefSet(on){try{localStorage.setItem(FUN_PREF_KEY,on?'on':'off')}catch(e){}}
-function funSetOn(on){
- FUN.on=on;$('#funBtn').setAttribute('aria-pressed',String(on));$('#funState').textContent=on?': bật':': tắt';
- if(!on)funClear();
- // roi nhỏ tĩnh ở #office (thay cho quản đốc khi tắt) đổi theo nút ngay, không đợi lần làm mới 3 giây
- if(S)build();
-}
-$('#funBtn').addEventListener('click',()=>{funSetOn(!FUN.on);funPrefSet(FUN.on)});
-$('#funNote').hidden=MOTION_OK;
-funSetOn(funPrefGet());
-
-/* ---------- Quản đốc cầm roi (hoạt hình vui): có việc mà chưa ai làm ----------
- Người cần nhắc: ở dãy bàn, có việc chờ (bong bóng số: chờ Master gọi, chờ watch.sh đánh thức, cần mở phiên tay) mà không
- chạy; không tính người đang giơ tay hỏi Master hay ID chưa khai báo. Coder hỏi Master thì câu hỏi là việc chờ của Master,
- nên quản đốc tới nhắc Master (thổi còi, không quất roi sếp).
- Quản đốc vào từ cửa, đi trên sàn trống (dải sàn dưới tường, lối dọc trái, thảm đỏ bên phải, kênh giữa hai hàng khối;
- không đi dọc dãy bàn) tới cạnh bàn từng người một,
- ai lâu chưa bị nhắc nhất trước; quát một câu, quất roi vào không khí ("TÁCH!", không trúng ai), người đó giật mình "Ối!"
- rồi đáp; xong thì sang người kế (tối đa FM_ROUND_MAX người một lượt) hoặc ra cửa, nghỉ FM_PAUSE_MS rồi mới vào lại.
- Lần làm mới 3 giây: người đang được tới không còn chờ thì quản đốc biến mất ngay; chỗ ngồi dời thì đi tới chỗ mới.
- Chỉ khi funMotion(): tắt nút hay máy giảm chuyển động thì không có quản đốc, station() vẽ cái roi nhỏ cạnh bong bóng số.
- Không mượn nhân vật nào trừ lúc giật mình (funBorrow 'jolt', dưới một giây); lớp #fun không nhận chuột nên không chặn cú bấm.
- Cho phần sau: FM.a (quản đốc đang trong phòng, null nếu không), fmIsTarget(spot), FM.last (ID → FUN.clock lần bị nhắc) */
-const FM_SPEED=.11; // nhanh hơn người đi chơi (FUN_SPEED): quản đốc đi tuần, lối vòng qua hai bên phòng khá dài
-const FM_CHECK_MS=2000,FM_FIRST_MS=6000,FM_PAUSE_MS=25000,FM_GONE_PAUSE_MS=8000,FM_REVISIT_MS=90000,FM_ROUND_MAX=3;
-const FM_FADE_MS=300,FM_ENTER_MS=500,FM_SHOUT_MS=1100,FM_RAISE_MS=380,FM_BURST_MS=480,FM_OUCH_MS=1200,FM_LINGER_MS=2000;
-const FM_POP_MS=160,FM_POOF_MS=450,FM_POOF_DY=20;
-const FM_JOLT_MS=650,FM_JOLT_RISE=6,FM_SHAKE=1.5,FM_SHAKE_MS=70;
-// Chỗ đứng cạnh người ngồi: lệch ngang FM_SIDE_DX, đỉnh đầu thấp hơn y của chỗ FM_DESK_DY (ngang đầu người ngồi, chân còn
-// trên biển tên); bong bóng của quản đốc ngay trên mũ
-const FM_SIDE_DX=30,FM_DESK_DY=10,FM_TALK_DY=21;
-// Đầu roi lúc quất (so với đỉnh đầu, mặt quay phải): ngay trên đầu người ngồi, cách một khoảng, không chạm ai.
-// Còi: tiếng còi phía trước, cao hơn mũ
-const FM_TIP_DX=30,FM_TIP_DY=-16,FM_WHISTLE_DX=14,FM_WHISTLE_DY=-18;
-const FM_BURST_RX=17,FM_BURST_RY=11,FM_BURST_SPIKES=12,FM_BURST_INNER=.62,FM_BURST_PAD=7,FM_BURST_FS=7.5;
-// Đường đi: giữa cửa (door() rộng 50), dải sàn dưới tường (đỉnh đầu ngay dưới hàng biển tên thứ ba ở cây nước, đáy 182;
-// chân ở 221, trên tiêu đề khối đầu TOP+6), lối dọc trái (như người đi chơi) và thảm đỏ bên phải
-const FM_DOOR_CX=DOOR_X+25,FM_FLOOR_Y=183,FM_AISLE_L=FUN_AISLE_X,FM_AISLE_R=OWNER_X;
-// Kênh: dải sàn trống giữa hai hàng khối, đi ngang ở đây chứ không dọc theo dãy bàn (đè lên người ngồi, ghế, bàn). Đỉnh đầu
-// cách chỗ ở hàng bàn cuối của khối FM_CHANNEL_DY (đáy biển tên ở +78), chân ngay trên tiêu đề khối kế (+118). Kênh trên một
-// khối là kênh dưới của hàng khối phía trên: hai hàng bàn kề nhau ở hai khối cách nhau ROW_H+6+GAP+HEAD (h của khối trong build)
-const FM_CHANNEL_DY=80,FM_CHANNEL_UP_DY=ROW_H+6+GAP+HEAD-FM_CHANNEL_DY;
-const FM_SHOUT=['Việc chờ kìa!','Ngồi chơi à?','Làm đi nào!'],FM_SHOUT_BOSS=['Sếp ơi! 🙏'];
-// Câu đáp theo cách agent được đánh thức: subagent phải đợi Master gọi, auto/window đợi watch.sh
-const FM_REPLY={subagent:['Dạ em làm ngay!','Chờ Master gọi ạ 😅'],auto:['Dạ em làm ngay!','Chờ watch.sh gọi ạ 😅'],
- window:['Dạ em làm ngay!','Chờ watch.sh gọi ạ 😅'],manual:['Dạ em làm ngay!','Dạ, làm liền!']};
-const FM_REPLY_BOSS=['Ừ, xem ngay!','Rồi, trả lời đây!'];
-// ch: kênh của chỗ đứng đang tới hay vừa tới (lùi ra kênh đó trước khi đi tiếp)
-const FM={a:null,door:null,phase:'off',phaseT:0,target:null,ch:null,visits:0,nextAt:FM_FIRST_MS,last:new Map(),
- shout:null,burst:null,jolt:null,after:null,replied:false,doorOpen:false};
-
-// Quản đốc: mũ kê-pi, ria mép, lông mày nghiêm, áo khoác sẫm, còi đeo cổ, tay phải cầm roi ngắn. Gốc toạ độ như standFront
-// (giữa người, y: đỉnh đầu, chân ở y+38), mặt quay sang phải; quay trái thì lật cả hình.
-// pose: stand (roi cuộn thõng), raise (giơ roi lấy đà), crack (quất ra trước, đầu roi ở FM_TIP), whistle (thổi còi)
-function foremanArt(pose){
- const skin='#e8b585',coat='#3a4256',lash='#4a2e1c',grip='#8a5a2e';
- const leg=(x,cls)=>'<g class="'+cls+'">'+RR(x,24,5.5,12,2,'#2b2b33',K(.9))+E(x+3.4,36.4,4.2,1.9,'#1d1612')+'</g>';
- const coil=(x,y)=>LN('M'+x+' '+y+' c4 1.6 4.4 7 .6 7.6 c-3.6 .6 -4 -4 -.6 -4.8 c2.6 -.6 3.8 1.8 3.4 4.6',lash,1.1);
- let s=leg(-6,'legL')+leg(.5,'legR')+RR(-12.5,14,5,12,2.5,coat,K(.9))+C(-10,26,2.2,skin,K(.7));
- s+=RR(-9.5,12,19,15,6,coat,K(1))+RR(-9.5,12,19,15,6,'url(#shd)')+P('M-3.6 12.4 l3.6 4 l3.6 -4z','#e9e3d8',K(.5))
-  +R(-9.2,23.2,18.4,2.4,'#1d1612')+RR(-1.7,22.8,3.4,3.2,.6,'#f2c14e',K(.4));
- if(pose!=='whistle')s+=LN('M-3.4 13 q2.6 6.4 5.4 6.4','#d64545',.8)+RR(1.8,18.2,4.6,2.6,1,'#dfe3ea',K(.5))+C(6.4,19.5,1.3,'#dfe3ea',K(.5));
- s+=RR(-2.5,10,5,4,1.5,skin)+E(-6.8,7.6,1.6,2.2,skin,K(.7))+C(0,6.5,7.4,skin,K(1))
-  +E(-.6,7.8,1,1.3,'#2b2b2b')+E(3.8,7.8,1,1.3,'#2b2b2b')+LN('M-2.8 4.9 l3.2 1.4 M6.2 4.9 l-3.2 1.4',OL,1.1)
-  +E(2.4,9.3,1.4,1.1,'#d99a6a')+P('M1.6 10.1 q-2.4 -1 -4.6 1.4 q2.8 .7 4.6 -.4 q1.8 1.1 4.6 .4 q-2.2 -2.4 -4.6 -1.4z','#4a2e1c',K(.4));
- // mũ: chóp, vành sẫm, huy hiệu vàng, lưỡi trai chĩa về phía trước. Chóp thấp (đỉnh y-1, vừa trùm đầu): cả người cao
- // chưa tới 40, lọt dải sàn dưới tường (biển tên cây nước đáy 182, tiêu đề khối đầu 222) và kênh giữa hai hàng khối
- s+=P('M-7.8 4.8 Q-8.6 -1 0 -1 Q8.6 -1 7.8 4.8Z','#2a3040',K(.9))+R(-7.6,2.6,15.2,2.2,'#1a1d26')+C(.6,.6,1.5,'#f2c14e',K(.4))
-  +P('M6.6 3.8 q5.4 -.4 8.4 1.6 q-4 1.4 -8.4 .6z','#1a1d26',K(.7));
- // tay phải và roi: vẽ sau đầu để tay giơ cao, tay đưa lên miệng vẫn thấy
- if(pose==='raise')s+=RR(7.5,3,5,12,2.5,coat,K(.9))+C(10,3,2.3,skin,K(.7))+LN('M10 2.6 l-2 -6',grip,2.4)+LN('M8 -3.4 q-6 -8 -14 -4 q-6 3 -4 10',lash,1.1);
- else if(pose==='crack')s+='<g'+ROT(-115,10,15)+'>'+RR(7.5,14,5,12,2.5,coat,K(.9))+'</g>'+C(20,10.4,2.3,skin,K(.7))+LN('M20 10.4 l5.4 -2.5',grip,2.4)
-  +LN('M25.4 7.9 C33 5 25 -4 31 -8 S'+(FM_TIP_DX-1)+' '+(FM_TIP_DY+2)+' '+FM_TIP_DX+' '+FM_TIP_DY,lash,1.1);
- else if(pose==='whistle')s+=coil(9,24)+'<g'+ROT(125,10,15)+'>'+RR(7.5,14,5,9,2.5,coat,K(.9))+'</g>'+C(3.4,10.4,2.3,skin,K(.7))
-  +RR(4.4,9.2,5,2.6,1,'#dfe3ea',K(.5))+C(9.6,10.5,1.4,'#dfe3ea',K(.5))+LN('M12.4 6.8 q1.8 2 0 4 M14.6 5.2 q3 3.4 0 6.8','#ffffff',.9);
- else s+=RR(7.5,14,5,12,2.5,coat,K(.9))+C(10,26,2.3,skin,K(.7))+LN('M10.6 24.6 l5.4 4.4',grip,2.4)+coil(16,29);
- return s;
-}
-const fmIsTarget=s=>!!s&&s.zone==='desk'&&s.pose==='wait'&&s.kind==='wait'&&!s.run&&/^\d+$/.test(s.txt||'');
-const fmAisleNear=x=>x<(FM_AISLE_L+FM_AISLE_R)/2?FM_AISLE_L:FM_AISLE_R;
-const fmSetPhase=p=>{FM.phase=p;FM.phaseT=0};
-// Người kế tiếp: ai lâu chưa bị nhắc nhất (chưa lần nào: trước hết, theo thứ tự trên cảnh); một agent ngồi nhiều dãy chỉ
-// tính một chỗ; vừa bị nhắc trong FM_REVISIT_MS thì thôi
-function fmPick(){
- const seen=new Set(),lastOf=s=>FM.last.has(s.id)?FM.last.get(s.id):-Infinity;
- return [...FUN.spots.values()].filter(s=>{if(!fmIsTarget(s)||seen.has(s.id))return false;seen.add(s.id);return FUN.clock-lastOf(s)>=FM_REVISIT_MS})
-  .sort((p,q)=>lastOf(p)-lastOf(q))[0]||null}
-// Kênh để vào chỗ s: hàng bàn cuối của khối vào từ kênh dưới khối (chỉ lướt qua biển tên của chính người đó); hàng trên của
-// khối nhiều hàng vào từ kênh trên khối, kẻo leo qua người ngồi ở hàng dưới. Kênh trên hàng khối đầu là dải sàn dưới tường.
-// Khối phiên chat (dir rỗng, nhiều khối chung một dir) chỉ có một hàng
-function fmChannel(s){
- const ys=s.dir?[...FUN.spots.values()].filter(o=>o.zone==='desk'&&o.dir===s.dir).map(o=>o.y):[s.y];
- if(s.y>=Math.max(...ys)-1)return s.y+FM_CHANNEL_DY;
- const up=Math.min(...ys)-FM_CHANNEL_UP_DY;
- return up<=FM_FLOOR_Y+1?FM_FLOOR_Y:up}
-// Chỗ đứng cạnh người ngồi: đang ở cùng hàng thì đứng phía mình đi tới; không thì phía có ít bàn hơn. ch: kênh để vào
-function fmStand(s,from){
- const y=s.y+FM_DESK_DY;let side;
- if(from&&Math.abs(from.y-y)<1)side=from.x<s.x?-1:1;
- else{const row=[...FUN.spots.values()].filter(o=>o.zone==='desk'&&o.key!==s.key&&Math.abs(o.y-s.y)<1),l=row.filter(o=>o.x<s.x).length,r=row.length-l;
-  side=l!==r?(l<r?-1:1):fmAisleNear(s.x)===FM_AISLE_L?-1:1}
- return{x:s.x+side*FM_SIDE_DX,y,side,ch:fmChannel(s)}}
-const fmOnAisle=x=>Math.abs(x-FM_AISLE_L)<1||Math.abs(x-FM_AISLE_R)<1;
-// Kênh đang đi hay vừa rời, để đổi đường giữa chừng (chỗ ngồi dời) không băng qua bàn: đang đi ngang thì chính hàng đó;
-// đang lùi ra kênh thì kênh sắp tới; đứng cạnh bàn hay đang vào chỗ đứng thì kênh của chỗ đó
-function fmFromChannel(a){
- const p=a.path[0];
- if(p&&Math.abs(p.y-a.y)<1)return a.y;
- if(p&&a.path.length>1)return p.y;
- return FM.ch!=null?FM.ch:a.y}
-// Chỉ đi trên sàn trống: lùi ra kênh của hàng đang đứng, đổi hàng ở lối dọc (bên nào gần đường đi hơn), theo kênh của chỗ
-// tới, rồi đi thẳng lên (xuống) chỗ đứng. Cùng kênh thì không ra lối dọc. to.door: về cửa (theo dải sàn dưới tường)
-function fmRoute(from,to){
- const pts=[],go=(x,y)=>pts.push({x,y});
- if(to.door&&from.y<FM_FLOOR_Y-1)return[{x:FM_DOOR_CX,y:FUN_TOP_Y}];
- const tx=to.door?FM_DOOR_CX:to.x,ty=to.door?FM_FLOOR_Y:to.ch,onAisle=fmOnAisle(from.x);
- const ax=onAisle?from.x:fmAisleNear((from.x+tx)/2);
- let y=from.y;
- if(from.y<FM_FLOOR_Y-1){y=FM_FLOOR_Y;go(from.x,y)}
- else if(!onAisle){y=fmFromChannel(from);go(from.x,y)}
- if(Math.abs(y-ty)>=1){go(ax,y);go(ax,ty)}
- go(tx,ty);go(tx,to.door?FUN_TOP_Y:to.y);
- return pts}
-// Tiếng roi (hay còi): ngôi sao vàng có chữ, vài vạch toả ra phía trên, bật lên rất nhanh. Tính như một bong bóng
-// (FUN.says) để bong bóng khác né; bong bóng đang ở đúng chỗ đó thì tắt luôn (tiếng roi cắt ngang câu chuyện)
-function fmBurst(x,y,text){
- const pad=FM_BURST_PAD,box={x:x-FM_BURST_RX-pad,y:y-FM_BURST_RY-pad,w:2*(FM_BURST_RX+pad),h:2*(FM_BURST_RY+pad)};
- FUN.says.filter(b=>b.x<box.x+box.w&&box.x<b.x+b.w&&b.y<box.y+box.h&&box.y<b.y+b.h).forEach(funUnsay);
- let pts='';
- for(let i=0;i<2*FM_BURST_SPIKES;i++){const t=i*Math.PI/FM_BURST_SPIKES-Math.PI/2,k=i%2?FM_BURST_INNER:i%4?1:1.12;
-  pts+=(x+Math.cos(t)*FM_BURST_RX*k).toFixed(1)+','+(y+Math.sin(t)*FM_BURST_RY*k).toFixed(1)+' '}
- const rays=[-160,-120,-90,-60,-20,20,160].map(d=>{const t=d*Math.PI/180,c=Math.cos(t),n=Math.sin(t);
-  return 'M'+(x+c*(FM_BURST_RX+3)).toFixed(1)+' '+(y+n*(FM_BURST_RY+3)).toFixed(1)+' L'+(x+c*(FM_BURST_RX+8)).toFixed(1)+' '+(y+n*(FM_BURST_RY+8)).toFixed(1)}).join(' ');
- const g=document.createElementNS(SVGNS,'g');
- g.innerHTML=LN(rays,'#d9480f',1.2)+'<polygon points="'+pts+'" fill="#ffe066" stroke="#d9480f" stroke-width="1.2" stroke-linejoin="round"/>'
-  +T(x,y+FM_BURST_FS*.35,FM_BURST_FS,'#b23030',text);
- g.style.transformOrigin=x+'px '+y+'px';
- $('#funSays').appendChild(g);box.g=g;FUN.says.push(box);
- g.animate([{transform:'scale(.4)'},{transform:'scale(1.15)',offset:.6},{transform:'scale(1)'}],{duration:FM_POP_MS,easing:'ease-out'});
- return box}
-// Biến mất giữa chừng (người được tới không còn chờ): một làn khói nhỏ tan đi
-function fmPoof(x,y){
- const g=document.createElementNS(SVGNS,'g');
- g.innerHTML=C(x-6,y+2,6,'#e9e3d8',K(.8))+C(x+6,y+1,7,'#f4efe6',K(.8))+C(x,y-5,7,'#fbfbf7',K(.8))+C(x+1,y+5,5,'#fbfbf7');
- g.style.transformOrigin=x+'px '+y+'px';
- $('#funSays').appendChild(g);
- g.animate([{opacity:1,transform:'scale(.6)'},{opacity:0,transform:'scale(1.4)'}],{duration:FM_POOF_MS,fill:'forwards'});
- funLater(FM_POOF_MS,()=>g.remove())}
-// Người bị nhắc giật mình: nhổm lên, giơ hai tay (dáng vươn vai), rung nhẹ rồi ngồi lại
-const fmJoltTick=b=>{const k=Math.min(1,b.t/FM_JOLT_MS);b.lift=Math.sin(k*Math.PI)*FM_JOLT_RISE;
- b.x=b.hx+(1-k)*FM_SHAKE*Math.sin(b.t/FM_SHAKE_MS*2*Math.PI);if(b.t>=FM_JOLT_MS)funRelease(b)};
-// Bong bóng của người bị nhắc (ở bàn, như tán gẫu), nhớ trong FM.after: lần làm mới sau người đó hết chờ thì tắt luôn
-function fmSayAt(key,text,ms){
- const s=FUN.spots.get(key);if(!fmIsTarget(s))return;
- const b=funSay(s.x,s.y-FUN_DESK_TALK_DY,text,ms);if(b&&FM.after&&FM.after.key===key)FM.after.boxes.push(b)}
-
-/* ----- vòng đời: vào cửa, đi tới, quát, quất roi, sang người kế hay ra cửa ----- */
-function fmEnter(){
- const acts=$('#funActors'),dg=document.createElementNS(SVGNS,'g'),g=document.createElementNS(SVGNS,'g');
- // cửa mở lúc quản đốc ra vào (cửa ở #office chỉ mở khi có việc chờ bạn); ban đêm phủ màu đêm như #office (khung door())
- dg.innerHTML=door(DOOR_X,true)+(NIGHT?R(DOOR_X-4,20,58,92,'rgba(20,30,70,.18)'):'');
- acts.prepend(dg);acts.appendChild(g);
- FM.a={x:FM_DOOR_CX,y:FUN_TOP_Y,path:[],arrive:null,tick:null,t:0,speed:FM_SPEED,dir:1,g,art:''};
- FM.door=dg;FM.visits=0;FM.target=null;FM.ch=null;fmSetPhase('enter');
-}
-function fmDropEffects(){
- funUnsay(FM.shout);funUnsay(FM.burst);FM.shout=FM.burst=null;
- if(FM.jolt){funRelease(FM.jolt);FM.jolt=null}}
-function fmRemove(pause){
- fmDropEffects();
- if(FM.a){FM.a.g.remove();FM.door.remove()}
- FM.a=FM.door=FM.target=null;FM.phase='off';FM.nextAt=FUN.clock+pause}
-function fmVanish(){fmPoof(FM.a.x,FM.a.y+FM_POOF_DY);fmRemove(FM_GONE_PAUSE_MS)}
-function fmGo(s){
- const a=FM.a,st=fmStand(s,a);fmDropEffects();
- FM.target={key:s.key,id:s.id,role:s.role,sx:s.x,sy:s.y,side:st.side};FM.replied=false;
- // đường đi tính từ kênh cũ (FM.ch) rồi mới đổi sang kênh của chỗ mới
- a.path=fmRoute(a,st);FM.ch=st.ch;a.arrive=fmArrive;fmSetPhase('walk')}
-function fmArrive(){
- const a=FM.a,tg=FM.target;a.dir=-tg.side;fmSetPhase('shout');
- FM.shout=funSay(a.x,a.y-FM_TALK_DY,funPick(tg.role==='master'?FM_SHOUT_BOSS:FM_SHOUT),FM_SHOUT_MS)}
-function fmCrack(){
- const a=FM.a,tg=FM.target,boss=tg.role==='master';
- FM.last.set(tg.id,FUN.clock);
- FM.burst=boss?fmBurst(a.x+a.dir*FM_WHISTLE_DX,a.y+FM_WHISTLE_DY,'TUÝT!'):fmBurst(a.x+a.dir*FM_TIP_DX,a.y+FM_TIP_DY,'TÁCH!');
- const s=FUN.spots.get(tg.key);
- if(fmIsTarget(s)&&!FUN.hide.has(s.key)){const j=funBorrow(s,'jolt');funSeat(j,s);j.tick=fmJoltTick;FM.jolt=j}}
-function fmReply(){
- const tg=FM.target,ag=S.agents.find(x=>x.id===tg.id);
- // mode là chữ thứ ba trong agents.txt, ai gõ gì cũng được: chỉ lấy khoá của chính FM_REPLY ("constructor", "__proto__"
- // sẽ trả về hàm, nguyên mẫu của Object chứ không phải danh sách câu)
- const rep=ag&&Object.hasOwn(FM_REPLY,ag.mode)?FM_REPLY[ag.mode]:FM_REPLY.manual;
- fmSayAt(tg.key,funPick(tg.role==='master'?FM_REPLY_BOSS:rep),FUN_SAY_MS)}
-function fmNext(){FM.visits++;const s=FM.visits<FM_ROUND_MAX?fmPick():null;if(s)fmGo(s);else fmLeave()}
-function fmLeave(){
- const a=FM.a;fmDropEffects();FM.target=null;
- a.path=fmRoute(a,{door:true});a.arrive=()=>fmSetPhase('out');fmSetPhase('leave')}
-function fmAdvance(){
- const t=FM.phaseT;
- switch(FM.phase){
-  case 'enter':if(t>=FM_ENTER_MS){const s=fmPick();if(s)fmGo(s);else fmLeave()}break;
-  case 'shout':if(t>=FM_SHOUT_MS){funUnsay(FM.shout);FM.shout=null;fmSetPhase('raise')}break;
-  case 'raise':if(t>=FM_RAISE_MS){fmCrack();fmSetPhase('crack')}break;
-  case 'crack':if(t>=FM_BURST_MS){funUnsay(FM.burst);FM.burst=null;FM.after={key:FM.target.key,boxes:[]};fmSayAt(FM.target.key,'Ối!',FM_OUCH_MS);fmSetPhase('linger')}break;
-  case 'linger':if(!FM.replied&&t>=FM_OUCH_MS+FUN_REPLY_GAP_MS){FM.replied=true;fmReply()}if(t>=FM_LINGER_MS)fmNext();break;
-  case 'out':if(t>=FM_FADE_MS)fmRemove(FM_PAUSE_MS);break;
- }}
-// Chỉ vẽ lại hình khi đổi dáng; mỗi khung đổi transform, độ mờ (hiện dần ở cửa, mờ dần lúc ra) và cửa mở
-function fmDraw(){
- const a=FM.a,walking=a.path.length>0,boss=FM.target&&FM.target.role==='master';
- const pose=walking?'walk':FM.phase==='raise'||FM.phase==='crack'?(boss?'whistle':FM.phase):'stand';
- if(pose!==a.art){a.art=pose;a.g.setAttribute('class',walking?'walker':'');a.g.innerHTML='<g>'+foremanArt(pose==='walk'?'stand':pose)+'</g>'}
- a.g.firstChild.setAttribute('transform','translate('+a.x.toFixed(1)+','+a.y.toFixed(1)+') scale('+a.dir+',1)');
- const op=FM.phase==='out'?1-FM.phaseT/FM_FADE_MS:a.t/FM_FADE_MS;
- a.g.setAttribute('opacity',Math.max(0,Math.min(1,op)).toFixed(2));
- FM.door.setAttribute('visibility',!FM.doorOpen&&a.y<FM_FLOOR_Y-1?'visible':'hidden')}
-function fmFrame(dt){
- const a=FM.a;if(!a)return;
- if(a.path.length){const dx=a.path[0].x-a.x;if(Math.abs(dx)>.5)a.dir=Math.sign(dx)}
- funStep(a,dt);
- FM.phaseT+=dt;fmAdvance();
- if(FM.a)fmDraw()}
-// Sau mỗi lần vẽ #office: người đang được tới hết chờ (bắt đầu chạy, giơ tay hỏi, hết việc, rời dãy) thì biến mất;
-// chỗ ngồi dời (thêm, bớt dãy bàn) lúc đang đi tới hay sắp quất thì đi tới chỗ mới
-function fmBuild(){
- FM.doorOpen=ownerWaits().total>0;
- if(FM.after&&!fmIsTarget(FUN.spots.get(FM.after.key))){FM.after.boxes.forEach(funUnsay);FM.after=null}
- if(!FM.a||!FM.target)return;
- const s=FUN.spots.get(FM.target.key);
- if(!fmIsTarget(s)){fmVanish();return}
- const moved=s.x!==FM.target.sx||s.y!==FM.target.sy;
- if(moved&&(FM.phase==='walk'||FM.phase==='shout'||FM.phase==='raise'))fmGo(s)}
-function fmClear(){if(FM.a)fmRemove(FM_FIRST_MS);FM.after=null}
-function fmPatrol(){if(funMotion()&&!FM.a&&FUN.clock>=FM.nextAt&&fmPick())fmEnter()}
-funEvery(FM_CHECK_MS,fmPatrol);
-funAddon({frame:fmFrame,build:fmBuild,clear:fmClear});
-
-/* ---------- Vuốt ve chó mèo chuột, ném bóng cho chó, chó mèo với người, máy bay giấy, máy cà phê bốc khói ----------
- Chỉ để vui, chạy hoàn toàn trong trình duyệt, không đọc ghi gì thêm. Chó mèo chuột vẫn ở lớp #pets và đi trong vòng
- critLoop (nhịp PET_TICK_MS, chạy cả khi tắt nút: chúng có từ trước hoạt hình vui); phần này thêm vào đó:
-  - Bấm con vật (poke): nút "Hoạt hình vui" bật thì vuốt ve: bàn tay của bạn vuốt qua lại, tim bay lên, con vật đứng yên;
-    bấm liền tay (dưới PET_COMBO_MS) thì vui thêm một bậc, thêm tim, chó lăn ra ngửa bụng. Tắt nút thì chỉ kêu như cũ.
-    Giảm chuyển động: tay, tim đứng yên, chó không đổi dáng; mèo vẫn nhắm mắt, chuột vẫn đỏ má (chỉ là hình tĩnh).
-  - Bấm sàn trống ở #office (không phải nhân vật, bàn BẠN, tiêu đề khối, tường; không phải kéo chuột hay bôi đen chữ): bạn
-    ném bóng từ bàn BẠN tới đó, bóng nảy rồi lăn tới điểm gần nhất trên lối chó mèo, chó chạy tới ngậm về thảm đỏ dưới bàn
-    bạn, nhả ra rồi ngồi vẫy đuôi. Giảm chuyển động: bóng hiện ở chỗ bấm, chó sủa "Gâu! 🎾" tại chỗ, không chạy.
-  - Mỗi PET_SOCIAL_EVERY_MS (chỉ khi funMotion()): chó ghé một người rảnh ở cây nước, được xoa đầu (tim, một câu); hoặc mèo
-    trèo lên bàn người đang chờ (đi dọc mép bàn từ lối dọc gần hơn, không băng qua biển tên) hay nhảy lên sofa, ghế lười.
-    Lúc ra khỏi lối của chúng, con vật mang class nohit (không nhận chuột): bấm vào đó vẫn mở chi tiết nhân vật bên dưới.
-    Quản đốc quất roi cạnh bàn có mèo thì mèo giật mình bỏ chạy.
-  - Máy bay giấy giữa hai người không bận cùng dãy bàn (lớp #funFly); máy cà phê bốc khói khi có người đứng pha (#funDeco).
- Tắt nút: bỏ ngay tay, tim, bóng, máy bay, khói; chó mèo đang ở cây nước, trên bàn thì về lối của chúng theo đường cũ.
- Cho phần sau:
-  petLayer('under'|'over')      nhóm trong #pets dưới / trên các con vật, không nhận chuột (bóng nằm ở 'under')
-  petStart(n,a)                 vuốt ve con n ('dog'|'cat'|'mouse'), a = CRIT[n]
-  petHandOn(a,skin,sleeve,flip), petHandOff(a), petHearts(a,n)   bàn tay úp trên con a (sleeve rỗng: không tay áo; flip
-                                null: từ phía đuôi, true/false: từ bên trái/phải), n trái tim hai bên tay
-  petKeepsPlace(a), petRelayout()  setGraph() dùng khi bố cục đổi: con đang ở ngoài lối giữ chỗ, chuyến chơi đi tiếp
-  moveFree(a,k)                 con vật đi theo a.free [{x,y,hop?}] ngoài lối (hop: nhảy vòng cung); true khi tới nơi
-  throwBall(x,y)                ném bóng tới (x,y) toạ độ cảnh; FETCH.st: idle|fly|roll|wait|carry|rest|hint
-  dogVisitStart(), catPerchStart(), planeLaunch()   ép ngay một lần chó ghé cây nước, mèo trèo bàn/sofa, máy bay giấy
-                                (true nếu làm được: có người hợp, con vật đang rảnh)
-  CRIT.<con>: pet (nhịp còn lại), joy (bậc vui), carry, nohit, free; CRIT.dog.visit, CRIT.cat.perch: chuyến đang đi */
-const PET_TICK_MS=50; // một nhịp của vòng chó mèo: critLoop, think() đếm thời gian theo nhịp này
-// Vuốt ve kéo dài PET_TICKS nhịp; bấm lại trong PET_COMBO_MS thì vui thêm một bậc (tối đa PET_JOY_MAX tim), tới PET_ROLL_JOY
-// thì chó lăn ngửa bụng; chó được vuốt vẫy đuôi đổi nhịp mỗi PET_WAG_MS
-const PET_TICKS=44,PET_COMBO_MS=4000,PET_JOY_MAX=5,PET_ROLL_JOY=3,PET_WAG_MS=90;
-const PET_CHASE_HOLD=20; // mèo đang rượt dừng cách chuột đang được vuốt ngần này, không đè lên nó
-const PET_STROKE_MS=320,PET_STROKE_DX=2.5; // tay vuốt qua lại: thời gian một chiều, biên độ
-// Tim bay lên PET_HEART_RISE trong PET_HEART_MS, tim sau ra trễ PET_HEART_GAP_MS; xuất phát hai bên tay (cách PET_HEART_DX,
-// lệch thêm tới PET_HEART_JITTER; con vật đang nói thì ra ngoài mép bong bóng), cao hơn chỗ tay chạm PET_HEART_DY. Mỗi con tối đa
-// PET_HEART_ALIVE tim cùng lúc (bấm liền tay không thành một đống). Giảm chuyển động: xếp hàng hai bên, đứng yên tới hết lần vuốt.
-// PET_HEART_HALF_W: nửa bề ngang trái tim (HEART_D rộng 8.4) kể cả viền, chừa một chút
-const PET_HEART_MS=1200,PET_HEART_GAP_MS=140,PET_HEART_RISE=18,PET_HEART_SWAY=4,PET_HEART_DX=13,PET_HEART_JITTER=4,PET_HEART_DY=4,PET_HEART_STEP=7,PET_HEART_ALIVE=6,PET_HEART_SPARE_MS=300;
-const PET_HEART_HALF_W=5;
-const HEART_D='M0 0 C-1 -1.4 -4.2 -2.4 -4.2 -4.8 C-4.2 -6.8 -1.4 -7.4 0 -5.2 C1.4 -7.4 4.2 -6.8 4.2 -4.8 C4.2 -2.4 1 -1.4 0 0Z';
-const PET_SKIN='#f5cfa6',PET_SLEEVE='#2f6fe0'; // tay của bạn: màu da, màu áo của người đứng ở bàn "BẠN"
-// Bàn tay đặt nằm trên lưng (vuốt dọc lưng): cao PET_HAND_H so với chỗ chạm; bong bóng của con vật nằm trên tay (cao
-// PET_SAY_H kể cả đuôi), để tay không che chữ
-const PET_HAND_H=6,PET_SAY_H=14;
-// Chỗ tay chạm so với chân con vật (mặt quay phải): lưng phía đuôi (ngón tay duỗi về phía đầu, không che mặt), bụng khi chó
-// lăn ngửa; head: đầu chó (người ở cây nước xoa đầu). Tay to nhỏ theo con vật (PET_HAND_SCALE)
-const PET_TOUCH={dog:{sit:[-4,-13],walk:[-3,-13.5],sleep:[-3,-9],roll:[-2,-10],head:[4,-21]},cat:{sit:[-3.5,-10],walk:[-2,-9.5],sleep:[-2.5,-6.5]},mouse:{walk:[-1.5,-4.5]}};
-const PET_HAND_SCALE={dog:.85,cat:.7,mouse:.5};
-const PET_LINES={dog:['Gâu!','Gâu gâu! 💕','🥰'],cat:['Rừ rừ…','Rừ rừ… 💕','Rừ rừ… 😻'],mouse:['Chít chít!','Chít chít! 💕','Chít chít! 😊']};
-const PET_PLAIN={dog:'Gâu!',cat:'Meo!',mouse:'Chít!'}; // tắt hoạt hình vui: chỉ kêu như trước
-// DOG_SPD: tốc độ đi dạo của chó (như lúc tạo CRIT.dog), trả lại sau khi chạy nhặt bóng. Đi có việc (tới cây nước, tới chỗ
-// trèo) thì rảo bước: văn phòng nhiều dãy bàn rất dài, đi chậm thì người được ghé đã đi chỗ khác
-const DOG_SPD=1.5,DOG_TROT_SPD=3.2,CAT_TROT_SPD=3;
-// Ném bóng: bay từ tay bạn (đứng ở bàn BẠN) theo vòng cung, lâu và cao theo quãng xa (có chặn trên dưới); chạm sàn nảy
-// FETCH_HOPS lần rồi lăn tới điểm gần nhất trên lối chó mèo (bóng xoay FETCH_SPIN_DEG độ mỗi đơn vị lăn)
-const FETCH_FROM_X=OWNER_X-10,FETCH_FROM_Y=84,FETCH_GROUND_Y=FLOOR_Y+4;
-const FETCH_FLY_MS_PER=1.1,FETCH_FLY_MIN_MS=350,FETCH_FLY_MAX_MS=900,FETCH_ARC_K=.3,FETCH_ARC_MIN=18,FETCH_ARC_MAX=70;
-const FETCH_HOPS=2,FETCH_HOP_MS=180,FETCH_HOP_H=5,FETCH_ROLL_SPEED=.12,FETCH_SPIN_DEG=22;
-// Bóng nằm dưới bàn bạn FETCH_REST_MS rồi mờ dần FETCH_FADE_MS; giảm chuyển động: bóng hiện FETCH_HINT_MS ở chỗ bấm.
-// Chuột lệch quá FETCH_DRAG_PX giữa lúc nhấn và lúc thả là kéo (vuốt ngang, bôi đen), không phải bấm
-const FETCH_REST_MS=4000,FETCH_FADE_MS=400,FETCH_HINT_MS=2500,FETCH_DRAG_PX=6;
-const FETCH_DOG_SPD=5,FETCH_DROP_DX=11,FETCH_BARK_TICKS=14,DOG_PRESENT_TICKS=50,DOG_AFTER_PLAY=30;
-const FETCH={st:'idle',g:null,x:0,y:0,h:0,t:0,fx:0,fy:0,tx:0,ty:0,shx:0,shy:0,dur:0,arc:0,node:'',nx:0,ny:0,spin:0,down:null};
-// Chó mèo với người: thử mỗi PET_SOCIAL_EVERY_MS với xác suất PET_SOCIAL_CHANCE; có cả bàn người chờ lẫn ghế trống thì mèo
-// chọn bàn với xác suất CAT_DESK_CHANCE
-const PET_SOCIAL_EVERY_MS=8000,PET_SOCIAL_CHANCE=.45,CAT_DESK_CHANCE=.6;
-// Chó ghé cây nước: rời lối sát tường ở BASE_X0, đi trên sàn ngay trên hàng biển tên đầu (chân ở VISIT_Y), ngồi bên phải
-// người đó VISIT_DX, quay mặt vào người
-const VISIT_Y=FLOOR_Y+1,VISIT_DX=13,VISIT_SIT_TICKS=56,VISIT_HEARTS=2;
-const VISIT_LINES=['Ngoan quá! 🐶','Cún ơi 🐶','Ai ngoan đây?'];
-// Mèo trèo bàn: ngồi trên mặt bàn bên trái màn hình (CAT_DESK_DX bên trái tâm bàn, chân thấp hơn y của chỗ CAT_DESK_DY);
-// CAT_HALF_W, CAT_H: khung mèo ngồi, để biết tiếng roi có trúng chỗ mèo không
-const CAT_DESK_DX=28,CAT_DESK_DY=7,CAT_DESK_SPD=2.2,CAT_FLEE_SPD=3.2,CAT_HALF_W=10,CAT_H=24;
-// Sofa, ghế lười ở góc nghỉ: chân mèo cao hơn lối dưới cùng ngần này (mặt đệm sofa, đỉnh ghế lười); nhảy lên theo vòng cung
-const CAT_SOFA_DY=19,CAT_BEANBAG_DY=18,CAT_HOP_SPD=2.4,CAT_HOP_LIFT=8;
-const CAT_PERCH_TICKS=160,CAT_PERCH_VAR=120,CAT_NAP_CHANCE=.5,CAT_NAP_AFTER=60,CAT_TALK_TICKS=32,CAT_MEOW_TICKS=24,CAT_AFTER_PERCH=40;
-const PERCH_TALK_DX=24; // người có mèo trên bàn nói lệch sang phải: bong bóng không đè lên mèo
-const PERCH_LINES=['Ơ, mèo! 😅','Mèo ơi 🐱','Xuống đi! 😅'];
-// Máy bay giấy: thử mỗi PLANE_EVERY_MS; hai người cách nhau ít nhất PLANE_MIN_DX (bong bóng của hai người không chồng nhau);
-// bay vòng cung, điểm điều khiển cao hơn đầu PLANE_ARC, lâu theo quãng xa; xuất phát, hạ cánh ngang đầu người ngồi
-const PLANE_EVERY_MS=11000,PLANE_CHANCE=.4,PLANE_MIN_DX=60,PLANE_MS_PER=4,PLANE_MIN_MS=900,PLANE_MAX_MS=2000,PLANE_ARC=70,PLANE_HEAD_DY=12;
-const PLANE_LINES=['Bắt được! ✈️','Gì đây? 📄','Ha ha 😄'];
-// Khói bốc lên từ cốc dưới vòi máy cà phê (pantry() vẽ ở x 102): chỉ khi có người đang đứng pha
-const COFFEE_STEAM_X=115,COFFEE_STEAM_Y=64;
-const PLAY={planes:[],steam:null};
-
-function petInit(n,a){Object.assign(a,{n,free:[],pet:0,joy:0,petAt:-Infinity,roll:false,carry:false,nohit:false,hopLift:0,hand:null,handFlip:null,touch:'',hearts:0,visit:null,perch:null})}
-// Nhóm trong #pets: 'under' dưới mọi con vật (bóng trên sàn), 'over' trên cùng (tay, tim). Không có class crit nên không
-// nhận chuột (cả lớp #pets là pointer-events:none, chỉ con vật nhận)
-function petLayer(which){
- const svg=$('#pets'),id=which==='under'?'petUnder':'petOver';
- let g=svg.querySelector('#'+id);
- if(!g){g=document.createElementNS(SVGNS,'g');g.id=id}
- if(which==='under'){if(svg.firstChild!==g)svg.insertBefore(g,svg.firstChild)}
- else if(svg.lastChild!==g)svg.appendChild(g);
- return g}
-
-/* ----- vuốt ve ----- */
-function petStart(n,a){
- const now=performance.now();
- a.joy=now-a.petAt<PET_COMBO_MS?Math.min(PET_JOY_MAX,a.joy+1):1;a.petAt=now;a.pet=PET_TICKS;
- // giảm chuyển động: không đổi dáng (chó không lăn), chỉ hình tĩnh
- if(n==='dog'&&MOTION_OK&&a.joy>=PET_ROLL_JOY)a.roll=true;
- const lines=PET_LINES[n];say(a,lines[Math.min(a.joy,lines.length)-1],PET_TICKS);
- if(!a.hand)petHandOn(a,PET_SKIN,PET_SLEEVE,null);
- petHearts(a,a.joy)}
-const petTouch=a=>{const t=PET_TOUCH[a.n];return t[a.touch||a.pose]||t.walk};
-function petPoint(a){const o=petTouch(a);return{x:a.x+a.dir*o[0],y:a.y+critLift(a)+o[1]}}
-// Đỉnh bong bóng (so với chân) khi có tay: ngay trên tay; không có tay thì không đổi (drawCrit lấy chỗ cao hơn)
-const petSayTop=a=>a.hand?petTouch(a)[1]-PET_HAND_H-PET_SAY_H:0;
-// Bàn tay úp trên lưng con vật, nhìn từ trên xuống: (0,0) giữa mép dưới lòng bàn tay, bốn ngón duỗi sang trái, cổ tay áo
-// bên phải (sleeve rỗng: không vẽ tay áo). Cao 7.4 trước khi thu nhỏ (≤ PET_HAND_H), vuốt qua lại theo chiều ngang (dọc lưng)
-function petHandArt(skin,sleeve){
- return [[5,-7],[7,-5.4],[6.6,-3.8],[5,-2.2]].map(([l,y])=>RR(-1-l,y,l+1,1.75,.85,skin,K(.45))).join('')
-  +E(2,-6.9,2.8,1.3,skin,K(.5))+RR(-3,-7,10,7,3,skin,K(.8))+(sleeve?RR(6,-7.4,5,7.4,2,sleeve,K(.7)):'')}
-// flip: true tay chìa ra từ bên trái (người đứng bên trái con vật), false từ bên phải; null: từ phía đuôi, ngón tay
-// duỗi về phía đầu, đổi theo hướng con vật quay mặt
-function petHandOn(a,skin,sleeve,flip){
- petHandOff(a);
- const g=document.createElementNS(SVGNS,'g'),stroke=document.createElementNS(SVGNS,'g'),art=document.createElementNS(SVGNS,'g');
- art.innerHTML=petHandArt(skin,sleeve);
- stroke.appendChild(art);g.appendChild(stroke);petLayer('over').appendChild(g);
- if(MOTION_OK)stroke.animate([{transform:'translateX(-'+PET_STROKE_DX+'px)'},{transform:'translateX('+PET_STROKE_DX+'px)'}],
-  {duration:PET_STROKE_MS,direction:'alternate',iterations:Infinity,easing:'ease-in-out'});
- a.hand=g;a.handFlip=flip;petHandPlace(a)}
-function petHandOff(a){if(a.hand){a.hand.remove();a.hand=null}}
-function petHandPlace(a){
- const p=petPoint(a),s=PET_HAND_SCALE[a.n],f=a.handFlip==null?(a.dir>0?-1:1):a.handFlip?-1:1;
- a.hand.setAttribute('transform','translate('+p.x.toFixed(1)+','+p.y.toFixed(1)+')');
- a.hand.firstChild.firstChild.setAttribute('transform','scale('+(f*s)+','+s+')')}
-// Chỗ xuất phát của tim h (bên h.side của tay h.p, con vật ở h.cx): không gần tay hơn PET_HEART_DX, và ngoài mép bong bóng
-// (h.clear: nửa bề rộng bong bóng và nửa trái tim, 0 khi con vật không nói). Bong bóng nằm ngay trên tay, ở lớp dưới tim:
-// tim bay lên cạnh bong bóng chứ không đè chữ
-function petHeartPlace(h){
- const xOf=()=>h.cx+h.side*(Math.max(h.side*(h.p.x-h.cx)+PET_HEART_DX,h.clear)+h.out);
- let x=xOf();
- // sát mép cảnh (chó mèo hay đi lối dọc trái, XL): sang bên kia tay, kẻo tim ra ngoài khung
- if(x<PET_HEART_HALF_W||x>W-PET_HEART_HALF_W){h.side=-h.side;x=xOf()}
- h.g.firstChild.setAttribute('transform','translate('+x.toFixed(1)+','+(h.p.y-PET_HEART_DY).toFixed(1)+')')}
-// Tim lần lượt bên trái, bên phải tay; tim thứ i ở hàng thứ i/2 ra ngoài (giảm chuyển động) hay lệch ngẫu nhiên (bay lên)
-function petHearts(a,n){
- const p=petPoint(a),over=petLayer('over');
- const clear=a.sayT>0&&a.say?critSayW(a.say)/2+PET_HEART_HALF_W:0;
- // bấm liền tay, câu mới dài hơn: tim còn bay từ lần trước dời ra ngoài mép bong bóng mới (chỉ ra ngoài, không vào trong)
- over.querySelectorAll('[data-pet="'+a.n+'"]').forEach(g=>{if(g._h&&clear>g._h.clear){g._h.clear=clear;petHeartPlace(g._h)}});
- n=Math.min(n,PET_HEART_ALIVE-a.hearts);
- for(let i=0;i<n;i++){
-  const side=i%2?1:-1,out=MOTION_OK?Math.random()*PET_HEART_JITTER:Math.floor(i/2)*PET_HEART_STEP;
-  const g=document.createElementNS(SVGNS,'g');
-  g.setAttribute('data-pet',a.n);g.innerHTML='<g>'+P(HEART_D,'#e8457a',K(.5))+'</g>';
-  g._h={g,p,cx:a.x,side,out,clear};petHeartPlace(g._h);
-  over.appendChild(g);a.hearts++;
-  let life=PET_TICKS*PET_TICK_MS;
-  if(MOTION_OK){life=PET_HEART_MS+i*PET_HEART_GAP_MS;
-   g.animate([{transform:'translate(0,0)',opacity:0},{transform:'translate(0,-4px)',opacity:1,offset:.2},{transform:'translate('+g._h.side*PET_HEART_SWAY+'px,-'+PET_HEART_RISE+'px)',opacity:0}],
-    {duration:PET_HEART_MS,delay:i*PET_HEART_GAP_MS,easing:'ease-out',fill:'both'})}
-  setTimeout(()=>{g.remove();a.hearts=Math.max(0,a.hearts-1)},life+PET_HEART_SPARE_MS)}}
-// Mỗi khung của vòng chó mèo (cả khi giảm chuyển động): hết giờ vuốt ve, tay đi theo con vật, nohit, bóng
-function petFrame(k){
- Object.values(CRIT).forEach(a=>{
-  if(a.pet>0&&(a.pet-=k)<=0){a.pet=0;a.roll=false;petHandOff(a)}
-  if(a.hand)petHandPlace(a);
-  // ra khỏi lối của chúng (ghé cây nước, trèo bàn), con vật đè lên nhân vật: không được giữ cú bấm của nhân vật
-  a.nohit=!!(a.visit&&a.visit.phase!=='path'||a.perch&&a.perch.desk&&a.perch.phase!=='path')});
- fetchFrame(k*PET_TICK_MS)}
-// Đi ngoài lưới lối chó mèo theo a.free [{x,y,hop?}] (k: số nhịp). hop: nhảy theo vòng cung (lên sofa, ghế lười)
-function moveFree(a,k){
- const sx=a.x,sy=a.y;let left=a.spd*k;
- while(left>1e-6&&a.free.length){const p=a.free[0],dx=p.x-a.x,dy=p.y-a.y,d=Math.hypot(dx,dy);
-  if(Math.abs(dx)>.01)a.dir=Math.sign(dx);
-  if(p.hop&&!p.len)p.len=d||1;
-  if(d<=left){a.x=p.x;a.y=p.y;left-=d;a.free.shift()}else{a.x+=dx/d*left;a.y+=dy/d*left;left=0}
-  a.hopLift=p.hop&&a.free[0]===p?Math.sin((1-Math.hypot(p.x-a.x,p.y-a.y)/p.len)*Math.PI)*CAT_HOP_LIFT:0}
- if(!a.free.length)a.hopLift=0;
- a.odo+=Math.abs(a.x-sx)+Math.abs(a.y-sy);
- return !a.free.length}
-
-/* ----- ném bóng cho chó ----- */
-const ballArt=()=>C(0,-2.6,2.6,'#cfe04a',K(.6))+LN('M-1.7 -4.6 q1.6 2 0 4 M1.7 -4.6 q-1.6 2 0 4','#f7fbe0',.6);
-function fetchG(){
- if(FETCH.g&&FETCH.g.isConnected)return FETCH.g;
- const g=document.createElementNS(SVGNS,'g');g.innerHTML=E(0,0,2.6,.9,'rgba(0,0,0,.28)')+'<g>'+ballArt()+'</g>';
- petLayer('under').appendChild(g);FETCH.g=g;return g}
-function fetchAim(x,y){FETCH.node=nodeAt(x,y);const n=G.get(FETCH.node);FETCH.nx=n.x;FETCH.ny=n.y}
-// Ném bóng tới (x,y) toạ độ cảnh. Ném lúc chó đang tha quả cũ thì nó nhả ra, chạy theo quả mới
-function throwBall(x,y){
- const d=CRIT.dog;if(!d||!G)return;
- if(!MOTION_OK){Object.assign(FETCH,{st:'hint',t:0,x,y,h:0,spin:0});say(d,'Gâu! 🎾',FETCH_HINT_MS/PET_TICK_MS);fetchDraw();drawCrit();return}
- if(d.carry||d.mode==='fetch'||d.mode==='bring'||d.mode==='present'){d.carry=false;d.mode='roam';d.path=[];d.wait=DOG_AFTER_PLAY}
- const dd=Math.hypot(x-FETCH_FROM_X,y-FETCH_FROM_Y);
- Object.assign(FETCH,{st:'fly',t:0,fx:FETCH_FROM_X,fy:FETCH_FROM_Y,tx:x,ty:y,x:FETCH_FROM_X,y:FETCH_FROM_Y,h:0,spin:0,
-  dur:Math.max(FETCH_FLY_MIN_MS,Math.min(FETCH_FLY_MAX_MS,dd*FETCH_FLY_MS_PER)),arc:Math.max(FETCH_ARC_MIN,Math.min(FETCH_ARC_MAX,dd*FETCH_ARC_K))});
- fetchAim(x,y);fetchFrame(0)}
-function fetchFrame(dt){
- const f=FETCH;if(f.st==='idle'||f.st==='carry'||f.st==='wait')return;
- f.t+=dt;
- if(f.st==='fly'){const u=Math.min(1,f.t/f.dur);
-  f.x=f.fx+(f.tx-f.fx)*u;f.y=f.fy+(f.ty-f.fy)*u;f.h=f.arc*4*u*(1-u);f.shx=f.x;f.shy=FETCH_GROUND_Y+(f.ty-FETCH_GROUND_Y)*u;
-  if(u>=1){f.st='roll';f.t=0;f.h=0;dogFetchGo()}}
- else if(f.st==='roll'){const dx=f.nx-f.x,dy=f.ny-f.y,dd=Math.hypot(dx,dy),step=FETCH_ROLL_SPEED*dt,hops=FETCH_HOPS*FETCH_HOP_MS;
-  if(dd<=step){f.x=f.nx;f.y=f.ny}else{f.x+=dx/dd*step;f.y+=dy/dd*step}
-  f.spin+=Math.min(dd,step)*FETCH_SPIN_DEG*(dx<0?-1:1);
-  f.h=f.t<hops?FETCH_HOP_H*Math.abs(Math.sin(Math.PI*f.t/FETCH_HOP_MS))*(1-f.t/hops):0;
-  if(f.t>=hops&&dd<=step)f.st='wait'}
- else if(f.st==='rest'&&f.t>=FETCH_REST_MS+FETCH_FADE_MS||f.st==='hint'&&f.t>=FETCH_HINT_MS){fetchReset();return}
- fetchDraw()}
-// Bóng: bóng đổ trên sàn (lúc bay thì ở dưới đường bay), quả bóng nhấc lên h; lúc chó ngậm thì ẩn (dogArt vẽ trong miệng)
-function fetchDraw(){
- const f=FETCH,show=f.st!=='idle'&&f.st!=='carry';
- if(!show&&!f.g)return;
- const g=fetchG();g.setAttribute('visibility',show?'visible':'hidden');if(!show)return;
- const sx=f.st==='fly'?f.shx:f.x,sy=f.st==='fly'?f.shy:f.y;
- g.firstChild.setAttribute('transform','translate('+sx.toFixed(1)+','+sy.toFixed(1)+')');
- g.lastChild.setAttribute('transform','translate('+f.x.toFixed(1)+','+(f.y-f.h).toFixed(1)+') rotate('+f.spin.toFixed(0)+' 0 -2.6)');
- g.setAttribute('opacity',f.st==='rest'?Math.max(0,Math.min(1,1-(f.t-FETCH_REST_MS)/FETCH_FADE_MS)).toFixed(2):'1')}
-// Thôi chơi bóng: bóng biến mất, chó đang chạy, tha hay ngồi khoe thì đi dạo tiếp
-function fetchReset(){
- FETCH.st='idle';fetchDraw();
- const d=CRIT.dog;if(!d)return;
- d.carry=false;
- if(d.mode==='fetch'||d.mode==='bring'||d.mode==='present'){d.mode='roam';d.path=[];d.wait=DOG_AFTER_PLAY}}
-// Bóng chạm sàn: chó (cả đang ngủ) chạy tới điểm bóng sẽ lăn tới. Đang ngồi cạnh người ở cây nước thì ra lối trước,
-// dogVisitEnd cho chạy tiếp
-function dogFetchGo(){
- const d=CRIT.dog;
- if(d.visit&&d.visit.phase!=='path'){if(d.visit.phase!=='out')dogVisitOut(d);return}
- d.visit=null;d.mode='fetch';goTo(d,FETCH.node);
- if(d.pet<=0)say(d,'Gâu!',FETCH_BARK_TICKS)}
-// Các trò của chó; true nếu chó đang chơi (think() bỏ qua đi dạo, ngủ)
-function dogPlay(d,k){
- if(d.mode==='fetch'){
-  if(d.path.length&&!move(d,k))return true;
-  // tới nơi: bóng nằm yên thì ngậm lấy mang về bàn bạn; bóng còn lăn thì ngồi chờ; bóng đã mất thì thôi
-  if(FETCH.st==='wait'){FETCH.st='carry';fetchDraw();d.carry=true;d.mode='bring';goTo(d,SPOT)}
-  else if(FETCH.st!=='roll'){d.mode='roam';d.wait=DOG_AFTER_PLAY}
-  return true}
- if(d.mode==='bring'){if(!d.path.length||move(d,k))fetchDrop(d);return true}
- if(d.mode==='present'){if((d.wait-=k)<=0){d.mode='roam';d.wait=DOG_AFTER_PLAY}return true}
- if(d.mode==='visit'){dogVisit(d,k);return true}
- return false}
-// Về tới thảm đỏ dưới bàn bạn: nhả bóng trước mặt, ngồi vẫy đuôi đòi ném tiếp
-function fetchDrop(d){
- Object.assign(FETCH,{st:'rest',t:0,x:d.x+d.dir*FETCH_DROP_DX,y:d.y,h:0});fetchDraw();
- d.carry=false;d.mode='present';d.wait=DOG_PRESENT_TICKS;say(d,'Gâu! 🎾',DOG_PRESENT_TICKS)}
-// Bấm sàn trống ở #office: ném bóng. Nhân vật, bàn BẠN, tiêu đề khối, tường không tính; kéo chuột (vuốt ngang, bôi đen chữ),
-// bấm đúp, có phím bổ trợ cũng không: các cú bấm đó giữ nguyên tác dụng cũ
-function officeFloorClick(e){
- const down=FETCH.down;FETCH.down=null;
- if(!FUN.on||e.button!==0||e.detail>1||e.shiftKey||e.ctrlKey||e.metaKey||e.altKey)return;
- if(!down||Math.hypot(e.clientX-down.x,e.clientY-down.y)>FETCH_DRAG_PX)return;
- if(!(e.target instanceof Element)||e.target.closest('.ag,#owner,.bh'))return;
- const sel=getSelection();if(sel&&!sel.isCollapsed)return;
- const m=$('#office').getScreenCTM();if(!m)return;
- const p=new DOMPoint(e.clientX,e.clientY).matrixTransform(m.inverse());
- if(p.y<FLOOR_Y||p.x<0||p.x>W)return;
- throwBall(p.x,p.y)}
-$('#office').addEventListener('pointerdown',e=>{FETCH.down={x:e.clientX,y:e.clientY}});
-$('#office').addEventListener('click',officeFloorClick);
-
-/* ----- chó ghé người rảnh ở cây nước, mèo trèo lên bàn người đang chờ hay lên sofa ----- */
-function petSocial(){
- if(!funMotion()||!G||!CRIT.dog||Math.random()>PET_SOCIAL_CHANCE)return;
- if(Math.random()<.5){if(!dogVisitStart())catPerchStart()}
- else if(!catPerchStart())dogVisitStart()}
-const visitOk=s=>!!s&&s.zone==='cooler'&&s.kind==='idle'&&!FUN.hide.has(s.key)&&arriving(s.id)==null;
-// Người rảnh ở cây nước để chó ghé; ưu tiên người không có ai đứng ngay bên phải (chó ngồi ở đó, đỡ đè lên người bên cạnh)
-function dogVisitPick(){
- const spots=[...FUN.spots.values()],all=spots.filter(visitOk);
- const roomy=all.filter(s=>!spots.some(o=>o.zone==='cooler'&&Math.abs(o.x-s.x-COOLER_STEP)<1));
- return funPick(roomy.length?roomy:all)||null}
-function dogVisitStart(){
- const d=CRIT.dog;
- if(!d||d.mode!=='roam'||d.pet>0||FETCH.st!=='idle')return false;
- const s=dogVisitPick();if(!s)return false;
- d.mode='visit';d.visit={key:s.key,sx:s.x,phase:'path',t:0};d.free=[];goTo(d,BASE_X0+','+BASE_Y);
- return true}
-// path: rảo bước theo lối tới đầu lối sát tường; in: ra sàn trên hàng biển tên tới cạnh người; sit: được xoa đầu; out: về lối.
-// Lúc đang tới mà người đó đi chơi, có việc thì đổi sang người rảnh khác (hết người thì thôi); người dịch chỗ thì đi theo
-function dogVisit(d,k){
- const v=d.visit;let s=FUN.spots.get(v.key);
- d.spd=v.phase==='path'?DOG_TROT_SPD:DOG_SPD;
- if(v.phase==='path'||v.phase==='in'){
-  if(!visitOk(s)){s=dogVisitPick();if(s)v.key=s.key}
-  if(!s){if(v.phase==='path')dogVisitEnd(d);else dogVisitOut(d);return}
-  v.sx=s.x;if(v.phase==='in')d.free[d.free.length-1].x=s.x+VISIT_DX}
- if(v.phase==='path'){if(move(d,k)){v.phase='in';d.free=[{x:BASE_X0,y:VISIT_Y},{x:v.sx+VISIT_DX,y:VISIT_Y}]}return}
- if(v.phase==='in'){if(moveFree(d,k)){v.phase='sit';v.t=VISIT_SIT_TICKS;d.dir=-1;dogPat(d,s)}return}
- if(v.phase==='sit'){if(!visitOk(s)||s.x!==v.sx||(v.t-=k)<=0)dogVisitOut(d);return}
- if(moveFree(d,k))dogVisitEnd(d)}
-// Người ở cây nước xoa đầu chó: tay người đó (không tay áo: tay cầm cốc của người đứng thõng ngay cạnh), tim, một câu
-function dogPat(d,s){
- d.pose='sit';d.touch='head';petHandOn(d,look(s.id).skin,'',true);petHearts(d,VISIT_HEARTS);
- funSay(s.x,s.y-FUN_TOP_TALK_DY,funPick(VISIT_LINES),FUN_SAY_MS)}
-function dogVisitOut(d){petHandOff(d);d.touch='';d.visit.phase='out';d.free=[{x:BASE_X0,y:VISIT_Y},{x:BASE_X0,y:BASE_Y}]}
-// Về tới lối: đi dạo tiếp, hay chạy nhặt quả bóng bạn vừa ném lúc nó còn ở cây nước
-function dogVisitEnd(d){
- d.visit=null;d.free=[];d.mode='roam';d.wait=DOG_AFTER_PLAY;
- if(FETCH.st==='roll'||FETCH.st==='wait'){d.mode='fetch';goTo(d,FETCH.node)}}
-const perchSeats=()=>FUN_POI.sofa.seats.map(x=>({name:'sofa',x,dy:CAT_SOFA_DY})).concat(FUN_POI.beanbag.seats.map(x=>({name:'beanbag',x,dy:CAT_BEANBAG_DY})));
-// Mèo chọn bàn người đang chờ (không phải Master: bàn Master rộng, hai màn hình) hay chỗ trống trên sofa, ghế lười
-// (chỗ người đi chơi đang ngồi thì thôi; người tới ngồi sau thì mèo nằm trong lòng)
-// Đường lên mặt bàn của người ở chỗ s: mặt bàn bên trái màn hình; vào từ lối dọc gần hơn (XL bên trái, XR trên thảm đỏ),
-// đi dọc mép bàn (không băng qua biển tên); ra theo đường cũ
-function catDeskPlan(s){
- const px=s.x-CAT_DESK_DX,py=s.y+CAT_DESK_DY,side=px-XL<=XR-px?XL:XR,entry=nodeAt(side,py),e=G.get(entry);
- return{desk:true,key:s.key,sx:s.x,sy:s.y,entry,inPath:[{x:side,y:py},{x:px,y:py}],outPath:[{x:side,y:py},{x:e.x,y:e.y}]}}
-// Đường lên sofa, ghế lười st ({name,x,dy}): theo lối dưới cùng tới ngay dưới ghế rồi nhảy lên; xuống thì nhảy ngược lại
-function catSeatPlan(st){
- const laneB=FUN.loungeY+FUN_LOUNGE_DY,entry=nodeAt(st.x,laneB),e=G.get(entry);
- return{desk:false,seat:st,entry,inPath:[{x:st.x,y:laneB-st.dy,hop:true}],outPath:[{x:e.x,y:e.y,hop:true}]}}
-// Chỉ cần còn chờ: người được quản đốc nhắc (mượn hình một chút) hay vươn vai vẫn ngồi đó
-const perchDeskOk=s=>!!s&&s.zone==='desk'&&s.pose==='wait';
-function catPerchStart(){
- const c=CRIT.cat;
- if(!c||c.mode!=='roam'||c.pet>0)return false;
- const desks=[...FUN.spots.values()].filter(s=>perchDeskOk(s)&&s.role!=='master'&&!FUN.hide.has(s.key));
- const taken=p=>[...FUN.actors].some(a=>a.seat&&a.seat.name===p.name&&a.seat.x===p.x);
- const seats=FUN.loungeY?perchSeats().filter(p=>!taken(p)):[];
- let p=null;
- if(desks.length&&(!seats.length||Math.random()<CAT_DESK_CHANCE))p=catDeskPlan(funPick(desks));
- else if(seats.length)p=catSeatPlan(funPick(seats));
- if(!p)return false;
- Object.assign(p,{phase:'path',t:0,stay:0,nap:false,talked:false,fast:false});
- c.mode='perch';c.perch=p;c.free=[];goTo(c,p.entry);
- return true}
-// path: rảo bước theo lối tới lối dọc / dưới ghế; in: đi dọc mép bàn hay nhảy lên; sit: ngồi (có khi cuộn tròn ngủ); out: về
-// lối. Người trên bàn hết chờ thì mèo thôi; chỗ ngồi dời (thêm, bớt người cùng dãy) lúc đang tới thì đi tới chỗ mới
-function catPerch(c,k){
- const p=c.perch,s=p.desk?FUN.spots.get(p.key):null,ok=!p.desk||perchDeskOk(s);
- const moved=p.desk&&ok&&(s.x!==p.sx||s.y!==p.sy);
- c.spd=p.fast?CAT_FLEE_SPD:p.phase==='path'?CAT_TROT_SPD:p.desk?CAT_DESK_SPD:CAT_HOP_SPD;
- if(p.phase==='path'){
-  if(!ok){catPerchEnd(c);return}
-  if(moved){const q=catDeskPlan(s);Object.assign(p,q);goTo(c,p.entry)}
-  if(move(c,k)){p.phase='in';c.free=p.inPath.map(q=>({...q}))}
-  return}
- if(p.phase==='in'){
-  // dời trong cùng hàng: chỉ đổi điểm đến; dời sang hàng khác thì quay ra
-  if(!ok||moved&&s.y!==p.sy){catPerchOut(c,false);return}
-  if(moved){p.sx=s.x;c.free[c.free.length-1].x=s.x-CAT_DESK_DX}
-  if(moveFree(c,k)){p.phase='sit';p.t=0;p.stay=CAT_PERCH_TICKS+Math.random()*CAT_PERCH_VAR;p.nap=Math.random()<CAT_NAP_CHANCE;
-   c.dir=p.desk?1:Math.random()<.5?-1:1;say(c,'Meo~',CAT_MEOW_TICKS)}
-  return}
- if(p.phase==='sit'){
-  p.t+=k;
-  if(!ok||moved||p.t>=p.stay){catPerchOut(c,false);return}
-  if(p.desk&&catStartled(c)){catPerchOut(c,true);return}
-  if(p.desk&&!p.talked&&p.t>=CAT_TALK_TICKS){p.talked=true;funSay(s.x+PERCH_TALK_DX,s.y-FUN_DESK_TALK_DY,funPick(PERCH_LINES),FUN_SAY_MS)}
-  return}
- if(moveFree(c,k))catPerchEnd(c)}
-function catPerchOut(c,fast){const p=c.perch;p.phase='out';p.fast=fast;c.free=p.outPath.map(q=>({...q}))}
-function catPerchEnd(c){c.perch=null;c.free=[];c.mode='roam';c.wait=CAT_AFTER_PERCH}
-// Quản đốc quất roi ("TÁCH!" của FM.burst) trúng chỗ mèo ngồi: mèo giật mình nhảy lên rồi chạy khỏi bàn
-function catStartled(c){
- const b=FM.burst;if(!b)return false;
- const hit=b.x<c.x+CAT_HALF_W&&c.x-CAT_HALF_W<b.x+b.w&&b.y<c.y&&c.y-CAT_H<b.y+b.h;
- if(hit){c.jump=12;say(c,'!',12)}
- return hit}
-// Giữ chỗ lúc bố cục đổi: chó ở ngoài lối gần cây nước (dải trên cùng không bao giờ dời), mèo đang ngồi trên bàn, sofa
-const petKeepsPlace=a=>!!(a.visit&&a.visit.phase!=='path'||a.perch&&a.perch.phase==='sit');
-// Kế hoạch mới cho chỗ mèo trèo sau khi bố cục đổi (bàn, góc nghỉ dời); null nếu người trên bàn đã hết chờ
-function catPerchReplan(p){
- if(!p.desk)return Object.assign(p,catSeatPlan(p.seat));
- const s=FUN.spots.get(p.key);return perchDeskOk(s)?Object.assign(p,catDeskPlan(s)):null}
-// setGraph() khi bố cục đổi: các con khác đã về điểm gần nhất trên lối mới và chuyển sang đi dạo. Chó đang trên đường tới
-// cây nước thì tìm đường lại; mèo đang ngồi thì ngồi theo bàn, ghế tới chỗ mới (bàn hết chờ thì xuống lối), đang trên đường
-// tới thì đi lại từ chỗ mới, đang về thì thôi. Bóng đang lăn, nằm chờ thì lăn tới điểm gần nhất của lối mới; chó đang tha
-// bóng thì mang tiếp về bàn bạn
-function petRelayout(){
- const d=CRIT.dog,c=CRIT.cat;
- if(d.visit&&d.visit.phase==='path'){d.mode='visit';goTo(d,BASE_X0+','+BASE_Y)}
- const p=c.perch;
- if(p){
-  const q=p.phase==='out'?null:catPerchReplan(p);
-  c.free=[];c.hopLift=0;
-  if(!q){c.perch=null;if(p.phase==='sit'){const n=G.get(nodeAt(c.x,c.y));c.x=n.x;c.y=n.y;c.path=[];c.mode='roam';c.wait=10}}
-  else if(q.phase==='sit'){const at=q.inPath[q.inPath.length-1];c.x=at.x;c.y=at.y}
-  else{q.phase='path';c.mode='perch';goTo(c,q.entry)}}
- if(FETCH.st==='fly')fetchAim(FETCH.tx,FETCH.ty);
- // chó còn ở cây nước: dogVisitEnd cho chạy nhặt khi về tới lối
- else if(FETCH.st==='roll'||FETCH.st==='wait'){fetchAim(FETCH.x,FETCH.y);FETCH.st='roll';if(!d.visit){d.mode='fetch';goTo(d,FETCH.node)}}
- else if(FETCH.st==='carry'){d.mode='bring';goTo(d,SPOT)}}
-
-/* ----- máy bay giấy, máy cà phê bốc khói (lớp #fun) ----- */
-const planeArt=()=>P('M7 0 L-6 -4.6 L-2.4 0 Z','#ffffff',K(.6))+P('M7 0 L-2.4 0 L-5 3.4 Z','#d5dbe6',K(.6));
-function playPlane(){if(funMotion()&&!PLAY.planes.length&&Math.random()<PLANE_CHANCE)planeLaunch()}
-// Hai người cùng dãy bàn, không đang chạy việc (đang gõ thì không rảnh phóng máy bay), không đi vắng
-function planeLaunch(){
- const ok=s=>s.zone==='desk'&&s.pose!=='ghost'&&s.kind!=='run'&&!FUN.hide.has(s.key)&&arriving(s.id)==null;
- const desk=[...FUN.spots.values()].filter(ok),pairs=[];
- desk.forEach(a=>desk.forEach(b=>{if(a.id!==b.id&&a.dir===b.dir&&Math.abs(a.x-b.x)>=PLANE_MIN_DX)pairs.push([a,b])}));
- const pr=funPick(pairs);if(!pr)return false;
- const [a,b]=pr,ay=a.y+PLANE_HEAD_DY,by=b.y+PLANE_HEAD_DY;
- const g=document.createElementNS(SVGNS,'g');g.innerHTML=planeArt();$('#funFly').appendChild(g);
- const p={g,ax:a.x,ay,bx:b.x,by,cx:(a.x+b.x)/2,cy:Math.min(ay,by)-PLANE_ARC,t:0,to:b.key,
-  dur:Math.max(PLANE_MIN_MS,Math.min(PLANE_MAX_MS,Math.hypot(b.x-a.x,by-ay)*PLANE_MS_PER))};
- PLAY.planes.push(p);planeMove(p,0);
- funSay(a.x,a.y-FUN_DESK_TALK_DY,'Ê! ✈️',FUN_SAY_MS);
- return true}
-function planeMove(p,dt){
- p.t+=dt;const u=Math.min(1,p.t/p.dur),v=1-u;
- const x=v*v*p.ax+2*v*u*p.cx+u*u*p.bx,y=v*v*p.ay+2*v*u*p.cy+u*u*p.by,tx=2*v*(p.cx-p.ax)+2*u*(p.bx-p.cx),ty=2*v*(p.cy-p.ay)+2*u*(p.by-p.cy);
- // bay sang trái thì lật dọc để cánh trắng vẫn ở trên
- p.g.setAttribute('transform','translate('+x.toFixed(1)+','+y.toFixed(1)+') rotate('+(Math.atan2(ty,tx)*180/Math.PI).toFixed(0)+')'+(tx<0?' scale(1,-1)':''));
- if(u<1)return;
- p.g.remove();PLAY.planes=PLAY.planes.filter(q=>q!==p);
- const w=funSpotTalk(p.to,FUN_DESK_TALK_DY)();if(w)funSay(w.x,w.y,funPick(PLANE_LINES),FUN_SAY_MS)}
-function steamFrame(){
- const busy=[...FUN.actors].some(a=>a.kind==='trip'&&a.staying&&a.seat&&a.seat.name==='coffee');
- if(busy===!!PLAY.steam)return;
- if(!busy){PLAY.steam.remove();PLAY.steam=null;return}
- // dùng lại hoạt hình .steam của cốc trên bàn (CSS chỉ chạy khi máy không đặt giảm chuyển động)
- const g=document.createElementNS(SVGNS,'g');g.setAttribute('class','steam');
- g.innerHTML=RR(COFFEE_STEAM_X-2.5,COFFEE_STEAM_Y,1.4,6,.7,'rgba(255,255,255,.85)')+RR(COFFEE_STEAM_X+1,COFFEE_STEAM_Y-3,1.4,6,.7,'rgba(255,255,255,.7)');
- $('#funDeco').appendChild(g);PLAY.steam=g}
-function playFrame(dt){PLAY.planes.slice().forEach(p=>planeMove(p,dt));steamFrame()}
-// Tắt nút "Hoạt hình vui": bỏ ngay máy bay, khói, tay, tim, bóng; chó mèo đang ở ngoài lối thì về lối theo đường cũ
-// (không biến mất giữa chừng: chúng vẫn ở đó khi tắt nút)
-function playClear(){
- PLAY.planes.forEach(p=>p.g.remove());PLAY.planes=[];
- if(PLAY.steam){PLAY.steam.remove();PLAY.steam=null}
- if(!CRIT.dog)return;
- Object.values(CRIT).forEach(a=>{a.pet=0;a.roll=false;a.hearts=0;petHandOff(a)});
- petLayer('over').replaceChildren();
- fetchReset();
- const d=CRIT.dog,c=CRIT.cat;
- if(d.visit&&d.visit.phase==='path')dogVisitEnd(d);
- else if(d.visit&&d.visit.phase!=='out')dogVisitOut(d);
- if(c.perch&&c.perch.phase==='path')catPerchEnd(c);
- else if(c.perch&&c.perch.phase!=='out')catPerchOut(c,false)}
-funAddon({frame:playFrame,clear:playClear});
-funEvery(PET_SOCIAL_EVERY_MS,petSocial);
-funEvery(PLANE_EVERY_MS,playPlane);
-
 /* ---------- các khu HTML ---------- */
-function renderBadges(){
- const d=S.features.filter(f=>f.status==='done').length,g=S.features.filter(f=>f.status==='delivered').length,bf=$('#bFeat');
- bf.textContent=(S.features.length-d-g)+' TÍNH NĂNG ĐANG MỞ · '+(g?g+' CHỜ MERGE · ':'')+d+' XONG';
- bf.title='Số tính năng trong workflow/F-*. Đang mở gồm cả đang làm rõ và chờ bạn nghiệm thu; chờ merge là đã giao, chờ gộp vào nhánh chính';
- // Master chạy trong phiên chat, không bao giờ "đang chạy" theo watch.sh: không tính vào đây
- const wk=S.agents.filter(a=>a.role!=='master'),br=$('#bRun');
- br.textContent=wk.filter(a=>a.running).length+'/'+wk.length+' CODER·TESTER CHẠY';
- br.title='Coder, Tester đang chạy (watch.sh đánh thức hoặc Master gọi) trên tổng số khai trong agents.txt. Master không tính vào đây';
- const n=ownerWaits().total,bn=$('#bNeed');
- bn.textContent=n+' CHỜ BẠN';bn.className='badge'+(n?' warn':'');
- document.title=(n?'('+n+') Chờ bạn · ':'')+'Văn phòng agent';
- const w=S.watch||{state:'never'},bw=$('#bWatch');
- bw.textContent=w.state==='running'?'WATCH ✓':w.state==='dead'?'WATCH LỖI':'WATCH TẮT';
- bw.className='badge'+(w.state==='dead'?' off':w.state==='running'?'':' warn');
- bw.title=w.state==='running'?'watch.sh đang chạy, quét lần cuối '+hm(w.at)
-  :w.state==='dead'?'watch.sh ngừng bất thường, nhịp cuối '+hm(w.at)+'. Chạy lại: sh workflow/watch.sh --restart'
-  :'Chạy: sh workflow/watch.sh';
-}
-// Một mục trong "Cần bạn" cho file to: owner
-function ownerItem(o){
- const a=ownerAction(o),box=el('div','ask');
- box.append(el('p','act',o.feature+' · '+a.act),el('p',null,o.title||o.file),el('p','muted',a.how));
- if(a.say){const p=el('p','say');p.append(document.createTextNode('Nói với Master: '),el('code',null,a.say));box.append(p)}
- (o.sections||[]).forEach(x=>{const k=o.path+'#'+x.title,d=el('details');
-  d.open=OPEN.has(k)?OPEN.get(k):/cách thử/i.test(x.title); // mặc định mở mục "Cách thử"; nhớ lựa chọn của bạn
-  d.addEventListener('toggle',()=>OPEN.set(k,d.open));
-  d.append(el('summary',null,x.title),el('pre',null,x.text||'(trống)'));box.append(d)});
- return box;
-}
-// Khu "Cần bạn": khớp với số trên huy hiệu và băng rôn (file to: owner + Master chờ bạn chưa có file), cộng bất thường
-function renderNeed(){
- const anom=S.anomalies||[],paused=S.agents.filter(a=>a.paused),ow=ownerWaits();
- const has=S.owner.length>0||ow.extra.length>0||anom.length>0||paused.length>0;
- const nb=$('#needBox');nb.classList.toggle('on',has);
- nb.hidden=S.hasWorkflow&&!has; // không có gì thì ẩn hẳn, huy hiệu "0 CHỜ BẠN" đã nói đủ
- const need=$('#need'),k=JSON.stringify([S.hasWorkflow,S.owner,ow.extra,anom,paused.map(a=>a.id)]);
- if(k===KEY_NEED||selIn(need))return;
- KEY_NEED=k;
- keepScroll(need,()=>{
-  need.replaceChildren();
-  if(anom.length||paused.length){const box=el('div','ask');
-   box.append(el('p','act','Bất thường ('+(anom.length+paused.length)+')'),el('p','muted','watch.sh phát hiện. Nói với Master: "Xử lý việc đang chờ", hoặc tự xem file.'));
-   paused.forEach(a=>{const p=el('p',null,a.id+' đang tạm dừng vì bị đánh thức quá nhiều lần. Xem log, rồi chạy: ');p.append(el('code',null,'sh workflow/watch.sh --resume '+a.id));box.append(p)});
-   anom.forEach(t=>box.append(el('p',null,'• '+t)));need.append(box)}
-  if(!S.hasWorkflow){need.append(el('p','muted','Không thấy thư mục workflow/. Hãy chạy monitor tại thư mục dự án.'));return}
-  S.owner.forEach(o=>need.append(ownerItem(o)));
-  ow.extra.forEach(m=>{const box=el('div','ask');
-   box.append(el('p','act',m.id+' · Master đang chờ bạn'),el('p',null,m.text),el('p','muted','Trả lời trong phiên chat của '+m.id+' ('+hm(m.at)+')'));
-   need.append(box)});
- });
-}
-function renderFiles(){
- const files=$('#files'),k=JSON.stringify(S.features);
- if(k===KEY_FILES||selIn(files))return;
- KEY_FILES=k;
- files.replaceChildren();
- S.features.forEach(f=>{const d=el('details');const k='feat:'+f.dir;
-  d.open=OPEN.get(k)===true; // giữ nguyên khung bạn đang mở
-  d.addEventListener('toggle',()=>OPEN.set(k,d.open));
-  const sm=el('summary');const sq=el('span','sq');sq.style.background=FEAT_COLOR.get(f.dir);sm.append(sq,f.id+' · '+f.title+' · '+stOf(f)+' ('+f.items.length+' file)');d.append(sm);
-  const t=el('table');f.items.forEach(it=>{const tr=el('tr');const td=el('td');td.append(el('code',null,it.file));tr.append(td,el('td',null,it.title),el('td',null,stOf(it)),el('td',null,'→ '+(it.to==='owner'?'bạn':it.to==='none'?'không ai':it.to)));t.append(tr)});d.append(t);files.append(d)});
- if(!S.features.length)files.append(el('p','muted','Chưa có.'));
-}
 function render(){
  $('#proj').textContent='VĂN PHÒNG AGENT · '+S.project;
- paintFeatures();
- renderBadges();
+ {const d=S.features.filter(f=>f.status==='done').length,g=S.features.filter(f=>f.status==='delivered').length;$('#bFeat').textContent=(S.features.length-d-g)+' ĐANG LÀM · '+(g?g+' CHỜ MERGE · ':'')+d+' XONG'}
+ $('#bRun').textContent=S.agents.filter(a=>a.running).length+'/'+S.agents.length+' ĐANG CHẠY';
+ {const mw=(S.masters||[]).filter(m=>m.waitOwner).length;$('#bNeed').textContent=(S.owner.length+mw)+' CHỜ BẠN'}
+ {const w=S.watch||{state:'never'},bw=$('#bWatch');
+  bw.textContent=w.state==='running'?'WATCH ✓':w.state==='dead'?'WATCH ĐÃ CHẾT':'WATCH TẮT';
+  bw.className='badge'+(w.state==='dead'?' off':w.state==='running'?'':' warn');
+  bw.title=w.state==='running'?'watch.sh đang chạy, quét lần cuối '+hm(w.at)+(w.tick?' (vòng quét '+w.tick+' giây)':''):'Chạy: sh workflow/watch.sh';
+  // vòng quét chậm (máy bận, nhiều tính năng): vẫn chạy, chỉ phản hồi chậm hơn chu kỳ
+  if(w.state==='running'&&w.slow){bw.textContent='WATCH CHẬM';bw.className='badge warn'}}
+ {const n=S.owner.length+(S.masters||[]).filter(m=>m.waitOwner).length;document.title=(n?'('+n+') Chờ bạn · ':'')+'Văn phòng agent'}
+ const anom=S.anomalies||[],paused=S.agents.filter(a=>a.paused);
+ $('#needBox').classList.toggle('on',S.owner.length>0||anom.length>0||paused.length>0);
  banner();
- renderNeed();
+ const need=document.createElement('div');
+ if(anom.length||paused.length){const box=el('div','ask');
+  box.append(el('p','act','Bất thường ('+(anom.length+paused.length)+')'),el('p','muted','watch.sh phát hiện. Nói với Master: "Xử lý việc đang chờ", hoặc tự xem file.'));
+  paused.forEach(a=>{const p=el('p',null,a.id+' đang tạm dừng vì bị đánh thức quá nhiều lần. Xem log, rồi chạy: ');p.append(el('code',null,'sh workflow/watch.sh --resume '+a.id));box.append(p)});
+  anom.forEach(t=>box.append(el('p',null,'• '+t)));box.dataset.key='need:anom';need.append(box)}
+ if(!S.hasWorkflow)need.append(el('p','muted','Không thấy thư mục workflow/. Hãy chạy monitor tại thư mục dự án.'));
+ else if(!S.owner.length){if(!anom.length&&!paused.length)need.append(el('p','muted','Không có gì chờ bạn.'))}
+ else S.owner.forEach(o=>{const a=ownerAction(o),box=el('div','ask');box.dataset.key='need:'+o.path;
+  box.append(el('p','act',o.feature+' · '+a.act),el('p',null,o.title||o.file),el('p','muted',a.how));
+  if(o.at){const ms=Date.now()-o.at,at=ms>864e5?new Date(o.at).toLocaleString():hm(o.at),w=el('p','muted',ms<60e3?'⏱ Vừa tới lượt bạn ('+at+')':'⏱ Đã chờ bạn '+durLong(ms)+' (từ '+at+')');w.style.color=waitCol(ms);w.style.fontWeight='700';box.append(w)}
+  if(a.say){const p=el('p','say');p.append(document.createTextNode('Nói với Master: '),el('code',null,a.say));box.append(p)}
+  (o.sections||[]).forEach((x,i)=>{const k=o.path+'#'+x.title,d=el('details');
+   d.open=OPEN.has(k)?OPEN.get(k):/cách thử/i.test(x.title); // mặc định mở mục "Cách thử"; nhớ lựa chọn của bạn
+   d.addEventListener('toggle',()=>OPEN.set(k,d.open));
+   d.append(el('summary',null,x.title),el('pre',null,x.text||'(trống)'));box.append(d)});
+  need.append(box)});
+ swapKids($('#need'),need);
  build();
- renderFiles();
+ const files=document.createElement('div');
+ S.features.forEach((f,i)=>{const d=el('details');d.dataset.dir=f.dir;d.dataset.key='file:'+f.dir;const k='feat:'+f.dir;
+  d.open=OPEN.get(k)===true; // trang làm mới 3 giây một lần: giữ nguyên khung bạn đang mở
+  d.addEventListener('toggle',()=>OPEN.set(k,d.open));
+  const sm=el('summary');const sq=el('span','sq');sq.style.background=COLORS[i%COLORS.length];sm.append(sq,f.id+' · '+f.title+' · '+stOf(f)+' ('+f.items.length+' file)');d.append(sm);
+  const t=el('table');f.items.forEach(it=>{const tr=el('tr');const td=el('td');td.append(el('code',null,it.file));tr.append(td,el('td',null,it.title),el('td',null,stOf(it)),el('td',null,'→ '+(it.to==='owner'?'bạn':it.to==='none'?'không ai':it.to)));t.append(tr)});d.append(t);files.append(d)});
+ if(!S.features.length)files.append(el('p','muted','Chưa có.'));
+ swapKids($('#files'),files);
  if(openId)showDetail();
 }
 // Một dòng to nói rõ ai đang cầm lượt: chủ dự án (đỏ) hay agent nào (xanh), Master nào đang mở, watch.sh còn chạy không
+const hm=t=>new Date(t).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
 function watchLine(active){
  const w=S.watch||{state:'never'};
- if(w.state==='dead')return '⚠ watch.sh ngừng bất thường (nhịp tim cuối '+hm(w.at)+'): không báo Telegram, không đánh thức agent auto/window. Chạy lại: sh workflow/watch.sh --restart';
+ if(w.state==='dead')return '⚠ watch.sh đã dừng bất thường (nhịp tim cuối '+hm(w.at)+'): không báo Telegram, không đánh thức agent auto/window. Chạy lại: sh workflow/watch.sh --restart';
  if(w.state!=='running'&&active)return '⚠ watch.sh không chạy'+(w.state==='stopped'?' (dừng lúc '+hm(w.at)+(w.reason?', '+w.reason:'')+')':'')+': không báo Telegram, không đánh thức agent auto/window. Chạy: sh workflow/watch.sh';
  return '';
 }
-function masterLine(m){const old=Date.now()-m.at>STALE_NOW_MS;
- return 'MASTER '+m.id+': '+m.text+(old?' (không đổi từ '+whenOf(m.at)+', phiên có thể đã đóng)':' ('+hm(m.at)+')')}
-const MAX_TURN_LINES=3; // băng rôn xanh chỉ liệt kê vài lượt, còn lại gập lại (bàn trong văn phòng đã hiện đủ)
+function masterLine(m){const old=Date.now()-m.at>2*3600e3;
+ if(m.merged)return 'MASTER '+m.id+': '+m.text+' → '+m.merged+' đã merge, chờ '+m.id+' dọn (không còn chờ bạn)';
+ return 'MASTER '+m.id+': '+m.text+(old?' (không đổi từ '+hm(m.at)+', phiên có thể đã đóng)':' ('+hm(m.at)+')')}
 function banner(){
- const b=$('#banner');
- // đang bôi đen lệnh trong băng rôn (để chép): giữ nguyên, lần làm mới sau sẽ vẽ lại
- if(selIn(b))return;
- // dựng lại băng rôn làm mất tiêu điểm trên "+N lượt khác": nhớ để trả lại
- const ae=document.activeElement,refocusSum=!!ae&&b.contains(ae)&&ae.tagName==='SUMMARY';
- b.replaceChildren();b.className='pix banner';
- const ms=S.masters||[],ow=ownerWaits(),act=S.features.filter(f=>f.status!=='done'&&f.status!=='delivered');
+ const b=document.createElement('section');bannerBuild(b);
+ const r=$('#banner');r.className=b.className;r.hidden=b.hidden;r.onclick=b.onclick;swapKids(r,b);
+}
+// bp: một dòng banner có mốc (data-key) để giữ chỗ cuộn khi banner thêm, bớt dòng
+const bp=(key,cls,txt)=>{const p=el('p',cls,txt);p.dataset.key='ban:'+key;return p};
+function bannerBuild(b){
+ b.className='pix banner';
+ const ms=S.masters||[],mw=ms.filter(m=>m.waitOwner),act=S.features.filter(f=>f.status!=='done'&&f.status!=='delivered');
  const wl=watchLine(act.length>0||ms.length>0);
- const paused=S.agents.filter(a=>a.paused);
- const pausedLines=()=>paused.forEach(a=>b.append(el('p','small alert','⏸ '+a.id+' tạm dừng: sh workflow/watch.sh --resume '+a.id)));
  const turns=[];act.forEach(f=>f.items.forEach(it=>{if(it.to&&it.to!=='none'&&it.to!=='owner')turns.push({f,it})}));
  const run=S.agents.filter(a=>a.running);
- if(ow.total){
-  b.classList.add('owner');b.append(el('p',null,'ĐANG CHỜ BẠN ('+ow.total+')'));
-  S.owner.forEach(o=>{const a=ownerAction(o);b.append(el('p','small','▶ '+o.feature+' · '+a.act+(a.say?' → nói với Master: "'+a.say+'"':'')))});
-  ow.extra.forEach(m=>b.append(el('p','small','▶ '+m.id+': '+m.text+' (trả lời trong phiên chat của '+m.id+')')));
-  // Master chờ bạn về tính năng đã có file ở trên: hiện một dòng để biết, không đếm thêm
-  ms.filter(m=>!m.waitOwner||ow.dup.includes(m)).forEach(m=>b.append(el('p','small',masterLine(m))));
-  pausedLines();
-  if(wl)b.append(el('p','small alert',wl));
-  // bôi đen để chép lệnh thì không tính là bấm (không cuộn đi mất)
-  b.setAttribute('role','button');b.tabIndex=0;b.onclick=()=>{if(!selIn(b))toNeed()};b.onkeydown=onActivate(toNeed);
-  b.hidden=false;return}
- // băng rôn chỉ là nút khi bấm được (đỏ: tới mục Cần bạn); băng xanh chỉ để đọc. Chỉ gỡ ở đây, không gỡ rồi gắn lại mỗi
- // lần làm mới: gỡ tabindex thì trình duyệt bỏ tiêu điểm khỏi băng rôn, người dùng bàn phím bị đẩy về đầu trang
- b.removeAttribute('role');b.removeAttribute('tabindex');b.onclick=null;b.onkeydown=null;
- if(!turns.length&&!run.length&&!ms.length&&!wl&&!paused.length){b.hidden=true;return}
+ const need=S.owner.length+mw.length;
+ if(need){
+  b.classList.add('owner');b.append(bp('head',null,'ĐANG CHỜ BẠN ('+need+')'));
+  S.owner.forEach(o=>{const a=ownerAction(o);b.append(bp('o:'+o.path,'small','▶ '+o.feature+' · '+a.act+(a.say?' → nói với Master: "'+a.say+'"':'')))});
+  mw.forEach(m=>b.append(bp('m:'+m.id,'small','▶ '+m.id+': '+m.text+' (trả lời trong phiên chat của '+m.id+')')));
+  ms.filter(m=>!m.waitOwner).forEach(m=>b.append(bp('m:'+m.id,'small',masterLine(m))));
+  if(wl)b.append(bp('watch','small alert',wl));
+  b.hidden=false;b.onclick=()=>$('#needBox').scrollIntoView({behavior:MOTION_OK?'smooth':'auto',block:'start'});return}
+ if(!turns.length&&!run.length&&!ms.length&&!wl){b.hidden=true;return}
  b.classList.add('flow');
- b.append(el('p',null,run.length?'ĐANG CHẠY: '+run.map(a=>a.id+(a.sub?' ('+a.sub+', Master gọi)':'')).join(' · '):ms.length?'MASTER ĐANG LÀM':'KHÔNG AI ĐANG CHẠY'));
- ms.forEach(m=>b.append(el('p','small',masterLine(m))));
+ b.append(bp('head',null,run.length?'ĐANG CHẠY: '+run.map(a=>a.id+(a.sub?' ('+a.sub+', Master gọi)':'')).join(' · '):ms.length?'MASTER ĐANG LÀM':'KHÔNG AI ĐANG CHẠY'));
+ ms.forEach(m=>b.append(bp('m:'+m.id,'small',masterLine(m))));
  const by={};turns.forEach(x=>{(by[x.it.to]=by[x.it.to]||[]).push(x.f.id+' '+x.it.file)});
- // Chỗ có vấn đề trước (không ai đánh thức được, rồi chờ đánh thức), agent đang chạy sau cùng
- const rank=a=>!a?0:a.running?2:1;
- const lines=Object.keys(by).map(id=>{const a=S.agents.find(z=>z.id===id);
-  const how=!a?'không có trong agents.txt, không ai đánh thức được':a.running?'đang làm':a.mode==='subagent'?'chờ Master gọi':((Object.hasOwn(MODE_WAIT,a.mode)&&MODE_WAIT[a.mode])||'chờ đánh thức').toLowerCase();
-  return{r:rank(a),t:'Lượt của '+id+' ('+how+'): '+by[id].join(', ')}}).sort((p,q)=>p.r-q.r);
- lines.slice(0,MAX_TURN_LINES).forEach(x=>b.append(el('p','small',x.t)));
- if(lines.length>MAX_TURN_LINES){const d=el('details','small');d.open=OPEN.get('banner:turns')===true;
-  d.addEventListener('toggle',()=>OPEN.set('banner:turns',d.open));
-  d.append(el('summary',null,'+'+(lines.length-MAX_TURN_LINES)+' lượt khác'));
-  lines.slice(MAX_TURN_LINES).forEach(x=>d.append(el('p',null,x.t)));b.append(d)}
- pausedLines();
- if(wl)b.append(el('p','small alert',wl));
- b.hidden=false;
- if(refocusSum){const sm=b.querySelector('summary');if(sm)sm.focus({preventScroll:true})}
+ Object.keys(by).forEach(id=>{const a=S.agents.find(z=>z.id===id);
+  const how=!a?'không có trong agents.txt, không ai đánh thức được':a.running?'đang làm':a.mode==='subagent'?'chờ Master gọi':(MODE_WAIT[a.mode]||'chờ đánh thức').toLowerCase();
+  b.append(bp('t:'+id,'small','Lượt của '+id+' ('+how+'): '+by[id].join(', ')))});
+ if(wl)b.append(bp('watch','small alert',wl));
+ b.hidden=false;b.onclick=null;
 }
-function closeDetail(){
- const id=openId,key=openKey;openId=null;openKey=null;KEY_DETAIL='';$('#detail').style.display='none';build();
- const g=findAg($('#office'),key,id);if(g)g.focus({preventScroll:true});
+// Master: đang làm gì (dòng .now), các tính năng mình phụ trách (tiến độ từng việc, câu hỏi và lỗi còn mở,
+// subagent đang chạy), những việc đang chờ bạn và câu cần nói
+function masterDetail(d,a){
+ const m=(S.masters||[]).find(x=>x.id===a.id),now=Date.now();
+ d.append(el('h2',null,'Đang làm'));
+ if(m){d.append(el('p',m.waitOwner?'mwait':'mnow',m.text),
+  el('p','muted',(m.waitOwner?(now-m.at<60e3?'⏱ Vừa tới lượt bạn':'⏱ Đã chờ bạn '+durLong(now-m.at)):'Cập nhật '+durLong(now-m.at)+(now-m.at<60e3?'':' trước'))+' (lúc '+hm(m.at)+')'+(m.merged?' · nhánh '+m.merged+' đã vào nhánh chính':'')))}
+ else d.append(el('p','muted','Không ghi trạng thái: phiên đang rảnh, hay đã xong việc.'));
+ const mine=S.features.filter(f=>f.master===a.id&&f.status!=='done'),doneN=S.features.filter(f=>f.master===a.id&&f.status==='done').length;
+ d.append(el('h2',null,'Tính năng phụ trách ('+mine.length+' đang mở'+(doneN?', '+doneN+' đã xong':'')+')'));
+ if(!mine.length)d.append(el('p','muted','Không có tính năng nào đang mở.'));
+ mine.forEach(f=>{const box=el('div','mfeat');
+  box.append(el('p','mtitle',f.id+' · '+f.title),el('p','muted',stOf(f)+(LANE_NOTE[f.lane]?' · '+LANE_NOTE[f.lane]:'')+(f.to==='owner'?' · đang chờ bạn':'')));
+  const tasks=f.items.filter(i=>i.kind==='tasks');
+  if(tasks.length){const cnt={};tasks.forEach(t=>cnt[t.status]=(cnt[t.status]||0)+1);
+   box.append(el('p',null,tasks.length+' việc: '+Object.entries(cnt).map(([k,v])=>v+' '+stVi(k)).join(' · ')));
+   const ul=el('ul');tasks.forEach(t=>ul.append(el('li',null,t.id+' '+t.title+' · '+stVi(t.status)+(t.assignee?' · '+t.assignee:'')+(t.to&&t.to!=='none'?' → '+(t.to==='owner'?'bạn':t.to):''))));box.append(ul)}
+  const open=f.items.filter(i=>(i.kind==='questions'||i.kind==='bugs')&&i.status==='open');
+  if(open.length){const ul=el('ul');open.forEach(i=>ul.append(el('li',null,(i.kind==='bugs'?'🐞 ':'❓ ')+i.id+' '+i.title+(i.from?' · từ '+i.from:'')+(i.to&&i.to!=='none'?' → '+(i.to==='owner'?'bạn':i.to):''))));
+   box.append(el('p','muted','Câu hỏi, lỗi còn mở:'),ul)}
+  const runs=S.agents.filter(x=>x.running&&(x.runIn||[]).includes(f.id));
+  if(runs.length)box.append(el('p',null,'Đang chạy: '+runs.map(x=>x.id+(x.sub||x.job?' ('+(x.sub||x.job)+')':'')).join(', ')));
+  d.append(box)});
+ const own=S.owner.filter(o=>mine.some(f=>f.id===o.feature));
+ if(own.length){d.append(el('h2',null,'Đang chờ bạn'));const ul=el('ul');
+  own.forEach(o=>{const ac=ownerAction(o);ul.append(el('li',null,o.feature+' · '+ac.act+(o.at?(now-o.at<60e3?' (vừa tới lượt bạn)':' (đã chờ '+durLong(now-o.at)+')'):'')+(ac.say?' → nói với '+a.id+': "'+ac.say+'"':'')))});d.append(ul)}
 }
-document.addEventListener('keydown',e=>{if(e.key==='Escape'&&openId)closeDetail()});
-// Trạng thái chạy của agent trong bảng chi tiết. Master chạy trong phiên chat: lấy dòng .now
-function runLine(a){
- if(a.paused)return 'Tạm dừng (đánh thức quá nhiều lần): sh workflow/watch.sh --resume '+a.id;
- if(a.running)return a.sub?'Đang chạy: Master gọi subagent ('+a.sub+')':'Đang chạy';
- if(a.now)return masterLine({id:a.id,text:a.now,at:a.nowAt}).replace(/^MASTER \S+: /,'');
- return 'Không chạy';
+// Bảng chi tiết làm mới 3 giây một lần: giữ chỗ đang cuộn đọc, chỉ về đầu khi mở người khác
+let DETAIL_ID=null;
+function showDetail(){const d=$('#detail'),keep=DETAIL_ID===openId?d.scrollTop:0;DETAIL_ID=openId;showDetailBody();d.scrollTop=keep}
+function showDetailBody(){
+ const d=$('#detail');const a=S.agents.find(x=>x.id===openId);d.replaceChildren();d.style.display='block';
+ const close=el('button',null,'Đóng');close.onclick=()=>{openId=null;d.style.display='none';build()};d.append(close,el('h2',null,openId));
+ if(!a){d.append(el('p',null,'Agent này được nhắc trong file nhưng chưa có trong workflow/agents.txt, nên watch.sh không đánh thức được.'));return}
+ const isM=a.role==='master';
+ d.append(el('p',null,a.role+' · '+(MODE_NAME[a.mode]||'đánh thức tay')+(a.note?' · '+a.note:'')));
+ if(isM)masterDetail(d,a);
+ else d.append(el('p',null,a.paused?'Tạm dừng (đánh thức quá nhiều lần): sh workflow/watch.sh --resume '+a.id:a.running?(a.sub?'Đang chạy: Master gọi subagent ('+a.sub+')':'Đang chạy'):'Không chạy'));
+ d.append(el('h2',null,'File đang chờ'));
+ if(a.pending.length){const ul=el('ul');a.pending.forEach(p=>{const li=el('li');li.append(el('code',null,p));ul.append(li)});d.append(ul)}else d.append(el('p','muted','Không có.'));
+ if(a.hist&&a.hist.length){d.append(el('h2',null,'Các lần chạy gần đây'));const ul=el('ul');
+  a.hist.forEach(h=>{const li=el('li');li.append(el('code',null,(h.start||'').replace('T',' ')+' → '+((h.end||'').split('T')[1]||h.end)),document.createTextNode(' '+h.what));ul.append(li)});d.append(ul)}
+ if(isM&&!a.lastLog)return; // Master là phiên chat, thường không có log của watch.sh
+ d.append(el('h2',null,'Log gần nhất'));
+ if(a.lastLog)d.append(el('p','muted',a.lastLog.name+(a.lastLog.mtime?' · '+new Date(a.lastLog.mtime).toLocaleString():'')),el('pre',null,a.lastLog.tail||'(trống)'));
+ else d.append(el('p','muted','Chưa có log (agent subagent hoặc đánh thức tay, hoặc chưa được đánh thức lần nào).'));
 }
-function showDetail(){
- const d=$('#detail');const a=S.agents.find(x=>x.id===openId);d.style.display='block';
- // làm mới 3 giây: dữ liệu không đổi hay bạn đang bôi đen chữ thì giữ nguyên bảng (giữ tiêu điểm, vị trí cuộn)
- const k=JSON.stringify([openId,a||null]);
- if(k===KEY_DETAIL||selIn(d))return;
- KEY_DETAIL=k;
- // dựng lại bảng xoá nút Đóng hay tiêu đề đang giữ tiêu điểm: nhớ để trả lại, kẻo Tab phải đi lại từ đầu trang
- const ae=document.activeElement,refocus=d.contains(ae)?(ae.tagName==='BUTTON'?'button':'#detailTitle'):null;
- keepScroll(d,()=>{
-  d.replaceChildren();
-  const close=el('button',null,'Đóng');close.setAttribute('aria-label','Đóng chi tiết');close.onclick=closeDetail;
-  const h=el('h2',null,openId);h.id='detailTitle';h.tabIndex=-1;d.append(close,h);
-  if(!a){d.append(el('p',null,'Agent này được nhắc trong file nhưng chưa có trong workflow/agents.txt, nên watch.sh không đánh thức được.'));return}
-  d.append(el('p',null,a.role+' · '+((Object.hasOwn(MODE_NAME,a.mode)&&MODE_NAME[a.mode])||'đánh thức tay')+(a.note?' · '+a.note:'')),el('p',a.nowWait?'act':null,runLine(a)));
-  d.append(el('h2',null,'File đang chờ'));
-  if(a.pending.length){const ul=el('ul');a.pending.forEach(p=>{const li=el('li');li.append(el('code',null,p));ul.append(li)});d.append(ul)}else d.append(el('p','muted','Không có.'));
-  if(a.hist&&a.hist.length){d.append(el('h2',null,'Các lần chạy gần đây'));const ul=el('ul');
-   a.hist.forEach(h=>{const li=el('li');li.append(el('code',null,(h.start||'').replace('T',' ')+' → '+((h.end||'').split('T')[1]||h.end)),document.createTextNode(' '+h.what));ul.append(li)});d.append(ul)}
-  d.append(el('h2',null,'Log gần nhất'));
-  if(a.lastLog)d.append(el('p','muted',a.lastLog.name+(a.lastLog.mtime?' · '+new Date(a.lastLog.mtime).toLocaleString('vi-VN',{hour12:false}):'')),el('pre',null,a.lastLog.tail||'(trống)'));
-  else d.append(el('p','muted',a.role==='master'?'Master chạy trong phiên chat, không có log của watch.sh.':'Chưa có log (agent subagent hoặc đánh thức tay, hoặc chưa được đánh thức lần nào).'));
- });
- if(refocus){const n=d.querySelector(refocus);if(n)n.focus({preventScroll:true})}
-}
-// Mất kết nối hay máy chủ lỗi: làm xám cả trang (trừ dòng trên cùng) và đổi tiêu đề tab, để không tưởng số liệu cũ là mới.
-// Máy chủ treo (monitor bị Ctrl+Z, máy ngủ) không trả lời cũng không báo lỗi: quá POLL_TIMEOUT_MS thì coi là mất kết nối,
-// và không gửi yêu cầu mới khi yêu cầu trước chưa xong (kẻo chồng chất)
-const POLL_TIMEOUT_MS=5000;
-let lastOk=null,polling=false;
+// Giữ nguyên chỗ đang xem khi trang vẽ lại (3 giây một lần) mà các phần khác cao lên hay thấp đi (việc mới chờ bạn,
+// dòng banner thêm bớt, văn phòng đổi chiều cao). Mốc là các phần tử có data-key: từng dòng banner, từng việc trong
+// "Cần bạn", từng tính năng trong danh sách file, khối văn phòng. Thứ tự ưu tiên:
+//   1. khối lá (không chứa mốc con nào) chiếm nhiều chỗ nhất trên màn hình: thứ bạn nhiều khả năng đang nhìn.
+//      Không lấy theo mép trên: mép trên hay nằm trong khối "Cần bạn" rất cao, trong khi bạn nhìn văn phòng bên dưới;
+//   2. khối lá chứa đường giữa màn hình;
+//   3. dự phòng: vài phần tử đầu tiên nằm trọn trong màn hình (khi mốc trên biến mất, ví dụ việc vừa xong).
+// Vẽ xong, tìm lại mốc đầu tiên còn tồn tại và cuộn bù đúng phần nó bị dịch. Khi có thứ chen vào giữa hai khối
+// đang cùng hiện thì một trong hai phải dịch: giữ khối lớn hơn trên màn hình.
+// Đang ở đầu trang thì để yên. Cơ chế giữ chỗ tự động của trình duyệt tắt đi (overflow-anchor) để không bù hai lần.
+function scrollAnchors(){
+ const vh=window.innerHeight,mid=vh/2,all=[...document.querySelectorAll('main [data-key]')],out=[];
+ const vis=all.map(e=>({e,r:e.getBoundingClientRect()})).filter(x=>x.r.height>0&&x.r.bottom>0&&x.r.top<vh);
+ const leaf=vis.filter(x=>!vis.some(y=>y!==x&&x.e.contains(y.e)));
+ const seen=new Set(),add=x=>{if(x&&!seen.has(x.e.dataset.key)){seen.add(x.e.dataset.key);out.push({k:x.e.dataset.key,top:x.r.top})}};
+ add(leaf.slice().sort((p,q)=>(Math.min(q.r.bottom,vh)-Math.max(q.r.top,0))-(Math.min(p.r.bottom,vh)-Math.max(p.r.top,0)))[0]);
+ add(leaf.find(x=>x.r.top<=mid&&x.r.bottom>mid));
+ for(const x of vis){if(out.length>=8)break;if(x.r.top>=0)add(x)}
+ return out}
+function restoreAnchors(list){
+ for(const a of list){const e=document.querySelector('main [data-key="'+CSS.escape(a.k)+'"]');if(!e)continue;
+  const r=e.getBoundingClientRect();if(r.height<=0)continue;const d=r.top-a.top;if(Math.abs(d)>.5)window.scrollBy(0,d);return true}
+ return false}
+function keepScroll(fn){const list=window.scrollY>0?scrollAnchors():[];fn();if(list.length)restoreAnchors(list)}
+// swapKids: chỉ thay nội dung khi bản mới khác bản đang hiện. Phần lớn các lần làm mới 3 giây không đổi gì: không
+// dựng lại thì không nháy, không giật, và giữ được chữ đang chọn, khung đang mở
+function swapKids(target,fresh){if(target.innerHTML!==fresh.innerHTML)target.replaceChildren(...fresh.childNodes)}
+// Giữ chỗ cuộn qua lần tải lại trang (monitor.js vừa đổi): ghi chỗ đang xem trước khi tải lại, vẽ xong lần đầu thì
+// cuộn về đó. Trình duyệt không tự khôi phục (trang còn ngắn lúc chưa có dữ liệu nên hay bị kéo về đầu)
+if('scrollRestoration' in history)history.scrollRestoration='manual';
+const SCROLL_KEY='monitor-scroll';
+function saveScroll(){try{sessionStorage.setItem(SCROLL_KEY,JSON.stringify({y:window.scrollY,a:window.scrollY>0?scrollAnchors():[]}))}catch{}}
+let SCROLL_BACK=(()=>{try{const s=sessionStorage.getItem(SCROLL_KEY);sessionStorage.removeItem(SCROLL_KEY);return s?JSON.parse(s):null}catch{return null}})();
+function scrollBackOnce(){const s=SCROLL_BACK;SCROLL_BACK=null;if(!s||!(s.y>0))return;window.scrollTo(0,s.y);if(s.a&&s.a.length)restoreAnchors(s.a)}
+let PAGE_V0='';
 async function poll(){
- if(polling)return;
- polling=true;
- const c=$('#bConn');
- try{
-  const r=await fetch('/api/state',{cache:'no-store',signal:AbortSignal.timeout&&AbortSignal.timeout(POLL_TIMEOUT_MS)});
-  if(!r.ok)throw new Error('LỖI MÁY CHỦ '+r.status+': '+(await r.text()).slice(0,120));
-  S=await r.json();lastOk=Date.now();
- }catch(e){
-  const server=/^LỖI MÁY CHỦ/.test(e.message);
-  c.textContent=(server?'LỖI MÁY CHỦ':'MẤT KẾT NỐI')+(lastOk?' · số liệu lúc '+hms(lastOk):'');
-  c.className='badge off';c.title=e.message;
-  document.body.classList.add('stale');
-  document.title='⚠ '+(server?'Lỗi máy chủ':'Mất kết nối')+' · Văn phòng agent';
-  return;
- }finally{polling=false}
- c.textContent='CẬP NHẬT '+hms(lastOk);c.className='badge';c.title='';
- document.body.classList.remove('stale');
- // vẽ ngoài try: lỗi của trang hiện ra console với đủ vết, không bị báo nhầm thành "MẤT KẾT NỐI"
- render();
+ try{const r=await fetch('/api/state',{cache:'no-store'}),st=await r.json();
+  // monitor vừa được nạp bản mới (giao diện khác bản đang mở): tải lại trang để dùng giao diện mới
+  if(st.v){if(!PAGE_V0)PAGE_V0=st.v;else if(st.v!==PAGE_V0){saveScroll();location.reload();return}}
+  S=st;const c=$('#bConn');c.textContent='CẬP NHẬT '+new Date().toLocaleTimeString();c.className='badge';keepScroll(render);if(SCROLL_BACK)scrollBackOnce()}
+ catch(e){const c=$('#bConn');c.textContent='MẤT KẾT NỐI';c.className='badge off'}
 }
 poll();setInterval(poll,3000);
+// Đổi cỡ cửa sổ: xếp lại văn phòng (số bàn mỗi hàng, có hay không cột phòng chờ)
+let resizeT=0;window.addEventListener('resize',()=>{clearTimeout(resizeT);resizeT=setTimeout(()=>{if(S)keepScroll(build)},200)});
+// Nút ❔ CHÚ THÍCH trên đầu trang: mở, đóng bảng chú thích (nút Đóng hay phím Esc cũng đóng)
+function setHelp(open){$('#help').hidden=!open;$('#bHelp').setAttribute('aria-expanded',String(open));if(open)legend(LEGEND_OVER||'')}
+$('#bHelp').addEventListener('click',()=>setHelp($('#help').hidden));$('#helpClose').addEventListener('click',()=>setHelp(false));
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('#help').hidden)setHelp(false)});
 </script></body></html>`;
+// Phiên bản giao diện: monitor.js đổi (watch.sh nạp lại bản mới) thì tab đang mở thấy v khác và tự tải lại trang
+const PAGE_V = crypto.createHash('sha1').update(PAGE).digest('hex').slice(0, 12);
