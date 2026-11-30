@@ -25,7 +25,7 @@ Máy chủ đọc lại các file mỗi lần phục vụ: sửa xong chỉ cầ
 
 ## 2. Lưới điểm ảnh
 
-- Cảnh SVG rộng `W = 720` đơn vị. **Một điểm ảnh nghệ thuật `PX = 2` đơn vị** (khoảng 3 điểm ảnh màn hình ở cửa sổ 1200px).
+- Cảnh SVG rộng tối thiểu `W_MIN = 720` đơn vị; `W` đổi theo bề rộng cửa sổ (`sceneLayout` trong `03-office.js`, bội số 4): màn rộng thì dãy bàn dài ra, có phòng chờ cột trái, chứ không phóng to. Đồ bên phải (lịch, áp phích, cây, bàn của bạn) dời theo `W - W_MIN`; toạ độ phụ thuộc bề rộng là `let` và được gán lại trong `sceneLayout`, đừng tính chúng một lần lúc nạp. **Một điểm ảnh nghệ thuật `PX = 2` đơn vị** (khoảng 3 điểm ảnh màn hình ở cửa sổ 1200px).
 - Mọi **toạ độ và kích thước của hình nghệ thuật** là bội số của `PX` (dùng `px(v)` để làm tròn). Chi tiết nhỏ nhất là 1 `PX` (một ô vuông 2×2 đơn vị), không có gì mảnh hơn.
 - Bố cục (vị trí dãy bàn, nhãn, vùng bấm) giữ nguyên đơn vị cũ; chỉ phần **vẽ** theo lưới.
 - Mọi SVG cảnh có `shape-rendering="crispEdges"` (đặt trong CSS): không khử răng cưa, cạnh sắc như điểm ảnh.
