@@ -994,3 +994,44 @@ test('agent.js nhà chung: file chờ không ghi repo: không kéo việc của 
   assert.equal(a2.sessionId, a1.sessionId);
   assert.doesNotMatch(readCalls(callLog)[1].prompt, /T-02/, 'việc không ghi repo: để lượt sau');
 });
+
+// ---------- Hồi quy sau review vòng 5 ----------
+
+test('chuyển sang nhà chung: phiên dở đang sửa lỗi (nhãn B-) gắn đúng repo của việc mà lỗi trỏ tới', t => {
+  const { wf, home, env } = createHome(t);
+  const sid = '55555555-5555-5555-5555-555555555555';
+  fs.mkdirSync(path.join(wf, '.run', 'sessions'), { recursive: true });
+  fs.writeFileSync(path.join(wf, '.run', 'sessions', 'coder-01.json'), JSON.stringify({ id: 'coder-01', tool: 'claude', sessionId: sid, lastTask: 'F-001 B-01' }));
+  writeFeature(wf, {
+    'F-001-a/tasks/T-02.md': '---\nid: T-02\ntitle: x\nstatus: reopened\nto: none\nassignee: coder-01\ntester: tester-01\nrepo: worker\n---\n',
+    'F-001-a/bugs/B-01.md': '---\nid: B-01\ntitle: loi\ntask: T-02\nfrom: tester-01\nto: none\nstatus: open\nkind: bug\n---\n',
+  });
+  const a = JSON.parse(run('sh', [path.join(wf, 'agent.sh'), 'run', 'coder-01', '--msg', 'x', '--repo', 'api', '--json'], { cwd: home, env }).stdout);
+  assert.equal(a.mode, 'new', 'api không lấy phiên đang sửa lỗi của worker');
+  const w = JSON.parse(run('sh', [path.join(wf, 'agent.sh'), 'run', 'coder-01', '--msg', 'y', '--repo', 'worker', '--json'], { cwd: home, env }).stdout);
+  assert.equal(w.sessionId, sid);
+});
+
+test('repo con (UNIT_REPO) có hook gộp tay bản cũ: --check báo kèm dòng cần điền, thêm dòng mà chưa gộp lại thì vẫn báo cũ', t => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'ag-proto-merge-'));
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const root = path.join(base, 'docs');
+  makeRepo(root);
+  assert.equal(run('sh', [path.join(KIT_DIR, 'install-kit.sh'), root]).status, 0);
+  const sub = path.join(root, 'api');
+  makeRepo(sub);
+  fs.writeFileSync(path.join(root, 'workflow', 'stack', 'api.sh'), 'UNIT_REPO=api\nstack_test() { :; }\n');
+  assert.equal(run('sh', [path.join(root, 'workflow', 'hooks', 'install.sh')], { cwd: root }).status, 0);
+  const hook = path.join(sub, '.git', 'hooks', 'pre-push');
+  // Hook gộp tay từ bản kit cũ (phiên bản 2, chưa có dòng _wf_conf_path) + phần của team
+  const old = fs.readFileSync(hook, 'utf8').replace(/version \d+/, 'version 2').replace(/^_wf_conf_path=.*\n/m, '') + 'echo team\n';
+  fs.writeFileSync(hook, old);
+  const check = run('sh', [path.join(root, 'workflow', 'hooks', 'install.sh'), '--check'], { cwd: root });
+  assert.notEqual(check.status, 0);
+  assert.match(check.stdout, /_wf_conf_path='.*project\.conf'/, 'chỉ đúng dòng cần điền');
+  // Chỉ thêm dòng mà không gộp lại logic mới: vẫn là bản cũ
+  fs.writeFileSync(hook, old.replace("_wf_repo=''\n", `_wf_repo=''\n_wf_conf_path='${path.join(root, 'workflow', 'project.conf')}'\n`));
+  const check2 = run('sh', [path.join(root, 'workflow', 'hooks', 'install.sh'), '--check'], { cwd: root });
+  assert.notEqual(check2.status, 0, 'phần kit bản cũ không đọc dòng đó: không được báo đạt');
+  assert.match(check2.stdout, /bản cũ/);
+});

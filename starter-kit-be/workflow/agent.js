@@ -1038,14 +1038,16 @@ function legacySessionOf(state) {
   return state.byRepo ? null : (state.sessionId || null);
 }
 
-// repoOfLastTask("F-001 T-02, …"): repo của việc đầu tiên trong nhãn lastTask, '' nếu không tìm được
+// repoOfLastTask("F-001 T-02, …"): repo của file đầu tiên trong nhãn lastTask (việc T-, lỗi B-, câu hỏi D-; lỗi và
+// câu hỏi lấy repo của việc ở dòng task:), '' nếu không tìm được
+const LABEL_DIRS = { T: 'tasks', B: 'bugs', D: 'questions' };
 function repoOfLastTask(lastTask) {
-  const m = String(lastTask || '').match(/(F-\d+)\s+(T-[\w-]+)/);
+  const m = String(lastTask || '').match(/(F-\d+)\s+([TBD])(-[\w-]+)/);
   if (!m) return '';
   let dirs = [];
   try { dirs = fs.readdirSync(WORKFLOW_DIR).filter(n => n === m[1] || n.startsWith(`${m[1]}-`)); } catch { return ''; }
   for (const d of dirs) {
-    const rel = path.join(d, 'tasks', `${m[2]}.md`);
+    const rel = path.join(d, LABEL_DIRS[m[2]], `${m[2]}${m[3]}.md`);
     if (fs.existsSync(path.join(WORKFLOW_DIR, rel))) return repoOfFile(rel);
   }
   return '';

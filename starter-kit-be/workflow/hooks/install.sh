@@ -50,6 +50,11 @@ pure() {
 
 # merge_hint <nhà chung> <tên repo>: hai dòng Đại ca điền vào hook đã gộp tay (nhà chung)
 merge_hint() {
+  if [ -n "$sub_conf" ]; then
+    echo "Repo con (UNIT_REPO): gộp lại phần của kit từ bản mới của $src, rồi sửa dòng thành:"
+    echo "  _wf_conf_path='$sub_conf'"
+    return 0
+  fi
   [ -n "$1" ] || return 0
   echo "Nhà chung: trong phần của kit ở hook đó, sửa hai dòng thành:"
   echo "  _wf_home='$1'"
@@ -108,7 +113,7 @@ install_repo() {
     elif current "$_ir_dst" "$2" "$3"; then
       echo "Hook chặn push ở $1 là bản cũ. Chủ dự án chạy lại: sh workflow/hooks/install.sh"
     elif installed "$_ir_dst" && ! pure "$_ir_dst"; then
-      echo "Hook chặn push ở $1 (gộp tay với hook của team) chưa trỏ đúng nhà chung."
+      echo "Hook chặn push ở $1 (gộp tay với hook của team) chưa đúng cấu hình của kit."
       merge_hint "$2" "$3"
     elif installed "$_ir_dst"; then
       echo "Hook chặn push ở $1 trỏ nhà chung cũ. Chủ dự án chạy lại: sh workflow/hooks/install.sh"

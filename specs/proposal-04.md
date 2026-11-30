@@ -165,12 +165,14 @@ Mỗi vòng: các agent review theo nhiều góc (bảo mật, shell và tính c
 | 1 | 7 / 12 | `run.sh` chạy được trên repo gốc của Đại ca; session repo B dính session repo A khi CLI lỗi; bot nhận lệnh từ cả nhóm chat; dời nhà chung thì hook lặng lẽ bỏ lớp chặn MR |
 | 2 | 12 / 22 | Bot tự bật với cấu hình cũ, đọc `.env` gốc (token bot của sản phẩm), nhiều dự án chung một bot thì lệnh chạy nhầm dự án; hook husky không chạy trong worktree; hook gộp tay bị ghi đè |
 | 3 | 9 / 14 | Worktree mới của repo husky vẫn chưa chặn được push; hook trong `.githooks` của team hiện thành file lạ; symlink, CRLF, `--repo api/`; việc ở hai repo cùng lúc nạp nhầm phiên; bố cục bản thử (`UNIT_REPO` không có `repos.conf`) để repo con không có hook |
+| 5 | 2 / 2 | Phiên dở đang sửa lỗi hay trả lời câu hỏi (nhãn `B-`, `D-`) không suy ra được repo; hook gộp tay trong repo con: không có hướng dẫn, và hook bản cũ chỉ thêm một dòng vẫn được báo đạt (nâng hook lên phiên bản 3) |
+| 4 | 4 / 4 | Repo con ở bố cục bản thử không đọc `DELIVERY=mr` của repo gốc; khi chuyển sang nhà chung, lượt chỉ có lời nhắn làm mất phiên dở, phiên dở gắn nhầm repo; file thiếu `repo:` kéo việc của repo thật sang ô phiên `*` |
 
 Bị bác (có lý do, giữ nguyên): giả danh Đại ca qua `--from` (agent vốn cùng mức tin cậy, không push được), `CHAT_CMD` cho agent manual không phải Master, thứ tự nạp file unit, `watch.sh` tìm gốc theo thư mục hiện tại.
 
 Giới hạn còn lại (đã ghi ở README): worktree repo husky chưa chạy `run.sh` lần nào thì chỉ còn quyền của Claude Code chặn push; `watch.sh` phải chạy từ thư mục nhà chung.
 
-Kiểm cuối: `node --test starter-kit-be/test/` **53/53**. Diễn tập chuyển bản thử trên bản sao (hai repo clone `--shared`, `workflow/` chép bỏ `.env`): `update-kit` → `hooks/install.sh` → `watch.sh --lint` sạch → `run.sh doctor` trên worktree đạt, trên repo gốc bị từ chối → session cũ của agent còn nguyên.
+Kiểm cuối: `node --test starter-kit-be/test/` **58/58**. Diễn tập chuyển bản thử trên bản sao (hai repo clone `--shared`, `workflow/` chép bỏ `.env`): `update-kit` → `hooks/install.sh` → `watch.sh --lint` sạch → `run.sh doctor` trên worktree đạt, trên repo gốc bị từ chối → session cũ của agent còn nguyên.
 
 ### Chuyển `~/Documents` (Đại ca tự chạy, đụng repo thật)
 
