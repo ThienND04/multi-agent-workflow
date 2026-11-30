@@ -110,6 +110,7 @@ install_repo() {
     if current "$_ir_dst" "$2" "$3" && up_to_date "$_ir_dst"; then echo "Hook chặn push: đã cài ($_ir_dst)."; return 0; fi
     if current "$_ir_dst" "$2" "$3" && ! pure "$_ir_dst"; then
       remerge_hint "$_ir_dst"
+      merge_hint "$2" "$3"
     elif current "$_ir_dst" "$2" "$3"; then
       echo "Hook chặn push ở $1 là bản cũ. Chủ dự án chạy lại: sh workflow/hooks/install.sh"
     elif installed "$_ir_dst" && ! pure "$_ir_dst"; then
@@ -127,6 +128,7 @@ install_repo() {
     if current "$_ir_dst" "$2" "$3"; then
       up_to_date "$_ir_dst" && return 0
       remerge_hint "$_ir_dst"
+      merge_hint "$2" "$3"
       return 1
     fi
     echo "$1: hook pre-push ($_ir_dst) đã gộp tay với hook của team, không ghi đè."
