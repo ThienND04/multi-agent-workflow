@@ -156,4 +156,26 @@ Thêm ngoài đề xuất:
 
 Kiểm: `node --test starter-kit-be/test/` 34/34 (10 test mới ở `test/home.test.js`: cài `--home`, `run.sh` đúng/sai repo, hook từng repo kể cả husky và push thật vào remote trần, `update-kit` không làm mất đa repo, lint, session theo repo, Master qua `CHAT_CMD`, `MAX_RUNNING`, monitor, bot Telegram với máy chủ Telegram giả). Thử thật: `watch.sh` chạy liên tục tự bật bot, Master trả lời qua Telegram, `watch.sh --stop` tắt cả bot, log không lộ token. Monitor xem thử chụp ảnh kiểm giao diện lọc.
 
-Chưa làm: chuyển bản thử `~/Documents` sang bản mới (đụng repo thật của công ty: Đại ca tự chạy, các bước ở README.md của kit, mục "Nhà chung nhiều repo").
+### Ba vòng review sau khi làm (30/11/2026)
+
+Mỗi vòng: các agent review theo nhiều góc (bảo mật, shell và tính chạy được trên máy khác, logic trạng thái, tài liệu so với code), mỗi phát hiện qua hai agent khác cố bác bỏ; chỉ sửa cái được xác nhận. Mỗi lỗi sửa đều có test hồi quy, đã kiểm test đỏ trên code cũ.
+
+| Vòng | Xác nhận / phát hiện | Lỗi đáng kể đã sửa |
+|---|---|---|
+| 1 | 7 / 12 | `run.sh` chạy được trên repo gốc của Đại ca; session repo B dính session repo A khi CLI lỗi; bot nhận lệnh từ cả nhóm chat; dời nhà chung thì hook lặng lẽ bỏ lớp chặn MR |
+| 2 | 12 / 22 | Bot tự bật với cấu hình cũ, đọc `.env` gốc (token bot của sản phẩm), nhiều dự án chung một bot thì lệnh chạy nhầm dự án; hook husky không chạy trong worktree; hook gộp tay bị ghi đè |
+| 3 | 9 / 14 | Worktree mới của repo husky vẫn chưa chặn được push; hook trong `.githooks` của team hiện thành file lạ; symlink, CRLF, `--repo api/`; việc ở hai repo cùng lúc nạp nhầm phiên; bố cục bản thử (`UNIT_REPO` không có `repos.conf`) để repo con không có hook |
+
+Bị bác (có lý do, giữ nguyên): giả danh Đại ca qua `--from` (agent vốn cùng mức tin cậy, không push được), `CHAT_CMD` cho agent manual không phải Master, thứ tự nạp file unit, `watch.sh` tìm gốc theo thư mục hiện tại.
+
+Giới hạn còn lại (đã ghi ở README): worktree repo husky chưa chạy `run.sh` lần nào thì chỉ còn quyền của Claude Code chặn push; `watch.sh` phải chạy từ thư mục nhà chung.
+
+Kiểm cuối: `node --test starter-kit-be/test/` **53/53**. Diễn tập chuyển bản thử trên bản sao (hai repo clone `--shared`, `workflow/` chép bỏ `.env`): `update-kit` → `hooks/install.sh` → `watch.sh --lint` sạch → `run.sh doctor` trên worktree đạt, trên repo gốc bị từ chối → session cũ của agent còn nguyên.
+
+### Chuyển `~/Documents` (Đại ca tự chạy, đụng repo thật)
+
+1. Tạo `~/Documents/workflow/repos.conf`, mỗi repo con đang dùng một dòng (ví dụ `<repo> develop merge feature/`; team không cho gộp thẳng thì `mr`).
+2. Tạo `~/Documents/workflow/streams/<luồng>.conf` cho nhánh đang làm (ví dụ hai repo cùng `fix/...`).
+3. `sh <kit>/update-kit.sh ~/Documents`, rồi trong `~/Documents`: `sh workflow/hooks/install.sh` và `sh workflow/watch.sh --lint`.
+4. Chat Telegram (tuỳ chọn): thêm `TELEGRAM_CHAT=1` vào `workflow/.env`, chạy `sh workflow/watch.sh`.
+5. Thư mục `~/Documents` không còn cần là repo git (nhà chung nhận ra nhờ `repos.conf`); giữ hay xoá `.git` rỗng ở đó đều được.
