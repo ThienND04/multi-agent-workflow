@@ -229,6 +229,11 @@ const HATS={
  bucket:{up:1,f:['........JJoooooG........','.......JooooooooG.......','.......JooooooooG.......','.......JooooooooG.......',
   '......GGGGGGGGGGGG......','....JJoooooooooooooG....','...GGG............GGG...'],
   no:HAT_NO_TALL},
+ // mũ Noel: chóp đỏ nghiêng sang phải, quả bông trắng trên đỉnh, viền lông trắng (X: bóng) rộng hơn đầu 1 ô mỗi bên.
+ // seasonal: không nằm trong kho mũ ngẫu nhiên của look(); chỉ đội ngày Noel (santaHatOn, headFront qua hatOf)
+ santa:{seasonal:true,up:3,f:[at(12,'xxx'),at(11,'xxxxX'),at(11,'RRRRT'),at(9,'RRRRRRRRT'),at(7,'RRRRRRRRRRRT'),
+  at(6,'RRRRRRRRRRRRRT'),at(6,'RRRRRRRRRRRRRT'),at(4,'xxxxxxxxxxxxxxxx'),at(4,'xXxxXxxXxxXxxXxx')],
+  no:HAT_NO_TALL},
 };
 // kính gọng tròn: góc khuyết cho mềm mặt, cầu kính nối hai mắt kính ở hàng 8
 const ACC_GLASSES=['','','','','','','',ctr('.gg....gg.'),ctr('g..gggg..g'),ctr('g..g..g..g'),ctr('.gg....gg.')];

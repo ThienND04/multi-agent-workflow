@@ -240,6 +240,7 @@ function dogPlay(d,k){
  if(d.mode==='bring'){if(!d.path.length||move(d,k))fetchDrop(d);return true}
  if(d.mode==='present'){if((d.wait-=k)<=0){d.mode='roam';d.wait=DOG_AFTER_PLAY}return true}
  if(d.mode==='visit'){dogVisit(d,k);return true}
+ if(d.mode==='toeat'||d.mode==='eat')return toyDogEat(d,k); // bát ăn (07-toys.js)
  return false}
 // Về tới thảm đỏ dưới bàn bạn: nhả bóng trước mặt, ngồi vẫy đuôi đòi ném tiếp
 function fetchDrop(d){

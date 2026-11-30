@@ -67,7 +67,7 @@ const edgeC=(col,ch)=>col[0]==='#'?mixC(shiftC(col,-EDGE_SHADE,EDGE_TURN),INK,SO
 // Ngoại hình cố định theo ID: nam/nữ, dáng, kiểu tóc, màu tóc, da, quần hay váy, giày, mũ, râu, phụ kiện, lông mày, nét miệng
 function look(id){
  const h=k=>mixH((hashN(id)+Math.imul(k,0x9e3779b9))>>>0),fem=h(1)%2===0,style=pick(fem?HAIR_F:HAIR_M,h(2));
- const build=pick(fem?BUILD_POOL_F:BUILD_POOL,h(15)),grey=BUILDS[build].grey,hats=Object.keys(HATS).filter(k=>!(HATS[k].no||[]).includes(style));
+ const build=pick(fem?BUILD_POOL_F:BUILD_POOL,h(15)),grey=BUILDS[build].grey,hats=Object.keys(HATS).filter(k=>!HATS[k].seasonal&&!(HATS[k].no||[]).includes(style));
  return{key:id,fem,style,build,hair:grey?pick(GREY_HAIR,h(3)):pick(HAIR,h(3)),skin:pick(SKIN,h(4)),pants:pick(PANTS,h(5)),
   shoe:pick(SHOES,h(6)),acc:pick(ACCENT,h(7)),second:pick(SECOND,h(16)),iris:pick(IRIS,h(19)),skirt:fem&&h(8)%5<2,glasses:h(9)%(grey?2:fem?6:4)===0,
   beard:fem||h(10)%BEARD_ODDS?'':pick(BEARD_POOL.filter(b=>grey||b!==ELDER_BEARD),h(17)),earring:fem&&h(11)%5<2,clip:fem&&!BIG_HAIR.includes(style)&&h(12)%4===0,
@@ -293,7 +293,17 @@ const fpart=(g,dr,cls,tf,dc,opt)=>Object.assign({g,dr,cls,tf,dc},opt);
 // Mũ (HATS[k].up) hay tóc (HAIR_UP[kiểu]) có thể nhô cao hơn đỉnh đầu: lưới của chúng viết từ hàng -up, cả lớp đầu dời
 // lên up hàng (up là phần nhô cao nhất của hai thứ; tóc nhô thấp hơn mũ thì dời thêm cho khớp)
 const hairUp=style=>HAIR_UP[style]||0;
-const hatOf=L=>{const hat=HATS[L.hat],hu=hairUp(L.style);return{hat,up:Math.max((hat&&hat.up)||0,hu),hu}};
+const hatOf=L=>{const hat=HATS[santaFor(L)?'santa':L.hat],hu=hairUp(L.style);return{hat,up:Math.max((hat&&hat.up)||0,hu),hu}};
+// Mũ Noel: từ ngày SANTA_FROM_DAY của tháng 12 (hay ?mua=noel để xem thử) mọi người đội, thay mũ riêng của họ; kiểu tóc cao
+// không đội được (HATS.santa.no) thì thôi; người có noSanta (tên trộm) không đội. Quản đốc có đầu riêng, không qua hatOf.
+// Ngày tính lại khi đổi ngày (trang mở qua đêm), không mỗi lần vẽ
+const SANTA_FROM_DAY=20;
+const santaHatOn=(d,force)=>seasonOf(d,force)==='noel'&&(force==='noel'||d.getDate()>=SANTA_FROM_DAY);
+let SANTA_DAY='',SANTA_ON=false;
+function santaNow(){const d=new Date(),k=d.getFullYear()+'-'+d.getMonth()+'-'+d.getDate();
+ if(k!==SANTA_DAY){SANTA_DAY=k;SANTA_ON=santaHatOn(d,FORCE_SEASON)}
+ return SANTA_ON}
+const santaFor=L=>!L.noSanta&&santaNow()&&!(HATS.santa.no||[]).includes(L.style);
 const liftGrid=(g,up)=>up?[...rep(up,''),...g]:g;
 // Đầu nhìn thẳng: da, mặt, râu, tóc, phụ kiện (kính sau tóc, mũ, tai nghe sau cùng); mắt là lớp riêng (chớp mắt)
 function headFront(L,role,dy){
@@ -330,7 +340,7 @@ function memoSprite(key,make){
 }
 // Đặt hình (gốc lưới) vào cảnh: lớp CSS hoạt hình nằm bên trong, không đụng transform này
 const figAt=(cx,y,inner)=>'<g transform="translate('+(px(cx)-FIG_HALF*FIG_PX)+' '+px(y)+')">'+inner+'</g>';
-const memoKey=(L,role,color,what)=>(L.key||JSON.stringify(L))+'|'+role+'|'+color+'|'+what;
+const memoKey=(L,role,color,what)=>(L.key||JSON.stringify(L))+'|'+role+'|'+color+'|'+what+(santaFor(L)?'|santa':'');
 // Chuẩn bị chung: ngoại hình đủ trường, trang phục, khung dáng người (short: áo ngắn tay), bảng màu
 function figSetup(L0,role,color){const L=fullLook(L0),o=outfitOf(role,color,L),f=frameOf(L);f.short=o.def.sleeve==='short';
  return{L,o,f,pal:pplPal(L,o)}}

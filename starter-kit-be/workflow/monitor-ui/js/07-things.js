@@ -5,7 +5,8 @@
   clk(act,key,x,y,w,h,label,inner)  một đồ vật bấm được: act 'clock' | 'board', key (dir của tính năng, '' nếu không cần),
                                     vùng bấm (x,y,w,h), nhãn cho trình đọc màn hình và rê chuột, inner: hình vẽ kèm (nếu có)
   findObj(root,act,key)             tìm lại đồ vật sau khi vẽ lại (build() trả tiêu điểm bàn phím)
-  objAct(act,key)                   việc khi bấm: đồng hồ nói watch.sh quét lúc nào, bảng trắng mở file của tính năng
+  objAct(act,key)                   việc khi bấm: đồng hồ nói watch.sh quét lúc nào, bảng trắng mở file của tính năng; các đồ vật
+                                    bấm cho vui (07-widgets.js, 07-toys.js) đăng ký việc của mình vào THING_ACTS[act]
   openFeature(dir)                  mở danh sách file của tính năng dir ở khu "File của từng tính năng", cuộn tới và nháy
                                     sáng; phát sự kiện 'monitor:open-feature' ({detail:{dir}}) trên document trước, cho phần
                                     nào muốn tự xử lý (khu đó do 08-panels.js dựng) */
@@ -23,9 +24,12 @@ function clockText(w,now){
  if(w.state==='running'){const sec=Math.max(0,Math.round((now-(w.at||now))/1000));return 'watch.sh quét '+(sec<60?sec+' giây':Math.round(sec/60)+' phút')+' trước'}
  if(w.state==='dead'||w.state==='stopped')return 'watch.sh dừng từ '+whenOf(w.at);
  return 'watch.sh chưa chạy'}
+// Đồ vật bấm cho vui (07-widgets.js, 07-toys.js) tự đăng ký việc của mình vào đây: act → hàm(key)
+const THING_ACTS={};
 function objAct(act,key){
  if(act==='clock')thingSay(CLOCK_X,CLOCK_Y-CLOCK_R,clockText((S&&S.watch)||{state:'never'},Date.now()));
  else if(act==='board')openFeature(key);
+ else if(THING_ACTS[act])THING_ACTS[act](key);
 }
 const FLASH_MS=1600; // khung file vừa mở nháy sáng ngần này (CSS details.flash)
 function openFeature(dir){

@@ -400,7 +400,8 @@ function build(){
   +right(noel?fairyLights(514,646,11,3,blink):bunting(514,646,11,3));
  s+=bookshelf(10,28,48,84)+cooler(66)+pantry(102)+sconce(134,30)+windowPane(152,18,80,46,noel,blink)+clock(CLOCK_X,CLOCK_Y,watch==='running')+door(DOOR_X,need>0)
   +P('M'+(HOLE_X-5)+' 117.5 l0 -4 q5 -7 10 0 l0 4z','#2b1d16')+whiteboard()+wallFill(WALL_FILL_X0,WALL_FILL_X0+DX,noel,blink)
-  +right(calendar(520,20)+poster(560,16)+sconce(604,30)+(noel?pineTree(616,FLOOR_Y,blink):tet?blossomTree(616,FLOOR_Y,'dao'):plantBig(616,FLOOR_Y)));
+  // wgPlant: bọc chậu cây để bấm thì lắc, nở hoa (07-widgets.js); nằm trong right() nên toạ độ hoa vẫn theo cảnh gốc 720
+  +right(calendar(520,20)+poster(560,16)+sconce(604,30)+wgPlant(noel?pineTree(616,FLOOR_Y,blink):tet?blossomTree(616,FLOOR_Y,'dao'):plantBig(616,FLOOR_Y),616,FLOOR_Y));
  // vẽ sau cửa sổ: băng rôn che mép rèm, không bị rèm che chữ
  if(tet)s+=tetBanner(142,238,8)+lantern(244,12)+lantern(358,12)+right(lantern(554,12));
  // phòng chờ cột trái: thảm và một sofa mỗi hàng (kể cả hàng trống: chỗ cho người rảnh sau này)
