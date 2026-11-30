@@ -19,13 +19,14 @@ Lấy cảm hứng từ **thể loại**, không chép game nào: không dùng n
 | `workflow/monitor-ui/js/03-office.js` | Dựng văn phòng: dãy bàn, tiêu đề khối, bảng trắng |
 | `workflow/monitor-ui/js/04-pets.js`, `07-play.js` | Chó, mèo, chuột, bóng, máy bay giấy |
 | `workflow/monitor-ui/js/05-fun.js`, `06-foreman.js` | Hoạt hình vui, quản đốc |
+| `workflow/monitor-ui/js/07-widgets.js`, `07-toys.js` | Đồ vật bấm cho vui (cửa sổ đổi trời, đèn tường, chậu cây, poster tên lửa, máy cà phê, máy bán nước), bát ăn, phô mai, cuộn len, tên trộm thò đầu. Vùng bấm dựng bằng `clk()` (07-things.js) ở lớp cuối của `#office` sau mỗi lần vẽ (`funAddon.build`), đăng ký việc vào `THING_ACTS`; vị trí chép từ nơi vẽ đồ vật nên đổi bố cục thì sửa bảng `WG_AT`, `TOY_*` |
 | `workflow/monitor.js` | Máy chủ. **Không** đặt CSS hay mã vẽ ở đây |
 
 Máy chủ đọc lại các file mỗi lần phục vụ: sửa xong chỉ cần tải lại trang, không khởi động lại monitor.
 
 ## 2. Lưới điểm ảnh
 
-- Cảnh SVG rộng `W = 720` đơn vị. **Một điểm ảnh nghệ thuật `PX = 2` đơn vị** (khoảng 3 điểm ảnh màn hình ở cửa sổ 1200px).
+- Cảnh SVG rộng tối thiểu `W_MIN = 720` đơn vị; `W` đổi theo bề rộng cửa sổ (`sceneLayout` trong `03-office.js`, bội số 4): màn rộng thì dãy bàn dài ra, có phòng chờ cột trái, chứ không phóng to. Đồ bên phải (lịch, áp phích, cây, bàn của bạn) dời theo `W - W_MIN`; toạ độ phụ thuộc bề rộng là `let` và được gán lại trong `sceneLayout`, đừng tính chúng một lần lúc nạp. **Một điểm ảnh nghệ thuật `PX = 2` đơn vị** (khoảng 3 điểm ảnh màn hình ở cửa sổ 1200px).
 - Mọi **toạ độ và kích thước của hình nghệ thuật** là bội số của `PX` (dùng `px(v)` để làm tròn). Chi tiết nhỏ nhất là 1 `PX` (một ô vuông 2×2 đơn vị), không có gì mảnh hơn.
 - Bố cục (vị trí dãy bàn, nhãn, vùng bấm) giữ nguyên đơn vị cũ; chỉ phần **vẽ** theo lưới.
 - Mọi SVG cảnh có `shape-rendering="crispEdges"` (đặt trong CSS): không khử răng cưa, cạnh sắc như điểm ảnh.
@@ -153,27 +154,29 @@ Phong cách mục tiêu: người cân đối khoảng 2,7 đầu như dòng gam
 
 - **Ô của nhân vật nhỏ bằng nửa ô đồ đạc** (`FIG_PX = PX/2 = 1` đơn vị): cùng khuôn khổ cũ mà gấp đôi chi tiết. Đây là ngoại lệ có chủ ý của mục 2. Toạ độ ô vẫn nguyên, và vị trí đặt người được làm tròn theo `PX` (`figAt`).
 - Lưới cả người rộng **24 ô** (mọi lưới viết đủ 24 cột, dùng `ctr()` căn giữa, `at(pad, …)` đặt từ cột), giữa người ở mép trái cột 12. Hàng 0 là đỉnh đầu (`y`), đế giày ở hàng 37 (chạm `y+38`): khớp toạ độ cũ của `standFront`, `sitBack`, `standBack`. Bề ngang người khoảng 16-18 đơn vị, vừa khoảng cách `COOLER_STEP=28`.
-- Đầu 12×12 (sọ cột 6-17, hàng 2-13; tai cột 5 và 18, hàng 7-9; cằm thon dần hàng 10-13; cổ hàng 14). Mặt: lông mày hàng 7, mắt hàng 8-9 (lòng trắng phía ngoài, con ngươi phía trong; nữ thêm mi), mũi hàng 10, má hàng 11, miệng hàng 12.
-- Thân 10 ô (cột 7-16, hàng vai 15 hẹp 8 ô, eo hàng 22-24 hẹp 8 ô), hông và lưng quần hàng 25. Tay 3 ô ôm sát (cột 4-6, 17-19, hàng 16-24), bàn tay hàng 25-27. Chân 5 ô sát nhau (cột 7-11, 12-16, hàng 26-34), giày hàng 35-37 nhô ra ngoài 1 ô.
+- Đầu 12×12 (sọ cột 6-17, hàng 2-13; tai cột 5 và 18, hàng 7-9; má giữ rộng tới hàng 11 rồi cằm bo tròn hàng 12-13; cổ hàng 14 nằm trong bóng cằm `E`). Mặt (`faceOf`): lông mày hàng 7 (ba kiểu theo `look().brow`), mắt hàng 8-9 (nam 2×2: đốm sáng, tròng `A`, con ngươi; nữ 2×3 có mi), mũi hàng 10 (chỉ nam), má hàng 11 (người hay cười có thêm hai khoé miệng, `look().smile`), miệng hàng 12. Bóng mái tóc và vành mũ đổ lên trán (`castShade`).
+- Thân 10 ô (cột 7-16, hàng vai 15 hẹp 8 ô, eo hàng 22-24 hẹp 8 ô). Tay **2 ô** ôm sát (cột l-2..l-1 và r+1..r+2, hàng 16-27): vai tròn, ống tay, khuỷu (ô tối phía trong), cổ tay áo, bàn tay tròn có ngón cái chìa vào trong; áo `sleeve:'short'` để trần cẳng tay. Cột mép trái của thân dưới tay trái tối một bậc (`seamLeft`) để tay tách khỏi thân. Hông hàng 26-27 (đứng yên, liền hai chân), chân từ hàng 28: mỗi chân hẹp hơn nửa thân 1 ô, khe giữa 2 ô, gối một ô bóng, gấu quần (hay tất trắng khi mặc váy) `N`, giày 3 hàng (cổ giày, mũi nhô ra ngoài 1 ô có đốm bóng `B`, đế `O`).
 - Người ngồi quay lưng: thân rộng 12 ô (cột 6-17, hàng 14 trở xuống), hai tay vươn lên bàn phím (hàng 4-16), phần dưới khuất sau ghế. Giơ tay hỏi: tay phải thẳng từ hàng -8 xuống tận vai.
 - Quản đốc cao 40 (mũ kê-pi từ hàng -2): phải lọt dải sàn dưới tường và kênh giữa hai hàng khối.
 
 ### 11.2 Viền và tô bóng
 
-- **Viền tự sinh** (`spriteSvg`) ở ô trống kề cạnh (4 hướng), màu là **tông rất tối của chính vùng nó ôm** (trộn với `SELOUT`), không đen kịt. Không vẽ viền ngoài trong lưới; nét bên trong (lông mày, nếp áo) dùng tông tối của vùng.
-- Phần đứng yên không tính ô của phần cử động (tay, chân, cốc, giấy): dưới tay vẫn có viền thân, tay nhấc lên không hở viền. Phần cử động tính mọi phần đứng yên, nên lúc nghỉ không có nét giữa tay và thân (tách bằng tông: tay trái `dcC`, thân trái `d`, thân phải `C`, tay phải `cCC`). Hai chân là hai nhóm khác nhau nên giữa chúng có một nét.
+- **Tô bóng xoay sắc độ** (`shiftC` trong `pplPal`): bóng ngả về tím lam và đậm màu hơn, vùng sáng ngả về vàng, không chỉ tối đi hay trộn trắng (màu đục). Màu gần xám (áo trắng) lấy bóng tím nhạt. Đốm bóng giày trộn với trắng ngà (`SHOE_SHINE`), má hồng nhạt dần theo độ tối của da, nét sợi tóc bạc nhạt hơn (`LIGHT_HAIR`).
+- **Viền tự sinh** (`spriteSvg`) ở ô trống kề cạnh (4 hướng), màu là **tông tối, hơi lạnh của chính vùng nó ôm** (`pal.edge` = `edgeC`: bóng xoay sắc rồi trộn mực tím than `INK`; da viền mềm hơn vải và tóc). Bảng màu không có `edge` (thú cưng) thì trộn với `SELOUT`. Không vẽ viền ngoài trong lưới; nét bên trong (lông mày, nếp áo) dùng tông tối của vùng.
+- Tuỳ chọn phần (`fpart(..., opt)`): `join` (thẻ coi như liền: hông và áo ngắn liền hai chân, không nét ngang), `front` (vật trước người như cốc đang cầm: có viền riêng cả trên nền áo).
+- Phần đứng yên không tính ô của phần cử động (tay, chân, cốc, giấy): dưới tay vẫn có viền thân, tay nhấc lên không hở viền. Phần cử động tính mọi phần đứng yên, nên lúc nghỉ không có nét giữa tay và thân (tách bằng tông: tay trái `dc`, mép thân trái dưới tay tối `C`, thân phải `C`, tay phải `cC`). Hai chân là hai nhóm khác nhau nên giữa chúng có một nét.
 - Mỗi phần có lớp CSS cho hoạt hình (`armL`, `armR`, `legL`, `legR`, `eyes`, `sip`, `wave`): phần liền nhau cùng lớp gộp chung một `<g>`. Giữ nguyên các lớp này, `style.css` dựa vào chúng. `figAt` đặt người bằng `transform` ở `<g>` ngoài cùng; lớp hoạt hình nằm bên trong, nên transform của CSS không đè lên vị trí.
 
 ### 11.3 Chữ trong lưới
 
 | Chữ | Màu | Chữ | Màu |
 |---|---|---|---|
-| `s` `S` `v` | da, da tối, da sáng (đầu hói bóng) | `h` `H` `j` `K` | tóc, tóc tối, tóc sáng, rất tối (lông mày nam) |
-| `e` `w` | con ngươi, lòng trắng | `k` `m` `r` | má hồng, miệng, môi |
+| `s` `S` `v` `E` | da, da tối, da sáng (đầu hói bóng), bóng sâu (dưới cằm, cổ) | `h` `H` `j` `K` | tóc, tóc tối, tóc sáng, rất tối (lông mày nam) |
+| `e` `w` `A` | con ngươi, lòng trắng, tròng mắt | `k` `m` `r` | má hồng, miệng, môi |
 | `c` `C` `d` `D` | áo: màu tính năng, tối, sáng, rất tối | `i` `I` | áo trong (blouse Tester) |
 | `x` `X` | trắng, trắng tối | `t` `T` | cà vạt |
 | `p` `P` | quần, váy | `l` `L` | chân: màu quần, hay màu da khi mặc váy |
-| `b` `B` `O` | giày, giày sáng, đế | `q` `Q` | màu phụ kiện riêng (mũ len, dây buộc tóc, bút, bìa sách, sọc áo len) |
+| `b` `B` `O` `N` | giày, đốm bóng mũi giày, đế (theo đôi: `SOLES`), gấu quần hay tất trắng khi mặc váy | `q` `Q` | màu phụ kiện riêng (mũ len, dây buộc tóc, bút, bìa sách, sọc áo len) |
 | `g` | gọng kính | `y` `Y` `M` | chụp tai nghe, quai kim loại, dòng chữ trên giấy |
 | `a` `f` | vàng (khuyên tai, khoá thắt lưng), kẹp tóc | `Z` `u` | thắt lưng, kim loại sáng (nút, khoá, còi) |
 | `z` `n` `R` | nước, gỗ cán kính lúp, đỏ | `1` `2` `3` | mũ kê-pi quản đốc |
@@ -191,11 +194,12 @@ Màu da, tóc, quần, giày, phụ kiện nằm trong các mảng `SKIN`, `HAIR
 
 ### 11.5 Thêm kiểu mới
 
-- **Kiểu tóc**: thêm lưới vào `HAIR_FRONT` (24 cột, sọ ở cột 6-17 hàng 2-13, lông mày hàng 7, mắt hàng 8-9: tóc mái không xuống quá hàng 6), thêm tên vào `HAIR_M` hay `HAIR_F`. Tóc nhìn từ sau tự suy ra (`hairBack` tô kín sọ); kiểu có đuôi lệch một bên thì thêm đuôi ở gáy như `TAIL_BACK`, `BRAID_BACK`; tóc dài phủ lưng thì thêm vào `HAIR_CURTAIN`. Tóc cao (búi, xù) thêm vào `BIG_HAIR` để không đội mũ len.
+- **Kiểu tóc**: thêm lưới vào `HAIR_FRONT` (24 cột, sọ ở cột 6-17 hàng 2-13, lông mày hàng 7, mắt hàng 8-9: tóc mái không xuống quá hàng 6), thêm tên vào `HAIR_M` hay `HAIR_F`. Tóc nhìn từ sau tự suy ra (`hairBack` tô kín sọ); kiểu có đuôi lệch một bên thì thêm đuôi ở gáy như `TAIL_BACK`, `BRAID_BACK`; tóc dài phủ lưng thì thêm vào `HAIR_CURTAIN`. Tóc cao (búi, xù) thêm vào `BIG_HAIR` để không đội mũ len. Tóc nhô cao hơn hàng 0 (vuốt ngược) khai số hàng trong `HAIR_UP` và viết thêm từng ấy hàng ở đầu lưới; bộ máy dời cả đầu lên cho khớp (nhìn sau giữ nguyên các hàng nhô làm bóng khối tóc).
+- **Mũ**: `HATS[k]` có `f`, `b`, `no` và `up` (số hàng chóp nhô cao hơn hàng 0, lưới viết từ hàng `-up`): mũ có chóp mà không nhô thì đè bẹp lên sọ như cái nắp.
 - **Phụ kiện**: một lưới `ACC_*` 24 cột cùng hệ toạ độ cả người (hàng 0 là đỉnh đầu), thêm vào `headFront` (thứ tự: mặt, râu, tóc, khuyên, kẹp, kính, mũ, tai nghe).
 - **Kiểu áo**: thêm cả `TORSO_F` (nhìn thẳng) và `TORSO_B` (nhìn sau), viết ở bề rộng 12 (`T6`; hàng vai `T7` 10 ô): `narrow` tự thu còn 10, `torsoStand` thắt eo, `torsoSit` nới rộng cho lưng người ngồi. Áo dài không thắt eo thì thêm vào `STRAIGHT`.
 - **Đồ cầm tay**: lưới `PROP_*`, vẽ trước tay cầm nó (bàn tay đè lên đồ).
-- Đã thử và bỏ: người 14×19 ô cỡ `PX` (đầu khối vuông, thân hộp, chân cọc: không đủ điểm cho tỉ lệ người); thân 12 ô (cộng hai tay rộng hơn đầu, trông như cái hộp); viền đen kịt; quai tai nghe tối (như mũ bảo hiểm); búi đôi trên đỉnh (như tai gấu).
+- Đã thử và bỏ: người 14×19 ô cỡ `PX` (đầu khối vuông, thân hộp, chân cọc: không đủ điểm cho tỉ lệ người); thân 12 ô (cộng hai tay rộng hơn đầu, trông như cái hộp); viền đen kịt; quai tai nghe tối (như mũ bảo hiểm); búi đôi trên đỉnh (như tai gấu); tay 3 ô (người bè như cái hộp); hoạ tiết xen từng cột hay vặn từng hàng (nếp ly, vặn thừng: lấm tấm như bàn cờ khi thu thân); mép tóc lượn từng hàng (răng cưa, lượn theo nhịp 2 hàng); mào tóc phồng đều cả đỉnh (thành đầu quả trứng, phải lệch một bên); làm sáng màu sẫm theo HSL cho đốm bóng (nâu thành ô liu).
 
 ### 11.6 Bảng nhân vật
 

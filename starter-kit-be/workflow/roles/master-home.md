@@ -2,6 +2,8 @@
 
 Đọc sau `master.md` (lõi) khi có `workflow/repos.conf`. Cách hiểu chung cho mọi vai ở `AGENTS.md` mục 9 (đọc trước); file này là phần riêng của Master. `<nhà>` là thư mục chứa `workflow/`, `<repo>` là tên một repo trong `repos.conf`, repo nằm ở `<nhà>/<repo>`.
 
+**Repo gốc `<nhà>/<repo>` là của Đại ca:** hàng rào lệnh `workflow/hooks/guard.cjs` chặn `switch`, `checkout`, `restore`, `reset`, `rebase`, `merge`, `pull`, `stash`, `cherry-pick`, `revert`, `am`, `clean`, `commit`, `add`, `rm`, `mv` ở đó. Vẫn được: `switch`/`checkout` về nhánh chính hay nhánh làm việc của repo trong luồng, `merge --ff-only <một nhánh>` (giao hàng `merge`, mục 4), `stash list|show`, và lệnh không đổi chỗ làm việc (`status`, `log`, `diff`, `branch`, `worktree`, `fetch`). Gặp chặn thì làm trong worktree, đừng tìm cách khác.
+
 ## 1. Cấu hình
 
 - `workflow/repos.conf` (Đại ca điền, bạn chỉ đọc): mỗi repo một dòng `tên  nhánh-chính  giao-hàng  tiền-tố-nhánh`. Thiếu repo cần dùng thì nhờ Đại ca thêm dòng và chạy `sh workflow/hooks/install.sh` (cài hook chặn push vào repo mới).
@@ -43,7 +45,7 @@ Nhiều repo cùng stack: viết file unit đầu tiên cho kỹ, các repo sau 
 - việc sau của cùng repo: `merge --squash` thẳng trong worktree đó (không `worktree add` lại);
 - Đại ca thử việc trên chính worktree đó; "Chưa đạt": `git -C <worktree tích hợp> reset --hard <SHA trước khi gộp việc đó>` (không lùi quá các việc đã `done`);
 - gỡ worktree tích hợp khi giao hàng xong cả tính năng (mục "Dọn dấu vết").
-- Dọn dấu vết như `master-delivery.md`, với `git -C <nhà>/<repo>` cho từng repo, rồi `git -C <nhà>/<repo> worktree list` từng repo để chắc không sót.
+- Dọn dấu vết như `master-delivery.md` (gỡ worktree theo đúng thứ tự ở đó, không `rm -rf`), với `git -C <nhà>/<repo>` cho từng repo, rồi `git -C <nhà>/<repo> worktree list` từng repo để chắc không sót.
 
 ## 5. Làn trực tiếp
 

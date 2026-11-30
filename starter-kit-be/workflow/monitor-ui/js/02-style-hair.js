@@ -10,6 +10,8 @@
 const HAIR_M=['short','short','sidepart','spiky','buzz','curly','quiff','messy','topknot','shoulder','bun','bald','afro'];
 const HAIR_F=['long','long','wavy','bangs','bob','ponytail','bun','pigtails','braid','pixie','curly','afro','lowbun','messy'];
 const BIG_HAIR=['curly','bun','afro','topknot','quiff']; // tóc cao, phồng: không kẹp tóc, không đội mũ có chóp (mũ khai báo no:)
+// Kiểu tóc nhô cao hơn hàng 0 (số hàng): lưới HAIR_FRONT của kiểu đó viết thêm từng ấy hàng ở đầu, bộ máy dời cả đầu cho khớp
+const HAIR_UP={quiff:2};
 
 const HAIR_FRONT={
  // tóc ngắn chải lệch phải: ba lọn mái nhọn, khe K phía trên mỗi khe da
@@ -26,10 +28,11 @@ const HAIR_FRONT={
  // đầu đinh: ôm sát sọ, vài chấm H làm kết cấu tóc cắt ngắn, chân tóc thẳng ở hàng 5
  buzz:['','........hjjhhhhH........','.......hjhhhhHhhH.......','......hjhhHhhhhhhH......','......hhhhhhhhHhhH......',
   '......hHhhhhhhhhHH......','......H..........H......','......H..........H......'],
- // vuốt ngược: mái dựng cao lệch trái, nét H chéo lên phía sau theo chiều vuốt, mép trước bắt nắng (jj),
- // hai bên cắt ngắn tối (H), mặt dưới mái chìm trong bóng ngay trên trán
- quiff:['.......hjjjjhh..........','......hjjhhhhhhhH.......','......hjhhHhhhhhhH......','.....HhjhHhhhHhhhHH.....',
-  '.....HHjjhhhHhhhhHH.....','.....HH..KHHHK...HH.....','......H..........H......','......H..........H......'],
+ // vuốt ngược (HAIR_UP 2 hàng): mào tóc nhô cao lệch trái (phồng đều cả đỉnh thì thành đầu quả trứng), thấp dần sang phải;
+ // mặt trên mào bắt nắng (j), nét K chéo theo chiều vuốt; hai bên cắt ngắn tối (H)
+ quiff:['.......hjjjh............','......hjjjjhhhH.........','......hjhhhhhhhhhH......','.....hjhhKhhhhhhhHH.....',
+  '.....HhhKhhhHhhhhHH.....','.....HHjhhHhhhHhhHH.....','.....HHjjhhhHhhhhHH.....','.....HH..KHHHK...HH.....',
+  '......H..........H......','......H..........H......'],
  // rối bù: túm tóc lởm chởm trên đỉnh, các lọn tách bằng đường H chéo (không chấm K lẻ, nhìn như bụi), mái so le
  messy:['.......jh..jh..hH.......','......hjhhhjhhhhhhH.....','.....hjjhhHjjhhHhhHH....','....hhjhhHhjhhHhhhhHH...',
   '....hhhhHhhhhHhhhhHHH...','....hhhHhhhhHhhhHhhHH...','....hH.hhH.hhH..hhHH....','.....hH..........HhH....',
@@ -53,13 +56,14 @@ const HAIR_FRONT={
   '....hjKK........KKhH....','....hhKKK......KKKhH....','....hhHKKK....KKKHhH....','...hhjh..........hhhH...',
   '...hhjH..........HhhH...','...hhjH..........HhhH...','...hhjH..........HhhH...','...hhjH..........HhhH...',
   '...hHhH..........HhHH...','...H.H............H.H...'],
- // dài gợn sóng, rẽ ngôi lệch trái: hai mép lượn ra vào từng nhịp, vệt sáng nằm trên ngọn sóng
+ // dài gợn sóng, rẽ ngôi lệch trái: hai mép lượn ra vào theo nhịp 2 hàng (lượn từng hàng thành răng cưa), vệt sáng nằm
+ // trên ngọn sóng
  wavy:['.........hhhhhh.........','.......hhjjjhhhhh.......','......hjKhhhjjhhhH......','.....hjhKhhhhhjjhHH.....',
   '....hhjhKhhhhhhhjhHH....','....hjhh.HhhhhhhhhHH....','....hjhH....HhhhhhHH....','....hjh.........HhhhH...',
-  '...hjh............hjH...','...hhjh...........hhjH..','....hjH...........hjH...','...hjhK..........KhjH...',
+  '...hjh............hjH...','...hjh............hjH...','....hjH...........hjH...','...hjhK..........KhjH...',
   '..hjhKKK........KKhjhH..','...hjhKKK......KKKhjH...','....hjhHKK....KKHhjH....','....hjH..........Hjh....',
-  '...hjh............hjH...','...hhjh..........hhjH...','....hjH..........hjH....','...hjh............hjH...',
-  '...hhjH..........hhjH...','....H.H..........H.H....'],
+  '....hjh..........hjH....','...hjh............hjH...','...hjh............hjH...','....hjh..........hjH....',
+  '....hjH..........Hjh....','....H.H..........H.H....'],
  // mái bằng cắt ngang hàng 6 (nét H/K dọc báo sợi), hai lọn mai tới hàm, tóc dài phía sau thả xuống vai
  bangs:['.........hhhhhh.........','.......hhjjjhhhhh.......','......hjjjhhhhhhhH......','.....hjjhhhhhhhhhHH.....',
   '....hhjhhhhhhhhhhhHH....','....hjhhhHhhhhHhhhHH....','....hjHhKhhHhKhhHhHH....','....hjh..........hhH....',
@@ -121,13 +125,16 @@ const HAIR_BACK_TAIL={
   '...........hjH..........','...........H.H..........'],
 };
 const HAIR_BACK_OWN={
- bald:['','','','','','','',at(6,'h..........H'),at(6,'h..........H'),at(6,'h..........H'),ctr('h..........H'),ctr('hhhhhhhhhH'),ctr('hhhhhhhH')],
- long:['.........hhhhhh.........','.......hhjjjhhhhh.......','......hjjhhhhhhhhH......','.....hjjhhhhhhhhhHH.....',
-  '....hhjhhhhHhhhhhhHH....','....hjhhhhHhhhhHhhHH....','....hjhhhHhhhhhHhhhH....','....hjhhhHhhhhhhHhhH....',
-  '....hjhhhHhhhhhhHhhH....','....hjhhhhHhhhhhHhhH....','....hjhhhhHhhhhhHhhH....','....hjhhhhHhhhhhhHhH....',
-  '....hjhhhhHhhhhhhHhH....','....hjhhhhhHhhhhhHhH....','....hjhhhhhHhhhhhHhH....','...hhjhhhhhHhhhhhhHhH...',
-  '...hhjhhhhhHhhhhhhHhH...','...hhjhhhhHhhhhhhHhhH...','...hhjhhhhHhhhhhhHhhH...','...hhjhhhhHhhhhhhHhhH...',
-  '...hHhhhhHhhhhhhhHhHH...','...H.hH.hhH..HhH.Hh.H...'],
+ // hói nhìn sau: vệt bóng cong trên đỉnh như nhìn thẳng, vành tóc sau gáy
+ bald:['','',at(10,'vv'),at(9,'v'),at(8,'v'),'','',at(6,'h..........H'),at(6,'h..........H'),at(6,'h..........H'),ctr('h..........H'),ctr('hhhhhhhhhH'),ctr('hhhhhhhH')],
+ // tóc dài nhìn sau: vòng sáng ngang sau đỉnh (hàng 3-4), hai nét sợi thẳng chia mảng thành ba dải, mỗi nét chỉ lệch một
+ // bậc ở giữa lưng (đường gấp khúc từng hàng trông như vết nứt), ngọn tóc tỉa so le
+ long:['.........hhhhhh.........','.......hhjjjhhhhh.......','......hjjjjhhhhhhH......','.....hjjhjjjhhjjhHH.....',
+  '....hhjhhhjjjjhhhhHH....','....hjhhhhhhhhhhhhHH....','....hjhhhHhhhhhHhhHH....','....hjhhhHhhhhhHhhhH....',
+  '....hjhhhHhhhhhHhhhH....','....hjhhhHhhhhhHhhhH....','....hjhhhHhhhhhHhhhH....','....hjhhhHhhhhhhHhhH....',
+  '....hjhhhHhhhhhhHhhH....','....hjhhhHhhhhhhHhhH....','....hjhhhhHhhhhhHhhH....','...hhjhhhhHhhhhhHhhhH...',
+  '...hhjhhhhHhhhhhHhhhH...','...hhjhhhhHhhhhhHhhhH...','...hhjhhhhHhhhhhHhhhH...','...hhjhhhhHhhhhhHhhHH...',
+  '...hHhhhhhHhhhhhHhhHH...','....H.hH.hH..Hh.Hh.H....'],
  // xoăn, xù: phần mặt của hình nhìn thẳng thay bằng lọn xoăn; gáy lượn sóng cho thấy đuôi tóc xoăn
  curly:['........hjh.hjhh........','......hjjhhhjjhhhH......','.....hjjhHhhjhHhjhH.....','....hhjhHhjjhHhhjhHH....',
   '...hjjhHhhhhHhjjhHhHH...','...hhhHhjjhHhhhhHhHH....','...hhHhhjhHhhhHhhHhHH...','...hjhhHhhhhHhhhHhhHH...',
@@ -140,19 +147,27 @@ const HAIR_BACK_OWN={
  // búi thấp: tóc chải ngược chụm về búi tròn sau gáy, viền K tách búi khỏi lớp tóc phía sau, trâm q cài ngang
  lowbun:['.........hhhhhh.........','.......hhjjjhhhhh.......','......hjjhhhhhhhhH......','.....hjhhhHhhhHhhHH.....',
   '....hhjhhhHhhhHhhhHH....','....hjhhhhHhhHhhhhHH....','....hjhhhhhHHhhhhhHH....','....hhhhhhhHHhhhhhHH....',
-  '....hhhhKjjhhhHKhhhH....','....hhhKjhhhhhhHKhhH....','....hhhKhhhqqhhHKhhH....','.....hhKHhhhhhHHKhH.....',
-  '.......KHHHHHHHHK.......','.........KKKKKK.........'],
+  // búi thấp thòng xuống dưới gáy (hàng 12-16) cho lộ khối tròn ra ngoài mảng tóc, dây buộc q ngay trên búi
+  '....hjhhhhhHhhhhhhHH....','....hhhhhhHhhhhhhhHH....','.....hhhhHhhhhhhhHH.....','......hhhhqqqQhhhH......',
+  '........hjjhhhhH........','.......hjjhhhhhHH.......','.......hjhhhhhHHH.......','........hhhhhHHH........',
+  '.........HHHHH..........'],
 };
 const HAIR_CURTAIN=['long','bob','wavy','bangs','shoulder'];
-// Nhìn sau của các kiểu còn lại: suy ra từ nhìn thẳng (hairBack) nhưng khe K của mái và lòng tóc tối sau cổ chỉ có
-// khi nhìn từ trước, nên đổi về tóc thường; rồi đè nét sợi (H) cho mảng tóc sau gáy khỏi trơn lì.
-const BACK_WHORL=['','','',at(11,'HH'),at(10,'H..H'),at(9,'H....H'),at(9,'H....H'),'',at(10,'H..H'),at(10,'H..H'),at(9,'H....H')];
-const BACK_STRAIGHT=['','','','',at(11,'H'),at(9,'H...H'),...rep(8,at(8,'H.....H')),...rep(7,at(8,'H......H'))];
-const BACK_WAVE=['','','','',at(11,'H'),at(9,'H...H'),...rep(4,[at(8,'H.....H'),at(8,'H.....H'),at(9,'H.....H'),at(9,'H.....H')]).flat()];
+// Nhìn sau của các kiểu còn lại: suy ra từ nhìn thẳng (hairBack) nhưng khe K của mái, nét tách lọn mái (H ở giữa mảng) và
+// lòng tóc tối sau cổ chỉ có khi nhìn từ trước, nên đổi về tóc thường (giữ H ở hai cột mép phải và gáy: đó là bóng khối);
+// rồi đè lớp nét riêng của mặt sau: mảng sáng j trên trái theo vòm sọ, xoáy tóc nhỏ lệch phải, vài nét sợi chụm về gáy.
+// Ít nét và thành cụm: nét sợi rải đều khắp mảng (kiểu hình vòm cũ) nhìn như vẽ nguệch ngoạc.
+const BACK_WHORL=['','',at(8,'jjj'),at(7,'jjjj'),at(7,'jj'),at(6,'j......H'),at(13,'HH'),'','',at(9,'H'),at(9,'H....H')];
+const BACK_STRAIGHT=['','',at(8,'jjj'),at(7,'jjjj'),at(6,'jj'),at(6,'j'),...rep(8,at(9,'H....H')),...rep(7,at(8,'H......H'))];
+const BACK_WAVE=['','',at(8,'jjj'),at(7,'jjjj'),at(6,'jj'),at(6,'j'),...rep(4,[at(9,'H....H'),at(9,'H....H'),at(8,'H....H'),at(8,'H....H')]).flat()];
 // nét sợi chỉ vẽ lên ô đã là tóc: tóc ngắn hơn lưới nét (bob, ngang vai) thì nét không lấn xuống áo
+const BACK_NAPE=12; // từ hàng gáy trở xuống giữ nguyên bóng H
 function backFromFront(style,strands){
- return hairBack(style).map((row,r)=>row.split('').map((ch,c)=>{const t=(strands[r]||'')[c];
-  return ch==='K'?'h':ch!=='.'&&t&&t!=='.'?t:ch}).join(''));
+ return hairBack(style).map((row,r)=>{const last=row.replace(/\.+$/,'').length-1;
+  return row.split('').map((ch,c)=>{const t=(strands[r]||'')[c];
+   if(ch==='.')return ch;
+   if(t&&t!=='.')return t;
+   return ch==='K'||(ch==='H'&&r<BACK_NAPE&&c<last-1)?'h':ch}).join('')});
 }
 ['short','sidepart','spiky','buzz','quiff','messy','topknot','pixie','bun'].forEach(st=>{HAIR_BACK_OWN[st]=backFromFront(st,BACK_WHORL)});
 ['bob','bangs','shoulder'].forEach(st=>{HAIR_BACK_OWN[st]=backFromFront(st,BACK_STRAIGHT)});
@@ -180,36 +195,44 @@ const BEARDS={
   '......h..........H......','.......h........H.......','........h......H........','.........hhhhhH.........'],
 };
 const BEARD_POOL=['beard','beard','mustache','goatee','stubble','chinstrap','elder'];
-// Mũ: f nhìn thẳng, b nhìn sau (thiếu thì dùng f), no: kiểu tóc không đội được.
-// Lưới bắt đầu ở hàng 0 nên chóp mũ thay chỗ phần tóc trên đỉnh; vành mũ không xuống quá hàng 5 (lông mày ở hàng 7).
+// Mũ: f nhìn thẳng, b nhìn sau (thiếu thì dùng f), no: kiểu tóc không đội được, up: số hàng chóp mũ nhô cao hơn hàng 0
+// (lưới mũ viết từ hàng -up; mũ có chóp thì cần up, không thì chóp đè bẹp lên sọ trông như cái nắp).
+// Vành mũ không xuống quá hàng 5 (lông mày ở hàng 7).
 // Kiểu tóc cao hay có túm ở hàng 0 rộng hơn chóp mũ (cột 8-15) thì tóc lòi ra ngoài chóp: không đội mũ có chóp
 const HAT_NO_TALL=['curly','bun','spiky','afro','topknot','quiff','messy'];
 const HATS={
- // mũ len màu phụ: chóp tròn có sọc đan dọc (G), gấu gập rộng hơn chóp 1 ô mỗi bên, gân sáng/tối xen kẽ
- beanie:{f:['.........JJoooo.........','.......JJoooGoooG.......','......JooGoooGoooG......','.....JooGoooGoooGoG.....',
-  '....JoJoJoJoJoJoJoGG....','....oGoGoGoGoGoGoGGG....'],
+ // mũ len màu phụ: chóp vòm nhô 1 hàng, gân đan dọc (G) chụm về đỉnh, gấu gập rộng hơn chóp 1 ô mỗi bên, gân sáng/tối xen kẽ
+ beanie:{up:1,f:['.........JJoooG.........','.......JJooGoooGG.......','......JooGoooGoooG......','.....JooGoooGoooGoG.....',
+  '.....JooGoooGoooGGG.....','....JoJoJoJoJoJoJoGG....','....oGoGoGoGoGoGoGGG....'],
   no:HAT_NO_TALL},
- // mũ lưỡi trai: lưỡi chĩa sang phải (dáng hơi nghiêng), miếng logo trắng; nhìn sau thấy lỗ cài và lưỡi ló bên trái
- cap:{f:['.........qqqqqq.........','.......qqqqQqqqqQ.......','......qqxxqQqqqqQQ......','.....qqqxxqQqqqqqQQ.....',
-  '.....QQQQQQQQQQQQqqqqqq.','.................QQQQQ..'],
-  b:['.........qqqqqq.........','.......qqqqQqqqqQ.......','......qqqqqQqqqqQQ......','.....qqqqq..QqqqqQQ.....',
-  '.qqqqQQQQQuuQQQQQQQ.....','..QQQ...................'],
+ // mũ lưỡi trai: chóp tròn nhô 1 hàng, đường may giữa (Q), lưỡi chĩa sang phải (dáng hơi nghiêng), miếng logo trắng;
+ // nhìn sau thấy lỗ cài và lưỡi ló bên trái
+ cap:{up:1,f:['.........qqqqQ..........','.......qqqqqQqqQ........','......qqxxqqQqqqQ.......','.....qqqxxqqQqqqqQ......',
+  '.....qqqqqqqQqqqqQQ.....','.....QQQQQQQQQQQQqqqqqq.','.................QQQQQ..'],
+  b:['.........qqqqQ..........','.......qqqqqQqqQ........','......qqqqqqQqqqQ.......','.....qqqqqqqQqqqqQ......',
+  '.....qqqqq..QqqqqQQ.....','.qqqqQQQQQuuQQQQQQQ.....','..QQQ...................'],
   no:HAT_NO_TALL},
- // mũ phớt vành rộng: chóp màu phụ, dải băng q, vành phủ cột 1-22, mặt dưới vành tối
- widebrim:{f:['........JoooooGG........','.......JJoooooGGG.......','.......JooooooooG.......','.......qqqqqqqqqQ.......',
-  '.JJJooooooooooooooooGGG.','..GGGGGGGGGGGGGGGGGGGG..'],
+ // mũ phớt vành rộng: chóp cao 4 hàng nhô 2 hàng, đỉnh có rãnh lõm (G), dải băng q, vành phủ cột 1-22, mặt dưới vành tối
+ widebrim:{up:2,f:['........JooooooG........','.......JoGGGGGoGG.......','.......JooooooooG.......','.......JooooooGGG.......',
+  '.......qqqqqqqqqQ.......','.JJJooooooooooooooooGGG.','..GGGGGGGGGGGGGGGGGGGG..'],
   no:HAT_NO_TALL},
- // mũ nồi: đỉnh phủ kín (không lộ tóc phía trên như nón), phồng rộng nhất ở hàng 3 và lệch sang phải, viền ôm đầu hẹp hơn
- beret:{f:['.........qqQqqq.........','.......qqqqqqqqqqQ......','.....qqqqqqqqqqqqqqQ....','.....QqqqqqqqqqqqqQQQ...',
-  '......QQQQQQQQQQQQ......'],
+ // mũ nồi: núm nhỏ trên đỉnh, đỉnh phủ kín (không lộ tóc phía trên như nón), phồng rộng nhất ở hàng 3 và lệch sang phải,
+ // viền ôm đầu hẹp hơn
+ beret:{up:1,f:['............QQ..........','.........qqQqqq.........','.......qqqqqqqqqqQ......','.....qqqqqqqqqqqqqqQ....',
+  '.....QqqqqqqqqqqqqQQQ...','......QQQQQQQQQQQQ......'],
   no:HAT_NO_TALL},
  // khăn buộc trán chấm bi, nút thắt và hai đuôi khăn bên phải: không che đỉnh nên kiểu tóc nào cũng đội được
  bandana:{f:['','','','','.....qxqqqqxqqqqxqqQ....','.....QQQQQQQQQQQQQQQqQ..','...................QqQ..',
   '....................Q.Q.'],
   b:['','','','','....QqqqxqqqqxqqqqxqQ...','..QqQQQQQQQQQQQQQQQQ....','..QqQ...................','..Q.Q...................']},
- // mũ tai bèo: chóp vuông thành thẳng (chóp thu nhọn thì thành nón lá), đường may G, vành mềm chỉ xệ ở hai đầu
- bucket:{f:['........JJoooooG........','.......JooooooooG.......','.......JooooooooG.......','......GGGGGGGGGGGG......',
-  '....JJoooooooooooooG....','...GGG............GGG...'],
+ // mũ tai bèo: chóp vuông thành thẳng nhô 1 hàng (chóp thu nhọn thì thành nón lá), đường may G, vành mềm chỉ xệ ở hai đầu
+ bucket:{up:1,f:['........JJoooooG........','.......JooooooooG.......','.......JooooooooG.......','.......JooooooooG.......',
+  '......GGGGGGGGGGGG......','....JJoooooooooooooG....','...GGG............GGG...'],
+  no:HAT_NO_TALL},
+ // mũ Noel: chóp đỏ nghiêng sang phải, quả bông trắng trên đỉnh, viền lông trắng (X: bóng) rộng hơn đầu 1 ô mỗi bên.
+ // seasonal: không nằm trong kho mũ ngẫu nhiên của look(); chỉ đội ngày Noel (santaHatOn, headFront qua hatOf)
+ santa:{seasonal:true,up:3,f:[at(12,'xxx'),at(11,'xxxxX'),at(11,'RRRRT'),at(9,'RRRRRRRRT'),at(7,'RRRRRRRRRRRT'),
+  at(6,'RRRRRRRRRRRRRT'),at(6,'RRRRRRRRRRRRRT'),at(4,'xxxxxxxxxxxxxxxx'),at(4,'xXxxXxxXxxXxxXxx')],
   no:HAT_NO_TALL},
 };
 // kính gọng tròn: góc khuyết cho mềm mặt, cầu kính nối hai mắt kính ở hàng 8

@@ -1,0 +1,231 @@
+'use strict';
+
+// Kiểm các khu thông tin của monitor: phiên bản giao diện v (tab tự tải lại), nút và bảng chú thích, thẻ "Đã chờ bạn",
+// báo khi có việc mới chờ bạn. Monitor chạy --demo trên bản chép tạm của monitor.js và monitor-ui/ (không đụng repo);
+// phần logic trong trình duyệt chạy trong DOM giả bằng node:vm.
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const os = require('node:os');
+const cp = require('node:child_process');
+const http = require('node:http');
+const vm = require('node:vm');
+
+const KIT_DIR = path.resolve(__dirname, '..');
+const UI_JS_RE = /^\d\d-[a-z-]+\.js$/;
+const UI_VERSION_RE = /^[0-9a-f]{12}$/;
+const WAIT_TIMEOUT_MS = 8000;
+const MIN_MS = 60e3;
+
+function getText(port, reqPath) {
+  return new Promise((resolve, reject) => {
+    http.get({ host: '127.0.0.1', port, path: reqPath }, res => {
+      let raw = '';
+      res.setEncoding('utf8');
+      res.on('data', c => { raw += c; });
+      res.on('end', () => resolve(raw));
+    }).on('error', reject);
+  });
+}
+
+async function waitForAsync(fn, ms = WAIT_TIMEOUT_MS) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    const v = await fn();
+    if (v) return v;
+    await new Promise(r => setTimeout(r, 100));
+  }
+  throw new Error('hết giờ chờ');
+}
+
+// Chép monitor.js và monitor-ui/ ra thư mục tạm (sửa file giao diện ở đó, không ở repo), chạy --demo trên cổng trống
+async function startDemoCopy(t) {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'monitor-panels-'));
+  const wf = path.join(base, 'workflow');
+  fs.mkdirSync(wf);
+  fs.copyFileSync(path.join(KIT_DIR, 'workflow', 'monitor.js'), path.join(wf, 'monitor.js'));
+  fs.cpSync(path.join(KIT_DIR, 'workflow', 'monitor-ui'), path.join(wf, 'monitor-ui'), { recursive: true });
+  const port = await new Promise(resolve => { const s = http.createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => resolve(p)); }); });
+  const mon = cp.spawn(process.execPath, [path.join(wf, 'monitor.js'), '--demo', '--port', String(port)], { cwd: base, stdio: 'ignore' });
+  t.after(() => { try { mon.kill('SIGTERM'); } catch {} fs.rmSync(base, { recursive: true, force: true }); });
+  await waitForAsync(async () => { try { return await getText(port, '/'); } catch { return null; } });
+  return { port, wf };
+}
+
+const stateV = async port => JSON.parse(await getText(port, '/api/state')).v;
+
+test('monitor --demo: /api/state có v ổn định, đổi khi sửa file giao diện hay monitor.js', async t => {
+  const { port, wf } = await startDemoCopy(t);
+  const v1 = await stateV(port);
+  assert.equal(typeof v1, 'string');
+  assert.match(v1, UI_VERSION_RE);
+  assert.equal(await stateV(port), v1, 'không sửa gì thì v giữ nguyên');
+
+  fs.appendFileSync(path.join(wf, 'monitor-ui', 'style.css'), '\n/* sửa thử */\n');
+  const v2 = await waitForAsync(async () => { const v = await stateV(port); return v !== v1 ? v : null; });
+  assert.match(v2, UI_VERSION_RE);
+
+  // monitor.js tự băm cả chính nó: watch.sh nạp monitor bản mới thì tab cũng tải lại
+  fs.appendFileSync(path.join(wf, 'monitor.js'), '\n// sửa thử\n');
+  const v3 = await waitForAsync(async () => { const v = await stateV(port); return v !== v2 ? v : null; });
+  assert.notEqual(v3, v1);
+});
+
+test('monitor --demo: trang có nút và bảng chú thích, nút báo khi cần bạn; /ui/app.js biên dịch được', async t => {
+  const { port } = await startDemoCopy(t);
+  const html = await getText(port, '/');
+  assert.match(html, /<button[^>]*id="bHelp"[^>]*aria-expanded="false"[^>]*aria-controls="help"/);
+  assert.match(html, /<section[^>]*id="help"[^>]*hidden/);
+  assert.ok(html.includes('id="helpClose"'));
+  assert.match(html, /<button[^>]*id="bNotify"[^>]*aria-pressed="false"/);
+  assert.ok(html.includes('data-key="scene"') && html.includes('data-key="mgr"'), 'mốc giữ chỗ cuộn');
+  const js = await getText(port, '/ui/app.js');
+  assert.doesNotThrow(() => new vm.Script(js, { filename: 'app.js' }));
+});
+
+// ---------- Logic trong trình duyệt: nạp các file js theo đúng thứ tự máy chủ ghép, trong DOM giả ----------
+
+// Phần tử giả: ghi lại con được thêm (kids) để đọc chữ của cả khu (textOf)
+function fakeEl() {
+  const style = { setProperty(k, v) { style[k] = v; } };
+  return {
+    kids: [], addEventListener() {}, setAttribute() {}, removeAttribute() {}, getAttribute: () => null,
+    appendChild(k) { this.kids.push(k); }, append(...ks) { this.kids.push(...ks); }, replaceChildren(...ks) { this.kids = ks; },
+    classList: { toggle() {}, add() {}, remove() {}, contains: () => false }, style, dataset: {},
+    querySelector: () => null, querySelectorAll: () => [], contains: () => false, focus() {}, hidden: true, textContent: '',
+  };
+}
+const textOf = n => [n.textContent || ''].concat((n.kids || []).map(textOf)).filter(Boolean).join('\n');
+
+function loadApp() {
+  const dir = path.join(KIT_DIR, 'workflow', 'monitor-ui', 'js');
+  const src = fs.readdirSync(dir).filter(n => UI_JS_RE.test(n)).sort().map(n => fs.readFileSync(path.join(dir, n), 'utf8')).join('\n');
+  const els = new Map();
+  const byId = sel => { if (!els.has(sel)) els.set(sel, fakeEl()); return els.get(sel); };
+  const store = () => { const m = new Map(); return { getItem: k => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)), removeItem: k => m.delete(k) }; };
+  const shown = [], reloads = [];
+  class FakeNotification {
+    constructor(title, opts) { shown.push({ title, ...opts }); }
+    close() {}
+  }
+  FakeNotification.permission = 'granted';
+  FakeNotification.requestPermission = () => Promise.resolve('granted');
+  const localStorage = store();
+  localStorage.setItem('monitor.notify', 'on');
+  const ctx = {
+    window: { addEventListener() {}, scrollY: 0, innerHeight: 900, focus() {} },
+    document: { querySelector: byId, getElementById: byId, querySelectorAll: () => [], addEventListener() {}, createElementNS: fakeEl,
+      createElement: fakeEl, createTextNode: t => ({ textContent: t }), body: fakeEl(), documentElement: fakeEl(), hidden: false, activeElement: null },
+    console, navigator: {}, location: { search: '', hash: '', reload: () => reloads.push(Date.now()) }, matchMedia: () => ({ matches: false, addEventListener() {} }),
+    setInterval() {}, setTimeout() {}, clearTimeout() {}, requestAnimationFrame() {}, performance: { now: () => 0 },
+    fetch: () => new Promise(() => {}), localStorage, sessionStorage: store(), getSelection: () => null,
+    Notification: FakeNotification, URLSearchParams, URL, UI_TOKEN: 'x',
+  };
+  vm.createContext(ctx);
+  vm.runInContext(src, ctx, { filename: 'app.js' });
+  return { ctx, shown, reloads, el: byId, run: code => vm.runInContext(code, ctx) };
+}
+
+const ownerItem = (feature, extra = {}) => ({ feature, featureTitle: 'Tính năng ' + feature, path: feature + '-x/SPEC.md', file: 'SPEC.md',
+  kind: 'spec', status: 'acceptance', to: 'owner', title: 'Việc ' + feature, sections: [], ...extra });
+
+test('monitor-ui: thời gian chờ bạn, màu theo mức (PAL), mốc lấy từ items[].at hay dòng .now của Master', () => {
+  const app = loadApp();
+  assert.equal(app.run('durVi(25*60e3)'), '25 phút');
+  assert.equal(app.run('durVi(65*60e3)'), '1 giờ 5 phút');
+  assert.equal(app.run('durVi(2*3600e3)'), '2 giờ');
+  assert.equal(app.run('durVi((26*60+5)*60e3)'), '1 ngày 2 giờ');
+  assert.equal(app.run('waitTone(10*60e3)'), app.run('PAL.run'));
+  assert.equal(app.run('waitTone(31*60e3)'), app.run('PAL.wait'));
+  assert.equal(app.run('waitTone(3*3600e3)'), app.run('PAL.bad'));
+
+  app.ctx.items = [ownerItem('F-102', { at: 1234 }), ownerItem('F-102'), ownerItem('F-103')];
+  app.run(`S={owner:[],agents:[],features:[],masters:[{id:'master-02',text:'Chờ bạn: nghiệm thu F-102',waitOwner:true,at:5000}]}`);
+  assert.equal(app.run('ownerSince(items[0])'), 1234, 'có items[].at thì dùng');
+  assert.equal(app.run('ownerSince(items[1])'), 5000, 'không có thì lấy giờ Master ghi "Chờ bạn" cho đúng tính năng');
+  assert.equal(app.run('ownerSince(items[2])'), 0, 'không biết thì 0 (không hiện thẻ)');
+
+  const chip = app.run(`waitChip(Date.now()-25*${MIN_MS})`);
+  // Chạy sát nửa đêm thì mốc rơi vào hôm trước: có thêm ngày/tháng trước giờ
+  assert.match(chip.textContent, /^Đã chờ bạn 25 phút \(từ (\d\d\/\d\d )?\d\d:\d\d\)$/);
+  assert.equal(chip.style['--lv'], app.run('PAL.run'));
+  assert.match(app.run('waitChip(Date.now()-5000)').textContent, /^Vừa tới lượt bạn/);
+});
+
+test('monitor-ui: báo khi cần bạn chỉ báo việc MỚI, một lần, không báo ở lần vẽ đầu', () => {
+  const app = loadApp();
+  app.ctx.first = ownerItem('F-101');
+  app.ctx.second = ownerItem('F-102', { kind: 'questions', status: 'open', path: 'F-102-y/questions/D-01.md', file: 'questions/D-01.md' });
+  app.run('S={owner:[first],agents:[],features:[],masters:[]};notifyUpdate()');
+  assert.equal(app.shown.length, 0, 'lần vẽ đầu chỉ ghi nhận');
+  app.run('S={owner:[first,second],agents:[],features:[],masters:[]};notifyUpdate()');
+  assert.equal(app.shown.length, 1);
+  assert.match(app.shown[0].title, /F-102/);
+  assert.equal(app.shown[0].tag, 'monitor:o:F-102-y/questions/D-01.md|open');
+  app.run('notifyUpdate();notifyUpdate()');
+  assert.equal(app.shown.length, 1, 'không báo lại mục cũ');
+  // Master chờ bạn mà chưa có file: cũng là việc mới
+  app.run(`S.masters=[{id:'master-03',text:'Chờ bạn: xem lại nút Lưu',waitOwner:true,at:Date.now()}];notifyUpdate()`);
+  assert.equal(app.shown.length, 2);
+  // tắt thì không báo nữa
+  app.run(`notifyPrefSet(false);S.owner=S.owner.concat([Object.assign({},first,{path:'F-109-z/SPEC.md'})]);notifyUpdate()`);
+  assert.equal(app.shown.length, 2);
+  assert.equal(app.ctx.localStorage.getItem('monitor.notify'), 'off');
+});
+
+test('monitor-ui: bảng chi tiết của Master (tính năng phụ trách kể cả ngoài bộ lọc, việc chờ bạn, ai đang chạy); không còn lỗi DEMO', () => {
+  const app = loadApp();
+  // Trước đây showDetail() gọi biến DEMO không có trong trang: bấm vào bất kỳ ai cũng ném ReferenceError giữa chừng
+  // trong hàm: const của đoạn này không lẫn vào phạm vi chung của script trang
+  app.run(`(()=>{
+   const task=(id,title,status,to,assignee,reviewer)=>({kind:'tasks',path:'F-104-push/tasks/'+id+'.md',file:'tasks/'+id+'.md',id,title,status,to,assignee,reviewer:reviewer||'',tester:'tester-01',from:''});
+   const f102={dir:'F-102-vod',id:'F-102',title:'Sửa lỗi bảng VOD',status:'acceptance',to:'owner',master:'master-02',lane:'quick',stream:'',repos:[],
+    items:[{kind:'spec',path:'F-102-vod/SPEC.md',file:'SPEC.md',id:'F-102',title:'Sửa lỗi bảng VOD',status:'acceptance',to:'owner'}]};
+   const f104={dir:'F-104-push',id:'F-104',title:'Thông báo đẩy',status:'in_dev',to:'none',master:'master-02',lane:'full',stream:'push',repos:['api','worker'],
+    items:[task('T-01','Đăng ký thiết bị','ready','coder-09','coder-09'),task('T-02','Gửi thông báo','in_test','tester-01','coder-03','reviewer-01'),
+     task('T-03','Mẫu nội dung','in_progress','coder-04','coder-04'),
+     {kind:'questions',path:'F-104-push/questions/D-01.md',file:'questions/D-01.md',id:'D-01',title:'Gửi lại khi offline?',status:'open',to:'master-02',from:'coder-02'},
+     {kind:'questions',path:'F-104-push/questions/D-02.md',file:'questions/D-02.md',id:'D-02',title:'Đã xong',status:'closed',to:'none',from:'coder-02'}]};
+   const fOld={dir:'F-090-old',id:'F-090',title:'Cũ',status:'done',to:'none',master:'master-02',lane:'full',stream:'',repos:[],items:[]};
+   S={project:'du-an',agents:[{id:'master-02',role:'master',mode:'manual',note:'',pending:[],hist:[],lastLog:null,running:false,paused:false,
+      now:'Chờ bạn: nghiệm thu F-102',nowWait:true,nowAt:Date.now()-50*60e3,session:null,cliTool:''},
+     {id:'coder-03',role:'coder',mode:'auto',note:'',pending:[],running:true,sub:'',job:'F-104 T-02',runIn:['F-104']}],
+    masters:[{id:'master-02',text:'Chờ bạn: nghiệm thu F-102',waitOwner:true,at:Date.now()-50*60e3}],
+    owner:[Object.assign({feature:'F-102',featureTitle:'Sửa lỗi bảng VOD',sections:[]},f102.items[0])],
+    features:[f102],_all:[f102,f104,fOld]};
+   SCOPE='s:auth';openId='master-02';KEY_DETAIL='';showDetail()})()`);
+  const text = textOf(app.el('#detail'));
+  assert.match(text, /Đang làm\nChờ bạn: nghiệm thu F-102\nĐã chờ bạn 50 phút/);
+  assert.match(text, /Đang chờ bạn \(1\)\nF-102 · Đã làm xong, chờ bạn nghiệm thu/);
+  assert.match(text, /Nói với master-02: \nđạt/);
+  assert.match(text, /Tính năng phụ trách \(2 đang mở · 1 đã xong\)/);
+  assert.match(text, /F-102 · Sửa lỗi bảng VOD\nchờ bạn nghiệm thu · Làn nhanh: Master tự kiểm, không có Tester · đang chờ bạn/);
+  assert.match(text, /F-104 · Thông báo đẩy · ngoài bộ lọc\nđang làm · luồng push · repo api, worker/);
+  assert.match(text, /3 việc: 1 sẵn sàng làm · 1 đang làm · 1 đang kiểm tra/);
+  assert.match(text, /T-02 Gửi thông báo · đang kiểm tra · coder-03 · review reviewer-01 → tester-01/);
+  assert.match(text, /Câu hỏi D-01 Gửi lại khi offline\? · đang mở · từ coder-02 → master-02/);
+  assert.ok(!text.includes('D-02'), 'câu hỏi đã đóng không hiện');
+  assert.match(text, /Đang chạy: coder-03 \(coder: F-104 T-02\)/);
+  assert.ok(!text.includes('Log gần nhất'), 'Master không có log: bỏ mục log');
+});
+
+test('monitor-ui: v đổi thì tải lại trang (hoãn khi đang gõ), ghi chỗ đang xem; máy chủ không gửi v thì bỏ qua', () => {
+  const app = loadApp();
+  assert.equal(app.run('reloadForNewUi({})'), false);
+  assert.equal(app.run('UI_V0'), '', 'không có v: không ghi nhận gì');
+  assert.equal(app.run(`reloadForNewUi({v:'aaaaaaaaaaaa'})`), false);
+  assert.equal(app.run(`reloadForNewUi({v:'aaaaaaaaaaaa'})`), false);
+  assert.equal(app.reloads.length, 0);
+  app.ctx.document.activeElement = { tagName: 'TEXTAREA' };
+  assert.equal(app.run(`reloadForNewUi({v:'bbbbbbbbbbbb'})`), false, 'đang gõ: hoãn');
+  assert.equal(app.reloads.length, 0);
+  app.ctx.document.activeElement = null;
+  app.run(`openId='coder-01'`);
+  assert.equal(app.run(`reloadForNewUi({v:'bbbbbbbbbbbb'})`), true);
+  assert.equal(app.reloads.length, 1);
+  const view = JSON.parse(app.ctx.sessionStorage.getItem('monitor.view'));
+  assert.equal(view.open, 'coder-01', 'nhớ bảng chi tiết đang mở');
+  assert.equal(view.y, 0);
+});

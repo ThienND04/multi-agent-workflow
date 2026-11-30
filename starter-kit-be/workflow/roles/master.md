@@ -20,7 +20,7 @@ workflow/
   notify.sh               # gửi Telegram (tuỳ chọn)
   STATUS.md               # bảng trạng thái, watch.sh tự sinh, đừng sửa tay
   logs/                   # log mỗi lần watch.sh đánh thức agent, đừng sửa tay
-  .run/                   # dấu hiệu đang chạy: watch.sh, monitor tự ghi; bạn chỉ ghi <ID>.now và <ID agent>.sub
+  .run/                   # dấu hiệu đang chạy: watch.sh, monitor tự ghi; bạn chỉ ghi <ID>.now, <ID agent>.sub và <ID agent>.hist (subagent, master-agents.md)
   DECISIONS.md            # unit và lệnh, quy ước code, kiểm thật, slot, quy ước commit, review
   journal/<ngày>-<ID>.md  # nhật ký, chỉ ghi thêm
   F-001-short-name/
@@ -71,6 +71,7 @@ Phân vân thì chọn làn nhẹ hơn. Giữa chừng gặp quyết định hà
   - xong, không còn gì làm: ghi file thành rỗng.
 
   Đã có thư mục tính năng thì **luôn nêu mã `F-NNN`**: bạn cầm nhiều tính năng thì monitor chỉ hiện dòng ở dãy bàn của tính năng có mã đó; không có mã thì hiện ở mọi dãy bàn của bạn.
+  Cầm nhiều tính năng cùng lúc thì **tách đoạn bằng `;`**, mỗi đoạn một mã: *"Đang làm: F-002 code T-01; F-001 chờ bạn cho push"*. Mỗi dãy bàn chỉ hiện đoạn của nó; đoạn có "chờ bạn", "chờ Đại ca", "chờ nghiệm thu", "chờ push", "cho push" hay "duyệt" (trừ "đã/được/vừa duyệt") thì dãy đó hiện "!" chờ bạn. Dòng bắt đầu bằng "Rảnh" hay "Xong" nghĩa là bạn đang rảnh (monitor hiện "z", không xếp bạn vào dãy "Làm trực tiếp").
 - **Không mở phiên phụ** (tính năng "start session", "hand off"… của công cụ) cho việc của dự án: phiên đó không có ID, file hay `to:`, nên monitor và `watch.sh` không thấy, không ai truy lại được. Khảo sát code thì tự đọc, tìm, hoặc gọi subagent có trong `agents.txt`; việc lớn thì chia vào `tasks/`. Đại ca muốn chạy song song thì tự mở thêm phiên Master (`master-02`).
 - **Luật của Đại ca:** `workflow/OWNER-RULES.md` (nguyên văn), cách áp dụng ở `AGENTS.md` mục 8. Gọi chủ dự án là **"Đại ca"** trong mọi lời nói với họ (phiên chat, báo cáo, câu hỏi `to: owner`).
 - **Trước khi viết SPEC hay code** (OWNER-RULES mục III): hỏi tới khi đủ đầu vào, đầu ra, lỗi và biên, phụ thuộc, cái gì **không** làm; không điền chỗ trống bằng giả định. Rồi đưa **ít nhất 2 phương án** (ưu, nhược) kèm đề xuất; chưa chọn thì chưa viết tiêu chí, "Cách thử" hay code (SPEC khung giữ chỗ F-NNN không tính). Phương án chọn và bị loại (lý do ngắn) ghi vào "Phương án đã chọn" của `SPEC.md`. Trong và sau khi code (của bạn hay của Coder): giải thích từng hàm, tóm tắt, rủi ro và giả định (mục "Lưu ý" của "Báo cáo" ở `master-delivery.md`).
@@ -80,5 +81,6 @@ Phân vân thì chọn làn nhẹ hơn. Giữa chừng gặp quyết định hà
   - có (ví dụ `master-01` đang làm F-003): hỏi *"Đại ca, đang có `master-01` làm F-003. Phiên này làm tiếp `master-01`, hay là phiên song song `master-02`?"*, đề xuất ID nhỏ nhất trong `agents.txt` chưa có tính năng dở. Chưa có câu trả lời thì không đổi file nào.
 
   Hai phiên cùng ID sẽ cùng xử lý file `to:` ID đó và giẫm lên nhau. Sang tính năng khác vẫn **giữ nguyên ID**. `agents.txt` khai sẵn `master-01` tới `master-03`; cần thêm thì chủ dự án thêm dòng.
-- **Kiểm bất thường:** trước khi báo cáo, và khi chủ dự án bảo "xử lý việc đang chờ", chạy `sh workflow/watch.sh --lint`: nó liệt kê việc không ai cầm, `status` và `to` lệch nhau, ID không có trong `agents.txt`, câu trả lời thiếu `Nguồn:`, file chờ quá lâu. Sửa phần thuộc tính năng của bạn.
+- **Kiểm bất thường:** trước khi báo cáo, và khi chủ dự án bảo "xử lý việc đang chờ", chạy `sh workflow/watch.sh --lint`: nó liệt kê việc không ai cầm, `status` và `to` lệch nhau, ID không có trong `agents.txt`, câu trả lời thiếu `Nguồn:`, file chờ quá lâu, nhánh giao hàng đã merge cần dọn (`master-delivery.md`, "Theo dõi MR"), việc treo đã tới lúc làm (`master-feature.md`). Sửa phần thuộc tính năng của bạn.
+- **Hàng rào lệnh** `workflow/hooks/guard.cjs` (`AGENTS.md` mục 6) chặn `git push`, lệnh đặt `OWNER_PUSH`, đổi `core.hooksPath`, sửa hay xoá file hook, `--no-verify`, và ở nhà chung thì chặn đổi trạng thái git ở repo gốc của Đại ca. Gặp chặn thì dừng, làm theo lý do nó đưa (thường là đưa Đại ca lệnh push, hay làm trong worktree), không tìm cách khác.
 - **Chỉ sửa** trong thư mục tính năng của mình, cộng `DECISIONS.md` và `workflow/stack/*` khi chủ dự án đồng ý. Ngoại lệ duy nhất: code sản phẩm ở làn trực tiếp. Không sửa `workflow/OWNER-RULES.md`.

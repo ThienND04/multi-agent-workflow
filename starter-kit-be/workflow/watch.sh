@@ -17,13 +17,18 @@
 #   --port 4300      cổng của trang monitor
 #   --no-monitor     không mở kèm monitor
 #   --no-telegram    không mở kèm bot Telegram hai chiều (workflow/telegram.js)
+#   --fetch 10       cứ bao nhiêu phút thì `git fetch` một lần ở mỗi repo có remote origin, để lint biết MR nào đã
+#                    merge. 0 = không fetch. Chỉ watch.sh fetch theo lịch: nhiều phiên cùng fetch trên Windows dễ va nhau
 #
 # Trần số agent auto chạy cùng lúc: MAX_RUNNING trong workflow/project.conf (0 hay trống = không giới hạn).
 # Đủ trần thì agent có việc chờ lượt quét sau, không bị tính là một lần đánh thức.
 #
 # Chạy liên tục thì watch.sh:
 #   - chỉ cho một bản chạy cùng lúc (ghi .run/watch.pid);
-#   - ghi nhịp tim vào .run/watch.beat mỗi vòng quét; monitor báo đỏ khi nhịp tim cũ (watch.sh chết ngang);
+#   - ghi nhịp tim vào .run/watch.beat cả giữa các bước của vòng quét, kèm số giây vòng quét trước; monitor báo đỏ khi
+#     nhịp tim cũ (watch.sh chết ngang), báo "WATCH CHẬM" khi vòng quét lâu hơn 2 chu kỳ;
+#   - chỉ chạy lại phần kiểm bất thường (lint) khi file trao đổi, cấu hình, hook hay nhánh git có thay đổi, hoặc
+#     5 phút một lần;
 #   - chạy từ bản sao .run/watch.run.sh, nên chép đè workflow/watch.sh lúc đang chạy không làm hỏng nó;
 #     thấy watch.sh hay monitor.js đổi thì tự nạp lại bản mới, không cần khởi động lại.
 #
@@ -57,6 +62,7 @@ MAXWAKES=6
 TIMEOUT=60
 STALE=24
 PORT=4300
+FETCH=10
 NOMON=0
 NOTG=0
 STOP=0
@@ -74,6 +80,7 @@ while [ $# -gt 0 ]; do
     --stale) need_num "$1" "${2:-}"; shift; STALE="$1" ;;
     --resume) [ -n "${2:-}" ] || { echo "--resume cần ID agent"; exit 1; }; shift; RESUME="$1" ;;
     --port) need_num "$1" "${2:-}"; shift; PORT="$1" ;;
+    --fetch) need_num "$1" "${2:-}"; shift; FETCH="$1" ;;
     --no-monitor) NOMON=1 ;;
     --no-telegram) NOTG=1 ;;
     --stop) STOP=1 ;;
@@ -82,7 +89,7 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
-PASS_ARGS="--interval $INTERVAL --max-wakes $MAXWAKES --timeout $TIMEOUT --stale $STALE --port $PORT"
+PASS_ARGS="--interval $INTERVAL --max-wakes $MAXWAKES --timeout $TIMEOUT --stale $STALE --port $PORT --fetch $FETCH"
 [ "$NOMON" = 1 ] && PASS_ARGS="$PASS_ARGS --no-monitor"
 [ "$NOTG" = 1 ] && PASS_ARGS="$PASS_ARGS --no-telegram"
 
@@ -158,13 +165,40 @@ owner_lines() {
 }
 
 # Liệt kê mọi file trao đổi: <to>|<status>|<đường dẫn tương đối>|<tiêu đề>
+# Một lệnh awk đọc phần đầu của mọi file, cùng quy tắc với fm, thay vì 3 lệnh fm mỗi file: trên Git Bash/Windows mỗi
+# lần mở tiến trình mất vài chục ms, mấy trăm file là thêm hàng chục giây cho một vòng quét.
+# Đọc từng file bằng getline ngay trong BEGIN chứ không theo FNR == 1: file rỗng không có dòng nào nên FNR == 1 không
+# bao giờ chạy cho nó, và việc đó biến mất khỏi STATUS.md. Thấy dòng --- thứ hai thì thôi đọc file đó (không cần
+# nextfile, busybox awk bản cũ không có). Tiền tố "$W/" đi qua ARGV chứ không qua -v, vì -v hiểu \ là ký tự thoát.
 scan() {
+  set --
   for f in "$W"/F-*/SPEC.md "$W"/F-*/tasks/*.md "$W"/F-*/questions/*.md "$W"/F-*/bugs/*.md; do
-    [ -f "$f" ] || continue
-    to=$(fm "$f" to); st=$(fm "$f" status); ti=$(fm "$f" title)
-    [ -n "$to" ] || to="none"
-    echo "$to|$st|${f#$W/}|$ti"
+    [ -f "$f" ] && set -- "$@" "$f"
   done
+  [ $# -gt 0 ] || return 0
+  awk '
+    function val(s, k,   v) {
+      v = substr(s, length(k) + 2); sub(/[ \t]#([ \t].*)?$/, "", v); gsub(/^[ \t]+|[ \t\r]+$/, "", v)
+      if (length(v) >= 2 && (v ~ /^".*"$/ || v ~ /^\047.*\047$/)) v = substr(v, 2, length(v) - 2)
+      return v
+    }
+    BEGIN {
+      pre = ARGV[1]
+      for (i = 2; i < ARGC; i++) {
+        f = ARGV[i]; to = st = ti = ""; c = n = 0; gt = gs = gi = 0
+        while ((getline line < f) > 0) {
+          if (++n == 1 && line !~ /^---/) break
+          if (line ~ /^---/) { if (++c == 2) break; continue }
+          if (!gt && index(line, "to:") == 1) { to = val(line, "to"); gt = 1 }
+          else if (!gs && index(line, "status:") == 1) { st = val(line, "status"); gs = 1 }
+          else if (!gi && index(line, "title:") == 1) { ti = val(line, "title"); gi = 1 }
+        }
+        close(f)
+        p = f; if (index(p, pre) == 1) p = substr(p, length(pre) + 1)
+        print (to == "" ? "none" : to) "|" st "|" p "|" ti
+      }
+      exit
+    }' "$W/" "$@"
 }
 
 # wake_count <id>: số lần agent được đánh thức trong 1 giờ qua (bỏ các mốc cũ hơn)
@@ -193,9 +227,155 @@ has_open_question() {
   return 1
 }
 
+# ---------- Dò nhánh đã merge ----------
+# Repo được gọi bằng tên: "." là repo của chế độ một repo (gốc dự án), nhà chung là tên trong repos.conf.
+
+# repo_col <repo> <số cột>: một cột của dòng repo trong repos.conf (2: nhánh chính, 4: tiền tố nhánh)
+repo_col() {
+  awk -v r="$1" -v c="$2" '{ sub(/\r$/, "") } $0 !~ /^[[:space:]]*(#|$)/ && $1 == r { print $c; exit }' "$REPOS"
+}
+
+# repo_base <repo>: nhánh chính của repo: BASE_BRANCH trong project.conf (mặc định main), nhà chung là cột 2 repos.conf
+repo_base() {
+  if [ "$1" != . ]; then repo_col "$1" 2; return 0; fi
+  _rb=$(conf_get BASE_BRANCH)
+  echo "${_rb:-main}"
+}
+
+# work_branches <repo>: nhánh làm việc của Đại ca ở repo (WORK_BRANCH; nhà chung: cột 2 các dòng của repo trong
+# streams/*.conf). Có thể trùng tiền tố nhánh giao hàng, nên lint không bao giờ bảo Master xoá chúng.
+work_branches() {
+  if [ "$1" = . ]; then conf_get WORK_BRANCH; return 0; fi
+  awk -v r="$1" '{ sub(/\r$/, "") } $1 == r && NF >= 2 { print $2 }' "$W"/streams/*.conf 2>/dev/null
+}
+
+# is_merged <thư mục repo> <nhánh chính> <nhánh>: in "yes" khi nhánh đã vào nhánh chính, "no" khi chưa, không in gì
+# khi không tìm thấy nhánh. Xét nhánh ở máy trước rồi tới nhánh xa: GitLab, GitHub thường xoá nhánh xa sau khi merge,
+# nhánh ở máy còn lại. So với origin/<nhánh chính> (fetch_if_due giữ cho mới) trước, repo không có thì nhánh ở máy.
+#   - gộp bằng merge commit: đầu nhánh nằm trong nhánh chính, nhưng không nằm trên dòng cha thứ nhất của nó
+#     (nhánh vừa tạo, chưa có commit nào, cũng "nằm trong" nhánh chính nhưng là chưa merge);
+#   - gộp kiểu squash: nhánh có commit riêng, nhưng gộp thử (ảo) nhánh vào nhánh chính thì nhánh chính không đổi gì:
+#     mọi thay đổi của nhánh đã có trong đó. `git merge-tree --write-tree` (git 2.38+); git cũ hơn thì dùng
+#     `git cherry` (chỉ nhận ra khi squash từ đúng một commit).
+# Không nhận ra MR gộp kiểu fast-forward (đầu nhánh nằm ngay trên dòng chính, giống hệt nhánh chưa có commit nào).
+is_merged() {
+  for _im_r in "refs/heads/$3" "refs/remotes/origin/$3"; do
+    _im_tip=$(git -C "$1" rev-parse -q --verify "$_im_r^{commit}" 2>/dev/null) || continue
+    for _im_t in "refs/remotes/origin/$2" "refs/heads/$2"; do
+      git -C "$1" rev-parse -q --verify "$_im_t^{commit}" >/dev/null 2>&1 || continue
+      if git -C "$1" merge-base --is-ancestor "$_im_tip" "$_im_t" 2>/dev/null; then
+        if git -C "$1" rev-list --first-parent --max-count=20000 "$_im_t" | grep -qx "$_im_tip"; then echo no; else echo yes; fi
+        return 0
+      fi
+      _im_own=$(git -C "$1" rev-list --count "$_im_t..$_im_tip" 2>/dev/null)
+      if [ "${_im_own:-0}" -gt 0 ]; then
+        _im_mt=$(git -C "$1" merge-tree --write-tree "$_im_t" "$_im_tip" 2>/dev/null | head -n 1)
+        if [ -n "$_im_mt" ]; then
+          [ "$_im_mt" = "$(git -C "$1" rev-parse "$_im_t^{tree}")" ] && { echo yes; return 0; }
+        elif ! git -C "$1" cherry "$_im_t" "$_im_tip" 2>/dev/null | grep -q '^+'; then
+          echo yes; return 0
+        fi
+      fi
+      echo no; return 0
+    done
+    echo no; return 0
+  done
+}
+
+# is_merged_c <repo> <nhánh chính> <nhánh>: như is_merged, nhưng nhớ kết quả trong .run/ismerged.cache
+# ("<repo> <nhánh> <kết quả>") tới lần lint sau: Việc treo và nhánh giao hàng hay hỏi lại cùng một nhánh, mỗi lần
+# hỏi là năm, bảy lệnh git
+is_merged_c() {
+  _imc=$(awk -v r="$1" -v b="$3" '$1 == r && $2 == b { print $3; exit }' "$RUN/ismerged.cache" 2>/dev/null)
+  if [ -z "$_imc" ]; then
+    if [ "$1" = . ]; then _imc_dir=$ROOT; else _imc_dir="$ROOT/$1"; fi
+    # lint_pending gọi hàm này trong vòng `... | while read`: git không được đọc stdin, kẻo nuốt các dòng sau
+    [ -n "$2" ] && _imc=$(is_merged "$_imc_dir" "$2" "$3" < /dev/null)
+    [ -n "$_imc" ] || _imc=none
+    echo "$1 $3 $_imc" >> "$RUN/ismerged.cache"
+  fi
+  [ "$_imc" = none ] || echo "$_imc"
+}
+
+# lint_pending <thư mục tính năng>: mục "## Việc treo" của SPEC.md, mỗi dòng "- chờ <nhánh>: <việc>"; nhánh đã vào
+# nhánh chính (kể cả squash, nhánh xa đã xoá) thì tới lúc làm việc đó. Nhà chung ghi được "- chờ <repo>:<nhánh>: <việc>";
+# không nêu repo thì thử các repo trong dòng repos: của SPEC (SPEC không có dòng đó thì mọi repo trong repos.conf).
+lint_pending() {
+  _lp_rows=$(awk -v home="$HOME_MODE" '
+    /^## +Việc treo/ { f = 1; next }
+    /^## / { f = 0 }
+    f && /^[-*] *chờ +[^ :]+ *:/ {
+      sub(/\r$/, ""); t = $0; sub(/^[-*] */, "", t)
+      s = t; sub(/^chờ +/, "", s); r = ""
+      if (home == 1 && s ~ /^[^ :]+:[^ :]+ *:/) { r = substr(s, 1, index(s, ":") - 1); s = substr(s, index(s, ":") + 1) }
+      b = s; sub(/ *:.*$/, "", b)
+      print r "|" b "|" t
+    }' "$1/SPEC.md")
+  [ -n "$_lp_rows" ] || return 0
+  _lp_all=.
+  if [ "$HOME_MODE" = 1 ]; then
+    _lp_all=$(list_values "$(fm "$1/SPEC.md" repos)")
+    [ -n "$_lp_all" ] || _lp_all=$(repo_names)
+  fi
+  printf '%s\n' "$_lp_rows" | while IFS='|' read -r _lp_r _lp_b _lp_t; do
+    for _lp_repo in ${_lp_r:-$_lp_all}; do
+      _lp_base=$(repo_base "$_lp_repo")
+      [ "$(is_merged_c "$_lp_repo" "$_lp_base" "$_lp_b")" = yes ] || continue
+      _lp_name=$_lp_b; [ "$_lp_repo" = . ] || _lp_name="$_lp_repo:$_lp_b"
+      printf '`%s/SPEC.md`: việc treo tới lúc làm, %s đã vào %s: %s\n' "${1#"$W"/}" "$_lp_name" "$_lp_base" "$_lp_t"
+      break
+    done
+  done
+}
+
+# lint_merged_branches: nhánh giao hàng còn ở máy (tên bắt đầu bằng tiền tố nhánh của repo, như <nhánh tích hợp> giữ
+# lại sau khi Đại ca push để mở MR) mà đã vào nhánh chính, kể cả MR gộp kiểu squash: nhắc Master dọn. Không xét nhánh
+# chính và nhánh làm việc của Đại ca.
+lint_merged_branches() {
+  if [ "$HOME_MODE" = 1 ]; then _lmb_repos=$(repo_names); else _lmb_repos=.; fi
+  for _lmb_repo in $_lmb_repos; do
+    if [ "$_lmb_repo" = . ]; then
+      _lmb_pre=$(conf_get MR_PREFIX); _lmb_dir=$ROOT; _lmb_label=""
+    else
+      _lmb_pre=$(repo_col "$_lmb_repo" 4); _lmb_dir="$ROOT/$_lmb_repo"; _lmb_label="$_lmb_repo: "
+    fi
+    # Tiền tố trống thì mọi nhánh đều "khớp": không đoán, bỏ qua
+    [ -n "$_lmb_pre" ] || continue
+    _lmb_base=$(repo_base "$_lmb_repo")
+    [ -n "$_lmb_base" ] || continue
+    _lmb_keep=" $_lmb_base $(work_branches "$_lmb_repo" | tr '\n' ' ') "
+    # Lấy hết danh sách trước rồi mới hỏi git từng nhánh (tên nhánh không có khoảng trắng hay ký tự mẫu)
+    _lmb_list=$(git -C "$_lmb_dir" for-each-ref --format='%(refname)' refs/heads 2>/dev/null |
+      awk -v p="refs/heads/$_lmb_pre" 'index($0, p) == 1 { print substr($0, 12) }')
+    for _lmb_b in $_lmb_list; do
+      case "$_lmb_keep" in *" $_lmb_b "*) continue ;; esac
+      [ "$(is_merged_c "$_lmb_repo" "$_lmb_base" "$_lmb_b")" = yes ] || continue
+      echo "${_lmb_label}nhánh $_lmb_b đã merge vào $_lmb_base (kể cả squash): Master dọn worktree và xoá nhánh"
+    done
+  done
+}
+
+# lint_now: chỉ Master ghi .run/<ID>.now (dòng trạng thái cho monitor); Coder, Reviewer, Tester chờ ai thì ghi vào file
+# việc và to:. Monitor đã bỏ qua .now của ID không phải Master; lint nhắc để dòng ghi nhầm được dọn.
+lint_now() {
+  _ln_masters=" $(awk '{ sub(/\r$/, "") } $0 !~ /^[[:space:]]*#/ && $2 == "master" { printf "%s ", $1 }' "$AGENTS")"
+  for _ln_f in "$RUN"/*.now; do
+    [ -f "$_ln_f" ] || continue
+    _ln_id=${_ln_f##*/}; _ln_id=${_ln_id%.now}
+    _ln_txt=""; IFS= read -r _ln_txt < "$_ln_f"
+    case "$_ln_txt" in *[![:space:]]*) ;; *) continue ;; esac
+    case "$_ln_masters" in
+      *" $_ln_id "*) ;;
+      *) echo "\`.run/$_ln_id.now\`: chỉ Master ghi .now ($_ln_id không phải Master trong agents.txt); việc đang chờ ghi vào file việc và to:" ;;
+    esac
+  done
+}
+
 # lint: in các trạng thái bất thường, mỗi dòng một chỗ (không in gì là ổn).
 # Cách chuyền lượt bằng to: hỏng nhất ở chỗ một việc không còn ai cầm; hàm này tìm những chỗ đó.
 lint() {
+  # Kết quả dò merge chỉ đúng cho lần lint này (nhánh, fetch có thể đã đổi)
+  rm -f "$RUN/ismerged.cache"
   # Hook chặn mọi git push là lớp bảo vệ cho mọi công cụ AI; chưa cài thì Đại ca phải cài (agent không tự cài)
   if [ -f "$W/hooks/install.sh" ] && ! (cd "$ROOT" && sh workflow/hooks/install.sh --check) >/dev/null 2>&1; then
     echo "hook chặn git push chưa cài (hay bản cũ, trỏ sai nhà chung): Đại ca chạy sh workflow/hooks/install.sh --check để xem, rồi sh workflow/hooks/install.sh (agent không tự cài)"
@@ -205,6 +385,10 @@ lint() {
     [ -d "$fd" ] || continue
     fd=${fd%/}
     sst=""; [ -f "$fd/SPEC.md" ] && sst=$(fm "$fd/SPEC.md" status)
+    # Tính năng đã xong: không còn gì để kiểm, bỏ qua cả thư mục. Phần lớn thư mục là tính năng cũ, mỗi file mấy lệnh
+    # fm: kiểm cả chúng làm mỗi lần lint chậm thêm hàng chục giây trên Windows
+    [ "$sst" = "done" ] && continue
+    [ -f "$fd/SPEC.md" ] && lint_pending "$fd"
     for f in "$fd/SPEC.md" "$fd"/tasks/*.md "$fd"/questions/*.md "$fd"/bugs/*.md; do
       [ -f "$f" ] || continue
       rel=${f#$W/}
@@ -266,6 +450,8 @@ lint() {
   lint_slots
   lint_port_offsets
   [ "$HOME_MODE" = 1 ] && lint_home
+  lint_now
+  lint_merged_branches
   return 0
 }
 
@@ -378,15 +564,18 @@ make_prompt() {
   fi
 }
 
-# to_clipboard: chép stdin vào clipboard nếu máy có công cụ phù hợp (Windows, macOS, Linux)
+# to_clipboard: chép stdin vào clipboard nếu máy có công cụ phù hợp (Windows, macOS, Linux).
+# Mã 0: đã chép; 1: có công cụ mà chép lỗi; 2: máy không có công cụ nào.
+# Lỗi của công cụ bị ẩn (clip.exe in "ERROR: Access is denied." khi ứng dụng khác đang giữ clipboard, xclip in lỗi khi
+# không có màn hình): nơi gọi báo một câu dễ hiểu kèm chỗ để lời nhắn.
 to_clipboard() {
   if command -v clip.exe >/dev/null 2>&1 && command -v iconv >/dev/null 2>&1; then
     # clip.exe chỉ hiểu đúng tiếng Việt khi nhận UTF-16LE
-    iconv -f UTF-8 -t UTF-16LE | clip.exe
-  elif command -v pbcopy >/dev/null 2>&1; then pbcopy
-  elif command -v wl-copy >/dev/null 2>&1; then wl-copy
-  elif command -v xclip >/dev/null 2>&1; then xclip -selection clipboard
-  else cat >/dev/null; return 1
+    iconv -f UTF-8 -t UTF-16LE | clip.exe 2>/dev/null
+  elif command -v pbcopy >/dev/null 2>&1; then pbcopy 2>/dev/null
+  elif command -v wl-copy >/dev/null 2>&1; then wl-copy 2>/dev/null
+  elif command -v xclip >/dev/null 2>&1; then xclip -selection clipboard 2>/dev/null
+  else cat >/dev/null; return 2
   fi
 }
 
@@ -523,8 +712,45 @@ write_status() { # write_status <kết quả scan>
   fi
 }
 
+# unit_sub_repos: repo con khai bằng UNIT_REPO trong file unit ở chế độ một repo (bố cục cũ; hooks/install.sh cũng cài
+# hook vào đó). Lọc như hooks/install.sh: giá trị gán cuối của mỗi file, bỏ trống, ".", đường dẫn tuyệt đối, có "..".
+unit_sub_repos() {
+  awk 'FNR == 1 { if (v != "") print v; v = "" }
+       /^UNIT_REPO=/ { v = substr($0, 11); sub(/[ \t]#.*$/, "", v); gsub(/["\047 \t\r]/, "", v) }
+       END { if (v != "") print v }' "$W"/stack/*.sh 2>/dev/null |
+    awk '$0 != "." && $0 !~ /^\// && $0 !~ /^[A-Za-z]:/ && $0 !~ /(^|\/)\.\.(\/|$)/ && !seen[$0]++'
+}
+
+# lint_sig: dấu của mọi thứ lint đọc: nội dung file trao đổi, .now, .hist, agents.txt, project.conf, repos.conf, file
+# unit, luồng, bản hook của kit; ở từng repo: chỗ đặt hook (core.hooksPath, husky), hook pre-push đã cài, các nhánh
+# (heads, origin). Nhà chung không phải repo git nên lặp từng repo trong repos.conf. Lấy theo nội dung chứ không theo
+# giờ sửa: chạy được cả trên macOS (ls --time-style chỉ có ở bản GNU), không bỏ sót hai lần sửa trong cùng một giây.
+# Vài tiến trình mỗi vòng quét, thay cho hàng trăm lệnh fm, git của lint.
+LAST_LINT=0; LAST_LINT_SIG=""; LINT_EVERY=300
+lint_sig() {
+  if [ "$HOME_MODE" = 1 ]; then _ls_repos=$(repo_names 2>/dev/null); else _ls_repos=". $(unit_sub_repos)"; fi
+  {
+    for f in "$W"/F-*/*.md "$W"/F-*/*/*.md "$RUN"/*.now "$RUN"/*.hist "$AGENTS" "$W/project.conf" "$REPOS" \
+             "$W"/stack/*.sh "$W"/streams/*.conf "$W/hooks/pre-push" "$W/hooks/install.sh"; do
+      [ -f "$f" ] && printf '%s\n' "$f"
+    done
+    cat "$W"/F-*/*.md "$W"/F-*/*/*.md "$RUN"/*.now "$RUN"/*.hist "$AGENTS" "$W/project.conf" "$REPOS" \
+        "$W"/stack/*.sh "$W"/streams/*.conf "$W/hooks/pre-push" "$W/hooks/install.sh" 2>/dev/null
+    for _ls_n in $_ls_repos; do
+      if [ "$_ls_n" = . ]; then _ls_d=$ROOT; else _ls_d="$ROOT/$_ls_n"; fi
+      _ls_h=$(git -C "$_ls_d" rev-parse --git-path hooks 2>/dev/null)
+      case $_ls_h in ''|/*|[A-Za-z]:*) ;; *) _ls_h="$_ls_d/$_ls_h" ;; esac
+      printf '%s %s\n' "$_ls_n" "$_ls_h"
+      # Hook thường, hook kiểu husky (.husky/_/h gọi .husky/pre-push)
+      [ -z "$_ls_h" ] || cat "$_ls_h/pre-push" "$_ls_h/h" "${_ls_h%/*}/pre-push" 2>/dev/null
+      git -C "$_ls_d" for-each-ref --format='%(refname) %(objectname)' refs/heads refs/remotes/origin 2>/dev/null
+    done
+  } | cksum
+}
+
 tick() {
   data=$(scan)
+  beat
   # Agent trong agents.txt
   grep -v '^[[:space:]]*#' "$AGENTS" | grep -v '^[[:space:]]*$' | while read -r id role mode cmd; do
     # subagent: Master tự gọi trong phiên chat của nó, watch.sh không đánh thức và không báo
@@ -571,7 +797,12 @@ tick() {
       window) echo "$files" > "$RUN/$id.list"; open_window "$id" "$role" "$cmd" "$files" ;;
       *)
         make_prompt "$id" "$role" "$files" > "$RUN/$id.prompt"
-        if to_clipboard < "$RUN/$id.prompt"; then where="đã chép vào clipboard, mở công cụ rồi dán"; else where="xem workflow/.run/$id.prompt"; fi
+        to_clipboard < "$RUN/$id.prompt"
+        case $? in
+          0) where="đã chép vào clipboard, mở công cụ rồi dán" ;;
+          2) where="ở workflow/.run/$id.prompt" ;;
+          *) where="không chép được vào clipboard (ứng dụng khác đang giữ hoặc máy đang khoá), lời nhắn ở workflow/.run/$id.prompt" ;;
+        esac
         notify "Có việc cho $id ($role): $(echo $files). Lời nhắn $where." ;;
     esac
   done
@@ -587,8 +818,16 @@ $(owner_lines "$(echo "$data" | awk -F'|' '$1=="owner"')" | tr -d '`')"
   else
     rm -f "$RUN/owner.sig"
   fi
-  # Trạng thái bất thường: ghi cho STATUS.md và monitor, báo khi danh sách thay đổi
-  lint > "$RUN/lint.txt"
+  beat
+  # Trạng thái bất thường: ghi cho STATUS.md và monitor, báo khi danh sách thay đổi. Đây là bước nặng nhất (nhiều lệnh
+  # fm, git): chỉ chạy lại khi lint_sig đổi, khi quá LINT_EVERY giây (lint kiểm "chờ quá STALE giờ", theo đồng hồ), hay
+  # chưa có lint.txt. Ghi file tạm rồi đổi tên, để monitor và STATUS.md không đọc phải file đang viết dở.
+  sig=$(lint_sig); now=$(date +%s)
+  if [ "$sig" != "$LAST_LINT_SIG" ] || [ $((now - LAST_LINT)) -ge "$LINT_EVERY" ] || [ ! -f "$RUN/lint.txt" ]; then
+    LAST_LINT_SIG=$sig; LAST_LINT=$now
+    lint > "$RUN/lint.tmp" && mv "$RUN/lint.tmp" "$RUN/lint.txt"
+    beat
+  fi
   if [ -s "$RUN/lint.txt" ]; then
     s=$(cksum < "$RUN/lint.txt" | awk '{print $1}')
     if [ ! -f "$RUN/lint.sig" ] || [ "$s" != "$(cat "$RUN/lint.sig")" ]; then
@@ -696,7 +935,53 @@ tg_check() {
   if [ -z "$TG_PID" ] || ! kill -0 "$TG_PID" 2>/dev/null; then tg_start; fi
 }
 
-beat() { echo "$(date +%s) $INTERVAL $$" > "$RUN/watch.beat"; }
+# beat: nhịp tim "<giây> <chu kỳ> <pid> <số giây vòng quét trước>". Ghi cả giữa các bước của vòng quét (vòng quét chậm,
+# nhất là trên Git Bash, có thể lâu hơn ngưỡng 3 chu kỳ của monitor); số giây vòng trước để monitor nới ngưỡng thay vì
+# báo nhầm "đã dừng". Chỉ vòng lặp chính ghi (IN_LOOP), để --once, --lint không giả làm watch.sh đang chạy.
+TICK_SECS=0; IN_LOOP=0
+beat() { [ "$IN_LOOP" = 1 ] || return 0; echo "$(date +%s) $INTERVAL $$ $TICK_SECS" > "$RUN/watch.beat"; }
+
+# fetch_if_due: cứ FETCH phút thì `git fetch --prune origin` một lần ở mỗi repo có remote origin (nhà chung: mọi repo
+# trong repos.conf), để origin/<nhánh chính> mới và lint thấy MR vừa merge. Chỉ watch.sh fetch theo lịch (nhiều phiên
+# cùng fetch trên Windows dễ va nhau). Lỗi thì chỉ báo một dòng, vòng quét chạy tiếp.
+LAST_FETCH=0
+fetch_if_due() {
+  [ "$FETCH" -gt 0 ] || return 0
+  _fid_now=$(date +%s)
+  [ $((_fid_now - LAST_FETCH)) -ge $((FETCH * 60)) ] || return 0
+  LAST_FETCH=$_fid_now
+  # Đọc hết danh sách repo trước khi chạy git, không lặp `... | while read` (git có thể nuốt phần còn lại của stdin)
+  if [ "$HOME_MODE" = 1 ]; then _fid_repos=$(repo_names 2>/dev/null); else _fid_repos=.; fi
+  # nhịp tim trước mỗi lần fetch (không chỉ sau): fetch chậm không làm monitor tưởng watch.sh đã chết
+  for _fid_repo in $_fid_repos; do
+    beat
+    fetch_repo "$_fid_repo"
+  done
+  beat
+}
+
+# fetch_repo <repo>: `git fetch --quiet --prune origin` ở repo ("." là gốc dự án), không bao giờ chờ người nhập: không hỏi
+# mật khẩu (GIT_TERMINAL_PROMPT, GCM_INTERACTIVE của Git Credential Manager), ssh không hỏi gì (BatchMode; Đại ca đã có
+# lệnh ssh riêng qua GIT_SSH_COMMAND, GIT_SSH hay core.sshCommand thì giữ nguyên, kẻo mất khoá riêng), quá 120 giây thì
+# dừng (khi máy có lệnh timeout). Máy không có timeout (macOS) vẫn không treo mãi: ssh tự bỏ khi không nối được hay mất
+# tín hiệu (ConnectTimeout, ServerAlive*), https bỏ khi chậm dưới 1 KB/s quá 30 giây (http.lowSpeed*). Các biến chỉ đặt
+# cho riêng lệnh fetch này.
+FETCH_SSH='ssh -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=10 -o ServerAliveCountMax=3'
+fetch_repo() {
+  if [ "$1" = . ]; then _fr_dir=$ROOT; _fr_label=""; else _fr_dir="$ROOT/$1"; _fr_label="$1: "; fi
+  git -C "$_fr_dir" remote get-url origin >/dev/null 2>&1 || return 0
+  set -- GIT_TERMINAL_PROMPT=0 GCM_INTERACTIVE=never
+  if [ -z "${GIT_SSH_COMMAND:-}" ] && [ -z "${GIT_SSH:-}" ] && ! git -C "$_fr_dir" config core.sshCommand >/dev/null 2>&1; then
+    set -- "$@" "GIT_SSH_COMMAND=$FETCH_SSH"
+  fi
+  [ "$HAS_TIMEOUT" = 1 ] && set -- "$@" timeout 120
+  _fr_out=$(env "$@" git -C "$_fr_dir" -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 fetch --quiet --prune origin 2>&1 < /dev/null)
+  _fr_code=$?
+  [ "$_fr_code" = 0 ] && return 0
+  if [ "$_fr_code" = 124 ] && [ "$HAS_TIMEOUT" = 1 ]; then _fr_why="quá 120 giây"
+  else _fr_why=$(printf '%s\n' "$_fr_out" | awk 'NF { print; exit }'); fi
+  say "${_fr_label}git fetch lỗi (thử lại sau $FETCH phút): ${_fr_why:-mã $_fr_code}"
+}
 
 STOP_REASON=""
 on_exit() {
@@ -761,12 +1046,17 @@ trap 'STOP_REASON="Ctrl+C"; exit 130' INT
 trap 'STOP_REASON="lệnh --stop"; exit 143' TERM
 trap 'STOP_REASON="terminal bị đóng"; exit 129' HUP
 SRC_SIG=$(cksum < "$W/watch.sh")
+IN_LOOP=1
 beat
 say "Bắt đầu theo dõi $W, quét mỗi $INTERVAL giây. Dừng: Ctrl+C, hoặc sh workflow/watch.sh --stop ở terminal khác."
 monitor_start
 tg_start
 while true; do
+  t0=$(date +%s)
+  fetch_if_due
+  beat
   tick
+  TICK_SECS=$(( $(date +%s) - t0 ))
   beat
   monitor_check
   tg_check

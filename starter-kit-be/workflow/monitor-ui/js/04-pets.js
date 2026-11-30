@@ -3,9 +3,11 @@
 // Chó đi dạo, thỉnh thoảng ra ngồi cạnh bàn bạn hay về ổ ngủ. Chuột chui ra từ lỗ chân tường chạy một vòng rồi về,
 // mèo rượt theo; chuột về lỗ thì mèo ngồi canh. Chó đi sát mèo thì mèo giật mình nhảy lên rồi bỏ chạy.
 // Lớp #pets riêng, không bị thay khi trang làm mới 3 giây.
-const XL=16,XR=OWNER_X,BASE_Y=124,q4=v=>Math.round(v/4)*4;
-// BASE_END: lối sát tường dừng ở đây (trước bàn của bạn); SPOT_Y: chó ngồi trên thảm đỏ ngay dưới bàn, không che biển "BẠN"
-const BASE_END=q4(AX-32),SPOT_Y=q4(FLOOR_Y+42);
+const XL=16,BASE_Y=124,q4=v=>Math.round(v/4)*4;
+// XR (lối dọc trên thảm đỏ), XIN (lối dọc trái của các dãy bàn: XL, hay sát phải phòng chờ cột trái), BASE_END (lối sát tường
+// dừng ở đây, trước bàn của bạn) đổi theo bề rộng cảnh: sceneLayout (03-office.js) gán lại. SPOT_Y: chó ngồi trên thảm đỏ
+// ngay dưới bàn, không che biển "BẠN"
+let XR=OWNER_X,XIN=XL,BASE_END=q4(AX-32);const SPOT_Y=q4(FLOOR_Y+42);
 // BASE_X0: lối sát tường bắt đầu sau mép phải biển tên cuối ở cây nước (COOLER_RIGHT) thêm nửa bề ngang con vật,
 // để con vật không đè lên chân người đứng uống nước và hàng biển tên đầu (y 120-140)
 const PET_HALF_W=16,COOLER_RIGHT=COOLER_X+(COOLER_MAX-1)*COOLER_STEP+(COOLER_ROWS*COOLER_STEP-2)/2,BASE_X0=q4(COOLER_RIGHT+PET_HALF_W);

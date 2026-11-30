@@ -24,6 +24,8 @@
 
 ## 1. Chép bộ khởi đầu vào dự án
 
+**Cách nhanh: dùng plugin** (lệnh cài đầy đủ ở [plugin/README.md](plugin/README.md), mục "Cài"). Claude Code: `/plugin marketplace add <chủ>/<repo>#v<bản>`, `/plugin install workflow@multi-agent-workflow`, rồi gõ `/workflow:init` trong dự án. Gemini CLI: `gemini extensions install https://github.com/<chủ>/<repo> --ref gemini-v<bản>`, rồi `/workflow:init`. Antigravity: cài từ một bản clone (`agy plugin install <bản clone>/plugin/dist/antigravity`), rồi `/workflow-init`. Lệnh này chép bộ khởi đầu dưới đây vào dự án, file đã có thì giữ nguyên và báo để gộp tay (xem "Dự án đã có" bên dưới). Sau này cập nhật bằng `/workflow:upgrade`. Không dùng plugin thì chạy tay `node plugin/scripts/kit.mjs init` tại thư mục dự án (đường dẫn tới repo này), hoặc chép tay như sau.
+
 Chép **toàn bộ nội dung** thư mục [starter-kit/](starter-kit/) vào **thư mục gốc** dự án:
 
 ```
@@ -32,7 +34,8 @@ CLAUDE.md                  Claude Code tự đọc: nạp sẵn AGENTS.md (dòng
 GEMINI.md                  Gemini CLI tự đọc: nạp sẵn AGENTS.md
 .gitattributes             giữ script .sh và hook xuống dòng LF
 .claude/
-  settings.json            quyền cho Claude Code: cho chạy git và lệnh test thường gặp, chặn --force, --no-verify, chặn đọc .env
+  settings.json            quyền cho Claude Code: cho chạy git và lệnh test thường gặp, chặn --force, --no-verify, chặn đọc .env;
+                           đăng ký hook chặn đổi nhánh ở thư mục gốc (workflow/hooks/guard-root.cjs)
   agents/                  subagent Coder, Tester mà Master tự gọi
 workflow/
   agents.txt               danh sách agent và cách đánh thức (bạn điền ở bước 4)
@@ -41,7 +44,10 @@ workflow/
   watch.sh                 theo dõi file, đánh thức agent, sinh STATUS.md
   monitor.js               trang theo dõi local
   notify.sh                gửi Telegram
-  hooks/                   hook git chặn push thẳng lên nhánh chính (pre-push) và script cài (install.sh)
+  hooks/                   hook git chặn push thẳng lên nhánh chính (pre-push) và script cài (install.sh);
+                           guard-root.cjs: hook (Claude Code; Gemini CLI, Antigravity qua plugin) chặn agent switch, checkout,
+                           rebase, reset, stash, merge ở thư mục gốc (thư mục gốc là của bạn; agent làm trong worktree),
+                           và chặn --no-verify, push đè ở mọi nơi
   .gitignore               bỏ qua các file do watch.sh sinh ra và workflow/.env
 ```
 
@@ -88,7 +94,7 @@ Dùng khi repo là của team và bạn chỉ muốn thử workflow trên máy m
 ' >> .git/info/exclude
    ```
 2. **Team đã commit `CLAUDE.md`:** đừng sửa nó. Chép `CLAUDE.md` của bộ khởi đầu thành **`CLAUDE.local.md`**. Claude Code tự nạp `CLAUDE.local.md` ngay sau `CLAUDE.md`, kể cả cho subagent, và dòng `@AGENTS.md` trong đó vẫn có tác dụng.
-3. **Team đã commit `.claude/settings.json`:** đừng sửa nó. Gộp `allow` và `deny` của bộ khởi đầu vào **`.claude/settings.local.json`** (file cá nhân, thường đã bị ignore; nếu chưa thì thêm `/.claude/settings.local.json` vào `.git/info/exclude`).
+3. **Team đã commit `.claude/settings.json`:** đừng sửa nó. Gộp `allow`, `deny` và khối `hooks` (hook `guard-root.cjs`) của bộ khởi đầu vào **`.claude/settings.local.json`** (file cá nhân, thường đã bị ignore; nếu chưa thì thêm `/.claude/settings.local.json` vào `.git/info/exclude`). Hook của team và hook của workflow chạy cùng nhau, không đè nhau.
 4. Không chép `.gitattributes` của bộ khởi đầu: file workflow không lên git nên không cần.
 5. Trong `workflow/project.conf`: `WORKFLOW_IN_GIT=no`, thường kèm `DELIVERY=mr` và `BASE_BRANCH` đúng nhánh của team.
 6. Chạy `sh workflow/hooks/install.sh` (tự xử lý husky như trên).
@@ -270,13 +276,21 @@ sh workflow/watch.sh
 - Khu **"Cần bạn"** ngay bên dưới.
 - **Văn phòng kiểu hoạt hình:**
   - mỗi tính năng là **một dãy bàn** có thảm màu riêng;
-  - Master ngồi bàn lớn đầu dãy, Coder và Tester ở các bàn kế tiếp, ngồi quay lưng nhìn màn hình; dãy dài thì tự xuống hàng;
+  - Master ngồi bàn lớn đầu dãy, Coder và Tester ở các bàn kế tiếp, ngồi quay lưng nhìn màn hình; dãy dài thì tự xuống hàng, dãy ít người thì hẹp lại và xếp cạnh dãy khác; Master còn việc dở mà không thuộc tính năng nào (làn trực tiếp, chờ MR…) ngồi ở dãy "Làm trực tiếp", chỉ Master thật sự rảnh mới ra phòng chờ;
+  - trang rộng hết màn hình: màn càng rộng thì mỗi hàng càng nhiều bàn; màn rộng (từ khoảng 1280px) có thêm phòng chờ và góc giải trí ngoài cùng bên trái; văn phòng chiếm hết chiều cao màn hình (cao hơn thì tự thu nhỏ cho vừa); chú thích các ký hiệu ở nút ❔ CHÚ THÍCH trên đầu trang;
   - nhìn hành động là biết trạng thái: gõ phím là đang làm, gõ ngón tay là có việc chờ, giơ tay "?" là đang chờ Master trả lời, bọ đỏ trên bàn là có lỗi Tester báo, Master đứng dậy quay lại giơ tờ giấy "!" là chờ bạn, gật gù "z" là rảnh. Dưới mỗi bàn có biển tên kèm trạng thái;
-  - agent rảnh đứng uống nước ở cây nước; được gọi vào việc thì đi bộ về bàn;
-  - cửa mở nghĩa là có việc chờ bạn; đồng hồ đứng và đèn tắt nghĩa là `watch.sh` không chạy; tính năng vừa xong thì có pháo giấy; chó, mèo, chuột chạy khắp văn phòng: chuột chui ra từ lỗ chân tường, mèo rượt theo, chó đi dạo rồi về ổ ngủ ở góc nghỉ (bấm vào chúng thử xem);
-  - bàn "BẠN" ở góc phải là của bạn: có việc chờ bạn thì hiện `!`, bấm vào để tới mục "Cần bạn".
+  - agent rảnh ngồi sofa ở phòng chờ (màn hẹp thì đứng uống nước ở cây nước); được gọi vào việc thì đi bộ về bàn;
+  - cửa mở nghĩa là có việc chờ bạn; đồng hồ đứng và đèn tắt nghĩa là `watch.sh` không chạy; tính năng vừa xong thì có pháo giấy; chó, mèo, chuột chạy khắp văn phòng: chuột chui ra từ lỗ chân tường, mèo rượt theo, chó đi dạo rồi về ổ ngủ ở góc nghỉ. Bấm chó thì nó đuổi người gần nhất, bấm mèo thì nó nhảy lên bàn nằm cạnh bàn phím, bấm chuột thì nó chạy về hang;
+  - một việc kiểm tra đạt thì cả dãy bàn reo, có pháo giấy; một tính năng xong thì pháo hoa toàn màn hình (bấm để tắt) và cả văn phòng reo;
+  - thỉnh thoảng một người hiện bong bóng việc mình đang làm (như "T-03: Giới hạn số lần thử");
+  - Master chờ bạn có huy hiệu ⏱ đã chờ bao lâu (xanh, vàng, đỏ); mục "Cần bạn" cũng ghi đã chờ bao lâu;
+  - trời ngoài cửa sổ theo giờ thật (ngày, chiều tà, đêm; xem thử bằng `?gio=21` cuối địa chỉ trang);
+  - lâu lâu có tên trộm thò đầu qua cửa sổ, có lúc lẻn vào lấy bánh; chó thấy thì đuổi, bấm vào trộm cũng đuổi được (chỉ là trò vui, có biển đếm số lần đuổi trong ngày);
+  - nhiều đồ vật bấm được: bể cá, máy cà phê, máy bán nước, poster SHIP IT, cửa sổ (đổi thời tiết), đèn tường, chậu cây, TV phòng chờ (kênh tin mới), đồng hồ, bảng trắng, bát ăn của chó, hang chuột, bàn bi lắc và bóng bàn (rủ người rảnh ra chơi); xem đủ ở nút ❔ CHÚ THÍCH;
+  - trang trí theo mùa: Noel trong tháng 12, Tết quanh mùng 1 (xem thử bằng `?mua=noel`, `?mua=tet`);
+  - bàn "BẠN" (giữa phòng chờ và các phòng ban, có thảm đỏ chạy xuống) là của bạn: có việc chờ bạn thì hiện `!`, bấm vào để tới mục "Cần bạn". Thỉnh thoảng bạn rời bàn đi một vòng văn phòng (chó có khi đi theo) rồi về.
 - **Xem thử giao diện** mà không cần dự án: `node workflow/monitor.js --demo --port 4321`. Dữ liệu giả nằm trong thư mục tạm, cứ 9 giây đổi một cảnh (đi bộ, pháo giấy, tắt đèn).
-- **Bấm vào một agent** để xem file đang chờ nó và log gần nhất.
+- **Bấm vào một agent** để xem file đang chờ nó và log gần nhất. Bấm vào một **Master** thì thấy thêm Master đó đang làm gì (đã chờ bạn bao lâu), các tính năng nó phụ trách với tiến độ từng việc, câu hỏi và lỗi còn mở, ai đang chạy, và việc nào đang chờ bạn kèm câu cần nói.
 - Trang tự làm mới 3 giây một lần, **chỉ đọc**, và chỉ mở trên máy bạn: máy khác trong mạng không vào được.
 
 Không muốn chạy trang web thì mở `workflow/STATUS.md`. Trong VS Code, bản xem trước Markdown (`Ctrl+Shift+V`) tự cập nhật khi file đổi.
@@ -322,7 +336,8 @@ Từ đây (làn đủ; làn nhanh bỏ bước duyệt và khảo sát):
 | Có việc mới cho agent `window` mà cửa sổ của nó đang mở | `watch.sh` báo. Bạn gõ vào cửa sổ đó: *"Xử lý việc đang chờ"* |
 | Báo cáo xong (`SPEC.md` có `to: owner`) | Báo cáo luôn có: nhánh, danh sách file đã đổi, lệnh xem diff, lệnh chạy test, cách thử. Bạn thử trên server **Master đã chạy sẵn từ worktree tích hợp** (địa chỉ ghi trong báo cáo); xem code thì mở thư mục worktree đó trong trình soạn thảo. Đó đúng là bản sẽ vào `main`, mỗi việc một commit. Rồi nói **"đạt"** hoặc chỉ ra chỗ chưa đạt. Không cần `git switch` ở thư mục dự án: thư mục đó để yên cho bạn và các phiên Master khác |
 | Master đã gộp code | Master hỏi có push không. Đồng ý thì Master push; hoặc **bạn tự push:** `git push origin main` (với `DELIVERY=mr` thì push nhánh `feat/…` rồi mở MR) |
-| Đã push nhánh MR (`DELIVERY=mr`) | Tính năng ở trạng thái **đã giao, chờ merge** (`delivered`). Khi MR vào nhánh chính, Master thấy ở lần "xử lý việc đang chờ" kế tiếp và chuyển sang **xong** (`done`) |
+| Đã push nhánh MR (`DELIVERY=mr`) | Tính năng ở trạng thái **đã giao, chờ merge** (`delivered`). `watch.sh` tự `git fetch` mỗi 10 phút (`--fetch 10`) và dò nhánh đã merge, kể cả khi nhánh xa đã bị xoá hay MR gộp kiểu squash. Merge rồi thì monitor ghi "đã merge, chờ Master dọn" và **không tính** vào số việc chờ bạn; Master chuyển sang **xong** (`done`) và dọn worktree, nhánh |
+| Nhờ Master review MR | Master ghi kết quả vào `workflow/reviews/MR-<số>.md` (commit đã xem, từng điểm và trạng thái). Lần review sau chỉ xem phần mới từ commit đã ghi |
 
 **Lời nhắn cho agent `manual`**, nếu máy không chép được vào clipboard (lời nhắn cũng được lưu ở `workflow/.run/<ID>.prompt`):
 ```text

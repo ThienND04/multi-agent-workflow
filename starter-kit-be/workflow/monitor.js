@@ -87,10 +87,15 @@ function demoSetup() {
     clear();
     put('agents.txt', [
       'master-01 master manual phiên chat chính', 'master-02 master manual phiên chat song song', 'master-03 master manual phiên chat thứ ba',
+      'master-04 master manual phiên chat thứ tư',
       'coder-01 coder subagent coder', 'coder-02 coder subagent coder', 'coder-03 coder auto claude -p --model sonnet',
       'coder-04 coder subagent coder-pro', 'coder-05 coder subagent coder', 'coder-06 coder subagent coder',
+      'coder-07 coder subagent coder', 'coder-08 coder subagent coder',
       'reviewer-01 reviewer subagent reviewer',
-      'tester-01 tester subagent tester', 'tester-02 tester window agy -i', 'tester-03 tester manual Antigravity'].join('\n') + '\n');
+      'tester-01 tester subagent tester', 'tester-02 tester window agy -i', 'tester-03 tester manual Antigravity',
+      'tester-04 tester subagent tester'].join('\n') + '\n');
+    // master-04 rảnh thật, cùng coder-07, coder-08, tester-04 rảnh: cây nước hết chỗ, người còn lại ngồi phòng chờ
+    put('.run/master-04.now', 'Rảnh, vừa xong F-100\n');
     const t = Math.floor(Date.now() / 1000);
     put('.run/watch.beat', (step === 3 ? t - 900 : t) + ' 30 1\n');
     // Nhà chung nhiều repo: hai luồng việc trên ba repo, để thấy bộ lọc "Xem" ở đầu trang
@@ -171,10 +176,13 @@ function readFeatures() {
     const specText = read(path.join(fd, 'SPEC.md'));
     const s = frontmatter(specText);
     const items = [];
+    // Lần sửa cuối của file (ms): trang tính "đã chờ bạn bao lâu" từ đây. Chỉ là ước lượng (sửa chính tả cũng đổi);
+    // không đọc được thì 0, trang coi như không biết
+    const mtimeOf = rel => { try { return fs.statSync(path.join(fd, rel)).mtimeMs; } catch { return 0; } };
     const add = (rel, m, kind, text) => items.push({
       path: dir + '/' + rel, file: rel, kind, id: m.id || rel, title: m.title || '', status: m.status || '',
       to: m.to || 'none', assignee: m.assignee || '', reviewer: m.reviewer || '', tester: m.tester || '', from: m.from || '',
-      repo: listOf(m.repo).join(', '),
+      repo: listOf(m.repo).join(', '), at: mtimeOf(rel),
       // Chỉ kèm nội dung khi file đang chờ chủ dự án
       sections: m.to !== 'owner' ? [] : kind === 'spec' ? sections(text, /cách thử|báo cáo/i) : [{ title: 'Nội dung', text: bodyOf(text) }],
     });
@@ -222,12 +230,16 @@ function readMasters() {
   return out;
 }
 
-// watch.sh ghi .run/watch.beat "<giây> <chu kỳ> <pid>" mỗi vòng quét; dừng đàng hoàng thì ghi .run/watch.stopped
+// watch.sh ghi .run/watch.beat "<giây> <chu kỳ> <pid> <số giây vòng quét trước>" nhiều lần mỗi vòng quét (bản cũ
+// chỉ có 3 trường); dừng đàng hoàng thì ghi .run/watch.stopped
 function readWatch() {
   const b = read(path.join(RUNDIR, 'watch.beat')).trim().split(/\s+/);
   if (b[0]) {
-    const at = Number(b[0]) * 1000, iv = Number(b[1]) || 30;
-    return { state: Date.now() - at < (iv * 3 + 30) * 1000 ? 'running' : 'dead', at };
+    // Vòng quét chậm (Git Bash, nhiều file) thì nới ngưỡng theo nó, kẻo báo nhầm "đã chết" khi watch.sh vẫn đang quét
+    // dở; chậm hơn 2 chu kỳ thì báo "chậm" để Đại ca biết agent sẽ được đánh thức trễ
+    const at = Number(b[0]) * 1000, iv = Number(b[1]) || 30, tick = Number(b[3]) || 0;
+    const limit = Math.max(iv * 3, tick * 2) + 30;
+    return { state: Date.now() - at < limit * 1000 ? 'running' : 'dead', at, tick, slow: tick > iv * 2 };
   }
   const s = read(path.join(RUNDIR, 'watch.stopped')).trim();
   if (s) { const i = s.indexOf(' '); return { state: 'stopped', at: Number(i > 0 ? s.slice(0, i) : s) * 1000, reason: i > 0 ? s.slice(i + 1) : '' }; }
@@ -316,6 +328,8 @@ function state() {
     hasWorkflow: isDir(W), agents, features, owner, unknown: [...unknown], masters, watch: readWatch(), home: readHome(),
     // Do watch.sh ghi mỗi lần quét (việc không ai cầm, status/to lệch, thiếu Nguồn:, chờ quá lâu)
     anomalies: read(path.join(W, '.run', 'lint.txt')).split(/\r?\n/).filter(Boolean).map(s => s.replace(/`/g, '')),
+    // Phiên bản giao diện: tab đang mở thấy v khác lần đầu thì tự tải lại trang (uiVersion() ở cuối file)
+    v: uiVersion(),
   };
 }
 
@@ -587,9 +601,39 @@ server.listen(port, '127.0.0.1', () => {
 // /ui/app.js, vì các phần gọi lẫn nhau và có lệnh chạy ngay lúc nạp). Đọc lại mỗi lần phục vụ: sửa giao diện
 // không cần khởi động lại monitor, chỉ cần tải lại trang.
 const UI_DIR = path.join(__dirname, 'monitor-ui');
+const UI_JS_RE = /^\d\d-[a-z-]+\.js$/;
 function uiFile(name) { return fs.readFileSync(path.join(UI_DIR, name), 'utf8'); }
 function uiScript() {
   const dir = path.join(UI_DIR, 'js');
-  return fs.readdirSync(dir).filter(n => /^\d\d-[a-z-]+\.js$/.test(n)).sort()
+  return fs.readdirSync(dir).filter(n => UI_JS_RE.test(n)).sort()
     .map(n => '// ===== ' + n + ' =====\n' + fs.readFileSync(path.join(dir, n), 'utf8')).join('\n');
+}
+
+// Phiên bản giao diện (v trong /api/state): băm tên, giờ sửa, cỡ của các file trang phục vụ (index.html, style.css,
+// js/NN-*.js) và chính monitor.js. Sửa giao diện, hay watch.sh nạp monitor bản mới, thì v đổi và mọi tab đang mở tự tải
+// lại, không phải F5 từng tab. Chỉ stat, không đọc nội dung. Nhớ đệm UI_VERSION_TTL_MS: nhiều tab cùng hỏi 3 giây một lần
+// không phải stat lại cả thư mục. stat lỗi (file đang được lưu, vừa đổi tên) thì giữ v cũ, kẻo tab tải lại hai lần liền
+const UI_VERSION_TTL_MS = 2000;
+const UI_VERSION_LEN = 12;
+const uiVer = { at: 0, v: '', err: '' };
+function uiVersion() {
+  const now = Date.now();
+  if (uiVer.v && now - uiVer.at < UI_VERSION_TTL_MS) return uiVer.v;
+  uiVer.at = now;
+  try {
+    const jsDir = path.join(UI_DIR, 'js');
+    const files = [path.join(UI_DIR, 'index.html'), path.join(UI_DIR, 'style.css')]
+      .concat(fs.readdirSync(jsDir).filter(n => UI_JS_RE.test(n)).sort().map(n => path.join(jsDir, n)), __filename);
+    // mã phiên UI của tiến trình này cũng vào phép băm: monitor khởi động lại (watch.sh --restart, sập rồi bật lại) mà không
+    // file nào đổi thì v vẫn đổi, tab tải lại và nhận UI_TOKEN mới; không thì mọi nút ghi trả 403 tới khi F5
+    const h = crypto.createHash('sha1').update(UI_TOKEN + '\n');
+    for (const f of files) { const st = fs.statSync(f); h.update(path.relative(__dirname, f) + ':' + st.mtimeMs + ':' + st.size + '\n'); }
+    uiVer.v = h.digest('hex').slice(0, UI_VERSION_LEN);
+    uiVer.err = '';
+  } catch (e) {
+    // Chỉ in một lần cho mỗi lỗi: file thiếu hẳn thì lần hỏi nào (2 giây một lần) cũng lỗi
+    if (e.message !== uiVer.err) console.error('Không tính được phiên bản giao diện, giữ bản cũ: ' + e.message);
+    uiVer.err = e.message;
+  }
+  return uiVer.v;
 }
