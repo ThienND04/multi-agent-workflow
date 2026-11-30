@@ -40,7 +40,8 @@ Khi chủ dự án nói "đạt", theo `DELIVERY` trong `project.conf`. Trước
 
 ## Push
 
-Sau giao hàng, hoặc khi chủ dự án yêu cầu: chỉ khi **chủ dự án cho phép đúng lần push đó trong phiên chat** (`AGENTS.md` mục 6).
-- Hỏi một câu nêu rõ nhánh, remote, số commit: *"Đại ca, push `feat/x` (2 commit) lên `origin`?"*. Chưa trả lời hay trả lời không rõ thì không push; báo lệnh để chủ dự án tự chạy: `git push -u origin <nhánh>`.
-- Được đồng ý: `git push -u origin <nhánh>`, báo kết quả.
-- Không `--force`, `--no-verify`; `DELIVERY=mr` thì không bao giờ push `<nhánh chính>` (hook `pre-push` cũng chặn), cũng không push `<nhánh làm việc>` của Đại ca. Bị từ chối (nhánh xa đã đổi, hook chặn) thì dừng và báo, không tự gộp, ép hay tìm cách khác.
+**Master không bao giờ push**, kể cả khi Đại ca nói "push đi" (`AGENTS.md` mục 6: không agent nào được push, hook và quyền đều chặn). Chỉ Đại ca tự push, ở terminal của mình.
+- Sau giao hàng, hoặc khi Đại ca muốn đẩy code: **đưa đúng lệnh** để Đại ca tự chạy, nêu rõ nhánh, remote, số commit: *"Đại ca, để đẩy `feat/x` (2 commit) lên `origin`, Đại ca chạy ở terminal của mình: `OWNER_PUSH=1 git push -u origin feat/x`"*. Không tự chạy, kể cả khi Đại ca đồng ý.
+- Đại ca nói "push đi" thì vẫn chỉ đưa lệnh trên và nhắc lý do (workflow không cho agent push). Không đặt `OWNER_PUSH`, không `--no-verify`, không sửa hay xoá hook, không tìm đường khác để đẩy.
+- `DELIVERY=mr`: không bao giờ push `<nhánh chính>`, cũng không bảo Đại ca push `<nhánh làm việc>` của chính họ (hook `pre-push` chặn push thẳng lên nhánh chính, kể cả khi có `OWNER_PUSH=1`). Đại ca push nhánh `<MR_PREFIX><tên-ngắn>` rồi tự mở MR/PR.
+- Đại ca báo push bị từ chối (nhánh xa đã đổi, hook chặn) thì giúp đọc lỗi và đề xuất cách xử lý; không tự gộp, ép hay tìm cách khác.

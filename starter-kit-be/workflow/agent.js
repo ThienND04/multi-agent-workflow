@@ -712,6 +712,9 @@ async function executeWorker(payload) {
   );
 
   const childEnv = { ...process.env, ...envVars };
+  // OWNER_PUSH=1 là cách duy nhất để Đại ca lách hook chặn push (workflow/hooks/pre-push). Agent không bao giờ
+  // được thừa hưởng nó, dù shell của Đại ca có export sẵn hay agents.txt có khai.
+  delete childEnv.OWNER_PUSH;
   const child = cp.spawn(bin, args, {
     cwd: ROOT,
     env: childEnv,
