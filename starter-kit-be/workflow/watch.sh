@@ -179,9 +179,9 @@ lint() {
       rel=${f#$W/}
       to=$(fm "$f" to); [ -n "$to" ] || to="none"
       st=$(fm "$f" status)
-      # Người được giao (assignee, tester, master) phải có trong agents.txt, kể cả khi chưa đến lượt họ:
+      # Người được giao (assignee, reviewer, tester, master) phải có trong agents.txt, kể cả khi chưa đến lượt họ:
       # bắt lỗi ngay lúc Master viết file việc, trước khi to: chuyển tới một ID không ai đánh thức được
-      for k in assignee tester master; do
+      for k in assignee reviewer tester master; do
         v=$(fm "$f" "$k")
         [ -n "$v" ] || continue
         case "$ids" in *" $v "*) ;; *) echo "\`$rel\`: $k: $v không có trong agents.txt" ;; esac
@@ -196,7 +196,7 @@ lint() {
         */tasks/*)
           if [ "$to" = "none" ]; then
             case "$st" in
-              review|reviewed|ready|in_progress|in_test|reopened)
+              review|reviewed|ready|in_progress|in_review|in_test|reopened)
                 # Việc "Kế hoạch kiểm thử" (kind: test-plan) của tính năng tạo trước khi bỏ loại việc này: bình thường
                 if [ "$st" = "reviewed" ] && [ "$(fm "$f" kind)" = "test-plan" ]; then :
                 elif ! has_open_question "$fd" "$(fm "$f" blocked_by)"; then
@@ -209,6 +209,9 @@ lint() {
             else
               want=""
               case "$st" in
+                in_review)
+                  want=$(fm "$f" reviewer)
+                  [ -n "$want" ] || echo "\`$rel\`: status: in_review nhưng việc không có dòng reviewer:" ;;
                 in_test) want=$(fm "$f" tester) ;;
                 ready|in_progress|reopened) want=$(fm "$f" assignee) ;;
               esac

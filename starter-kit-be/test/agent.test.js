@@ -321,6 +321,44 @@ test('watch.sh --once đánh thức agent auto qua agent.js và dùng lại sess
   assert.equal(calls[1].convId, sid1);
 });
 
+test('reviewer: lint hiểu in_review và dòng reviewer:, watch.sh --once đánh thức reviewer-01 đúng vai', t => {
+  const { repoDir, callLog, env } = createTempProject(t);
+  const taskPath = path.join(repoDir, 'workflow', 'F-001-demo', 'tasks', 'T-01.md');
+  const writeTask = (status, to, reviewerLine) => fs.writeFileSync(
+    taskPath,
+    `---\nid: T-01\ntitle: Review\nstatus: ${status}\nto: ${to}\nassignee: coder-01\n${reviewerLine}tester: tester-01\n---\n`,
+    'utf8'
+  );
+  const lint = () => run('sh', ['workflow/watch.sh', '--lint'], { cwd: repoDir, env }).stdout;
+
+  // SPEC.md mẫu đang `in_dev`, nên lint kiểm việc như bình thường.
+  writeTask('in_review', 'reviewer-01', 'reviewer: reviewer-01\n');
+  assert.doesNotMatch(lint(), /T-01/, 'việc in_review đúng người thì không có cảnh báo');
+
+  writeTask('in_review', 'tester-01', 'reviewer: reviewer-01\n');
+  assert.match(lint(), /status: in_review nhưng to: tester-01 \(lẽ ra là reviewer-01\)/);
+
+  writeTask('in_review', 'reviewer-01', '');
+  assert.match(lint(), /status: in_review nhưng việc không có dòng reviewer:/);
+
+  writeTask('in_review', 'reviewer-01', 'reviewer: reviewer-09\n');
+  assert.match(lint(), /reviewer: reviewer-09 không có trong agents\.txt/);
+
+  writeTask('in_review', 'none', 'reviewer: reviewer-01\n');
+  assert.match(lint(), /không ai cầm \(status: in_review/);
+
+  // Đánh thức thật: việc in_review to: reviewer-01 phải gọi đúng tool, kèm file vai reviewer.md.
+  writeTask('in_review', 'reviewer-01', 'reviewer: reviewer-01\n');
+  const tick = run('sh', ['workflow/watch.sh', '--once'], { cwd: repoDir, env });
+  assert.equal(tick.status, 0, tick.stderr);
+  const waited = run('sh', ['workflow/agent.sh', 'wait', 'reviewer-01'], { cwd: repoDir, env });
+  assert.equal(waited.status, 0, waited.stderr);
+  const calls = readCalls(callLog);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].tool, 'claude');
+  assert.ok(calls[0].args.some(a => a.includes('workflow/roles/reviewer.md') && a.includes('reviewer-01')), 'lời nhắn phải trỏ tới roles/reviewer.md');
+});
+
 test('chạy từ bên trong worktree vẫn trỏ đúng về repo chính', t => {
   const { repoDir, env } = createTempProject(t);
   const wtDir = path.join(repoDir, '.worktrees', 'test-wt');

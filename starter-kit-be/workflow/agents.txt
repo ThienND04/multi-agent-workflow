@@ -54,6 +54,11 @@ coder-02      coder   auto      agy --mode accept-edits
 tester-01     tester  auto      agy --mode accept-edits --effort high
 tester-02     tester  auto      claude --permission-mode acceptEdits --model opus
 
+# Reviewer (tuỳ chọn): chỉ đọc diff bằng mr7-review rồi báo, không sửa code. Chỉ được đánh thức khi việc có dòng
+# `reviewer: reviewer-01` và `status: in_review`. Việc không có dòng đó thì Tester tự đọc diff như trước.
+# Nên chọn model khác Coder. Không cần Reviewer thì xoá dòng này.
+reviewer-01   reviewer auto     claude --permission-mode acceptEdits --model opus
+
 # OpenCode via OpenRouter – API key đã cấu hình trong ~/.config/opencode/opencode.json
 # deepseek/deepseek-chat  = DeepSeek-V3: nhanh, rẻ, tốt cho coding
 # deepseek/deepseek-r1    = DeepSeek-R1: reasoning mạnh hơn, phù hợp tester
