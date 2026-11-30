@@ -247,6 +247,8 @@ const PROP_PAPER=['xxxxxxxxX','xMMMMMxxX','xxxxxxxxX','xMMMMxxxX','xxxxxxxxX','x
 const PROP_CUP=['zzzz.','xxxXx','xxxX.','xxxXx','xxxX.','XXXX.'];
 const PROP_LENS=['.uuuu.','uzzzwu','uzzzzu','uzzzzu','.uuuu.','.n....','.n....','n.....','n.....','n.....'];
 const PROP_BOOK=['wxxxxxXXxxxxxX','wxMMMxXXxMMMxX','wxxxxxXXxxxxxX','wxMMxxXXxMMxxX','qqqqqqqqqqqqqq'];
+// Điện thoại 4×5 ô (vỏ tối b, màn hình nước z sáng lên): giữa người, cột 10-13
+const PROP_PHONE=['bbbb','bzzb','bzzb','bzzb','bbbb'],PHONE_DC=10;
 const PAPER_W=9, CUP_TOP=20, CUP_DC=6; // tờ giấy rộng 9 ô, tay ở giữa mép dưới; cốc trước bụng: miệng cốc hàng 20, lệch trái f.r 6 ô
 
 /* ----- dựng hình ----- */
@@ -348,12 +350,17 @@ function sitBack(cx,y,L0,role,color,pose){
 }
 // Người đứng nhìn thẳng. hold: cup (cốc nước), paper (giơ tờ giấy), lens (kính lúp) hoặc rỗng.
 // Hoạt hình vui thêm: cheer (giơ hai tay reo mừng), book (cầm sách đọc), sit (ngồi nhìn thẳng: sofa, ghế lười)
-function standFront(cx,y,L0,role,color,hold){
+// Phòng chờ (03-office.js) ngồi mà cầm đồ: hold 'sit-cup', 'sit-book', 'sit-phone' (chân ngồi như 'sit', tay như cup, book,
+// phone). phone: điện thoại cầm trước bụng, hai tay thõng ôm hai bên
+function standFront(cx,y,L0,role,color,holdArg){
+ const hold0=holdArg||'';
  const {L,o,f,pal}=figSetup(L0,role,color),sl=g=>sleeveOf(g,o.def.sleeve),dy=f.dy;
- return figAt(cx,y,memoSprite(memoKey(L,role,color,'front/'+hold),()=>{
-  const ps=hold==='sit'?[]:legsStand(L,o,f),over=[];
+ const sit=hold0==='sit'||hold0.startsWith('sit-'),hold=hold0.startsWith('sit-')?hold0.slice(4):hold0;
+ return figAt(cx,y,memoSprite(memoKey(L,role,color,'front/'+hold0),()=>{
+  const ps=sit?[]:legsStand(L,o,f),over=[];
   ps.push(torsoPart(o,f,o.def.f,hold!=='cheer'));
-  if(hold==='sit')ps.push(fpart(sitLegsOf(f),25+dy));
+  if(sit)ps.push(fpart(sitLegsOf(f),25+dy));
+  if(hold==='phone')over.push(fpart(PROP_PHONE,21+dy,'','',PHONE_DC,{front:true}));
   if(hold==='book')ps.push(fpart(PROP_BOOK,22+dy,'','',5));
   if(hold==='cheer')ps.push(fpart(sl(armUpL(f)),4+dy),fpart(sl(armUpR(f)),4+dy));
   else{ps.push(fpart(sl(armL(f)),16+dy));

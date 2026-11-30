@@ -24,7 +24,8 @@ const FM_TIP_DX=30,FM_TIP_DY=-16,FM_WHISTLE_DX=14,FM_WHISTLE_DY=-18;
 const FM_BURST_RX=17,FM_BURST_RY=11,FM_BURST_SPIKES=12,FM_BURST_INNER=.62,FM_BURST_PAD=7,FM_BURST_FS=7.5;
 // Đường đi: giữa cửa (door() rộng 50), dải sàn dưới tường (đỉnh đầu ngay dưới hàng biển tên thứ ba ở cây nước, đáy 182;
 // chân ở 221, trên tiêu đề khối đầu TOP+6), lối dọc trái (như người đi chơi) và thảm đỏ bên phải
-const FM_DOOR_CX=DOOR_X+25,FM_FLOOR_Y=183,FM_AISLE_L=FUN_AISLE_X,FM_AISLE_R=OWNER_X;
+// Hai lối dọc đổi theo bề rộng cảnh (sceneLayout, 03-office.js): lối phải là thảm đỏ, lối trái sát phải phòng chờ cột trái nếu có
+const FM_DOOR_CX=DOOR_X+25,FM_FLOOR_Y=183;let FM_AISLE_L=FUN_AISLE_X,FM_AISLE_R=OWNER_X;
 // Kênh: dải sàn trống giữa hai hàng khối, đi ngang ở đây chứ không dọc theo dãy bàn (đè lên người ngồi, ghế, bàn). Đỉnh đầu
 // cách chỗ ở hàng bàn cuối của khối FM_CHANNEL_DY (đáy biển tên ở +78), chân ngay trên tiêu đề khối kế (+118). Kênh trên một
 // khối là kênh dưới của hàng khối phía trên: hai hàng bàn kề nhau ở hai khối cách nhau ROW_H+6+GAP+HEAD (h của khối trong build)

@@ -53,7 +53,8 @@ const PET_PLAIN={dog:'Gâu!',cat:'Meo!',mouse:'Chít!'}; // tắt hoạt hình v
 const DOG_SPD=1.5,DOG_TROT_SPD=3.2,CAT_TROT_SPD=3;
 // Ném bóng: bay từ tay bạn (đứng ở bàn BẠN) theo vòng cung, lâu và cao theo quãng xa (có chặn trên dưới); chạm sàn nảy
 // FETCH_HOPS lần rồi lăn tới điểm gần nhất trên lối chó mèo (bóng xoay FETCH_SPIN_DEG độ mỗi đơn vị lăn)
-const FETCH_FROM_X=OWNER_X-10,FETCH_FROM_Y=84,FETCH_GROUND_Y=FLOOR_Y+4;
+// FETCH_FROM_X theo bàn của bạn, dời khi cảnh đổi bề rộng (sceneLayout, 03-office.js)
+let FETCH_FROM_X=OWNER_X-10;const FETCH_FROM_Y=84,FETCH_GROUND_Y=FLOOR_Y+4;
 const FETCH_FLY_MS_PER=1.1,FETCH_FLY_MIN_MS=350,FETCH_FLY_MAX_MS=900,FETCH_ARC_K=.3,FETCH_ARC_MIN=18,FETCH_ARC_MAX=70;
 const FETCH_HOPS=2,FETCH_HOP_MS=180,FETCH_HOP_H=5,FETCH_ROLL_SPEED=.12,FETCH_SPIN_DEG=22;
 // Bóng nằm dưới bàn bạn FETCH_REST_MS rồi mờ dần FETCH_FADE_MS; giảm chuyển động: bóng hiện FETCH_HINT_MS ở chỗ bấm.
@@ -301,10 +302,10 @@ function dogVisitEnd(d){
 const perchSeats=()=>FUN_POI.sofa.seats.map(x=>({name:'sofa',x,dy:CAT_SOFA_DY})).concat(FUN_POI.beanbag.seats.map(x=>({name:'beanbag',x,dy:CAT_BEANBAG_DY})));
 // Mèo chọn bàn người đang chờ (không phải Master: bàn Master rộng, hai màn hình) hay chỗ trống trên sofa, ghế lười
 // (chỗ người đi chơi đang ngồi thì thôi; người tới ngồi sau thì mèo nằm trong lòng)
-// Đường lên mặt bàn của người ở chỗ s: mặt bàn bên trái màn hình; vào từ lối dọc gần hơn (XL bên trái, XR trên thảm đỏ),
-// đi dọc mép bàn (không băng qua biển tên); ra theo đường cũ
+// Đường lên mặt bàn của người ở chỗ s: mặt bàn bên trái màn hình; vào từ lối dọc gần hơn (XIN bên trái các dãy bàn, XR trên
+// thảm đỏ), đi dọc mép bàn (không băng qua biển tên, không băng qua phòng chờ cột trái); ra theo đường cũ
 function catDeskPlan(s){
- const px=s.x-CAT_DESK_DX,py=s.y+CAT_DESK_DY,side=px-XL<=XR-px?XL:XR,entry=nodeAt(side,py),e=G.get(entry);
+ const px=s.x-CAT_DESK_DX,py=s.y+CAT_DESK_DY,side=px-XIN<=XR-px?XIN:XR,entry=nodeAt(side,py),e=G.get(entry);
  return{desk:true,key:s.key,sx:s.x,sy:s.y,entry,inPath:[{x:side,y:py},{x:px,y:py}],outPath:[{x:side,y:py},{x:e.x,y:e.y}]}}
 // Đường lên sofa, ghế lười st ({name,x,dy}): theo lối dưới cùng tới ngay dưới ghế rồi nhảy lên; xuống thì nhảy ngược lại
 function catSeatPlan(st){
@@ -316,7 +317,7 @@ function catPerchStart(){
  const c=CRIT.cat;
  if(!c||c.mode!=='roam'||c.pet>0)return false;
  const desks=[...FUN.spots.values()].filter(s=>perchDeskOk(s)&&s.role!=='master'&&!FUN.hide.has(s.key));
- const taken=p=>[...FUN.actors].some(a=>a.seat&&a.seat.name===p.name&&a.seat.x===p.x);
+ const taken=p=>[...FUN.actors].some(a=>a.seat&&a.seat.name===p.name&&a.seat.x===p.x)||funSeatTaken(p.name,p.x);
  const seats=FUN.loungeY?perchSeats().filter(p=>!taken(p)):[];
  let p=null;
  if(desks.length&&(!seats.length||Math.random()<CAT_DESK_CHANCE))p=catDeskPlan(funPick(desks));

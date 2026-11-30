@@ -5,7 +5,8 @@
  API cho các phần sau:
   funMotion()                 được chuyển động: đang bật và máy không đặt giảm chuyển động (không thì chỉ hiện bong bóng thoại)
   FUN.spots                   chỗ của từng nhân vật ở lần vẽ gần nhất, key giống data-k ("<dãy>/<ID>", "direct/<ID>", "cooler/<ID>"):
-                              {id,key,zone:'desk'|'cooler',x,y (đỉnh đầu người đứng),pose (type|wait|idle|hand|stand|ghost),kind,
+                              ("lounge/<ID>": ngồi phòng chờ, có thêm seat {name,x} và act: cup|book|phone|nap)
+                              {id,key,zone:'desk'|'cooler'|'lounge',x,y (đỉnh đầu người đứng),pose (type|wait|idle|hand|stand|ghost|sit),kind,
                               txt (chữ trên bong bóng trạng thái: số việc chờ, "…", "z", "!", "?"),run (chỉ ở bàn: agent đang
                               chạy, có khi ở tính năng khác),dir,role,color}
   FUN_POI, funSeatY(def)      điểm đến lấy theo đồ đã vẽ: {zone:'top'|'lounge',seats:[x…],pose:'front'|'back'|'sit',hold,say:[…],carry}
@@ -63,6 +64,11 @@ const FUN_POI={
  beanbag:{zone:'lounge',seats:[290],pose:'sit',hold:'',say:['😴']},
  vending:{zone:'lounge',seats:[558],pose:'back',hold:'',say:['🥤','🥤 Hết nước ngọt?'],carry:'cup'},
 };
+// Đồ bên phải (cây lớn trên tường, máy bán nước ở góc nghỉ) dời theo bàn của bạn khi cảnh rộng hơn W_MIN dx đơn vị
+const FUN_POI_RIGHT={plant:598,vending:558};
+function funLayout(dx){Object.entries(FUN_POI_RIGHT).forEach(([k,x])=>{FUN_POI[k].seats=[x+dx]})}
+// Chỗ sofa, ghế lười đã có người ngồi thật (phòng chờ ở góc nghỉ dưới cùng, 03-office.js): người đi chơi, mèo không tới đó
+const funSeatTaken=(name,x)=>[...FUN.spots.values()].some(s=>s.zone==='lounge'&&s.seat&&s.seat.name===name&&s.seat.x===x);
 const FUN_SMALL_TALK=[['Trưa nay ăn gì?','Bún chả nhé!'],['Cà phê không?','Đi luôn ☕'],['Bug này lạ ghê','Tắt bật lại chưa?'],
  ['Mai deploy à?','Thứ Sáu thì thôi 😅'],['Rảnh quá 😎','Sướng thế!'],['Ai lấy cốc tôi?','Con mèo đấy 🐱'],['Mưa to ghê','Ở lại code tiếp']];
 const FUN_DESK_TALK=[['Test xanh chưa?','Đợi tí'],['Test xanh chưa?','Xanh rồi ✓'],['Có bug nào không?','Một con 🐞'],['Có bug nào không?','Sạch bong ✨'],['Xem giúp nhé?','Ok, để tôi']];
@@ -155,7 +161,7 @@ function funFreeSeats(spot){
  Object.entries(FUN_POI).forEach(([name,def])=>{
   if(def.noTrip||(def.zone==='lounge'&&!FUN.loungeY))return;
   if(def.here){if(spot.x<=FUN_WINDOW_R)out.push({name,def,x:spot.x});return}
-  def.seats.forEach(x=>{if(![...FUN.actors].some(a=>a.seat&&a.seat.name===name&&a.seat.x===x))out.push({name,def,x})})});
+  def.seats.forEach(x=>{if(!funSeatTaken(name,x)&&![...FUN.actors].some(a=>a.seat&&a.seat.name===name&&a.seat.x===x))out.push({name,def,x})})});
  return out}
 function funTrip(){
  if(!funMotion()||funCount('trip')>=FUN_MAX_AWAY||Math.random()>FUN_TRIP_CHANCE)return;
@@ -219,8 +225,9 @@ function funCheerOne(id,i,dir){
  if(trip){const p=funTalkAt(trip);if(p)funSay(p.x,p.y,FUN_CHEER_COOLER[i%3],FUN_CHEER_MS);return}
  const mine=[...FUN.spots.values()].filter(s=>s.id===id&&s.pose!=='ghost'&&!FUN.hide.has(s.key));
  const spot=mine.find(s=>dir&&s.dir===dir)||mine[0];if(!spot)return;
+ // phòng chờ: bong bóng trên bong bóng trạng thái như ở cây nước; chỉ reo bằng bong bóng (dáng ngồi không nhảy được)
  const atCooler=spot.zone==='cooler';
- funSay(spot.x,spot.y-(atCooler?FUN_TOP_TALK_DY:FUN_DESK_TALK_DY),(atCooler?FUN_CHEER_COOLER:FUN_CHEER_DESK)[i%3],FUN_CHEER_MS);
+ funSay(spot.x,spot.y-(spot.zone==='desk'?FUN_DESK_TALK_DY:FUN_TOP_TALK_DY),(atCooler?FUN_CHEER_COOLER:FUN_CHEER_DESK)[i%3],FUN_CHEER_MS);
  // giảm chuyển động hay Master đang đứng chờ bạn: chỉ bong bóng
  if(!funMotion()||!(atCooler||FUN_SIT_POSES.includes(spot.pose)))return;
  const a=funBorrow(spot,'cheer'),hop=atCooler?FUN_CHEER_HOP:FUN_CHEER_HOP/2;
