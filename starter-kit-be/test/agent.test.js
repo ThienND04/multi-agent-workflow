@@ -393,6 +393,22 @@ test('luồng có Reviewer: ready → in_review → in_test → reopened đánh 
   assert.equal(readCalls(callLog)[3].resumed, true);
 });
 
+test('tài liệu thống nhất khoá "Cách review:" với hai giá trị skill và trực tiếp, Master là người quyết', () => {
+  const read = rel => fs.readFileSync(path.join(KIT_DIR, rel), 'utf8');
+  const masterFeature = read('workflow/roles/master-feature.md');
+  const reviewerRole = read('workflow/roles/reviewer.md');
+  const reviewerAgent = read('.claude/agents/reviewer.md');
+
+  assert.match(masterFeature, /`Cách review: skill \| trực tiếp`/, 'mẫu file việc phải có khoá Cách review');
+  assert.match(masterFeature, /Bạn quyết cách review/, 'Master phải là người quyết');
+  assert.match(masterFeature, /Không ghi dòng này thì Reviewer dùng `skill`/, 'mặc định khi thiếu dòng phải là skill');
+  for (const [name, text] of [['reviewer.md', reviewerRole], ['subagent reviewer.md', reviewerAgent]]) {
+    assert.match(text, /Cách review:/, `${name} phải nhắc khoá Cách review`);
+    assert.match(text, /trực tiếp/, `${name} phải mô tả chế độ trực tiếp`);
+  }
+  assert.match(reviewerRole, /bạn không tự chọn/, 'Reviewer không được tự chọn cách review');
+});
+
 test('chạy từ bên trong worktree vẫn trỏ đúng về repo chính', t => {
   const { repoDir, env } = createTempProject(t);
   const wtDir = path.join(repoDir, '.worktrees', 'test-wt');
