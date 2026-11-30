@@ -89,8 +89,9 @@ const WR_X0=36, WR_W=124, WR_MIN_W=W_MIN+WR_W+40, WR_PITCH=100, WR_HEAD_DY=36, W
 // DOOR_X: mép trái cửa (quản đốc của hoạt hình vui ra vào ở đây)
 const BED_X=200, HOLE_X=360, DOOR_X=298;
 // Khối gọn: tính năng có tối đa COMPACT_SEATS chỗ (Master và 1-2 người: làn nhanh, đang làm rõ, làm trực tiếp) chỉ rộng
-// nửa hàng, hai khối gọn chung một hàng, để vài việc nhỏ không mỗi việc chiếm cả một dãy bàn trống, đẩy dãy khác xuống dưới.
-// HALF_W đủ chỗ cho bàn Master, hai bàn và biển tên của bàn cuối: SEAT_DX + STEP + 72/2 + DESK_LBL_W/2 = 306
+// HALF_W (nửa hàng ở cảnh 720), đứng cạnh khối khác (packRows), để vài việc nhỏ không mỗi việc chiếm cả một dãy bàn trống.
+// HALF_W đủ chỗ cho bàn Master, hai bàn và biển tên của bàn cuối: SEAT_DX + STEP + 72/2 + DESK_LBL_W/2 = 306.
+// SEAT_DX: bàn người đầu tiên cách mép trái khối (sau bàn Master)
 const COMPACT_SEATS=3, MID_GAP=4, HALF_W=306, SEAT_DX=124;
 // Bề rộng thật của khối có n người (không kể Master): bàn cuối ở SEAT_DX+(n-1)*STEP, cộng nửa bàn và nửa biển tên (84).
 // Khối chỉ có Master (hay khối gọn) không hẹp hơn HALF_W: tiêu đề khối còn chỗ cho tên và nhãn trạng thái
