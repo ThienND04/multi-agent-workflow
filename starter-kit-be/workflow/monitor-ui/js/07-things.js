@@ -23,9 +23,12 @@ function clockText(w,now){
  if(w.state==='running'){const sec=Math.max(0,Math.round((now-(w.at||now))/1000));return 'watch.sh quét '+(sec<60?sec+' giây':Math.round(sec/60)+' phút')+' trước'}
  if(w.state==='dead'||w.state==='stopped')return 'watch.sh dừng từ '+whenOf(w.at);
  return 'watch.sh chưa chạy'}
+// Đồ vật bấm cho vui (07-widgets.js, 07-toys.js) tự đăng ký việc của mình vào đây: act → hàm(key)
+const THING_ACTS={};
 function objAct(act,key){
  if(act==='clock')thingSay(CLOCK_X,CLOCK_Y-CLOCK_R,clockText((S&&S.watch)||{state:'never'},Date.now()));
  else if(act==='board')openFeature(key);
+ else if(THING_ACTS[act])THING_ACTS[act](key);
 }
 const FLASH_MS=1600; // khung file vừa mở nháy sáng ngần này (CSS details.flash)
 function openFeature(dir){

@@ -148,13 +148,17 @@ function pantry(x){return RR(x,84,38,28,2,'#c88f5a',K(1))+R(x+19,86,1,24,'#8a5a3
  +RR(x+26,72,6,8,1.5,'#e05555',K(.6))+RR(x+32,74,5,6,1.5,'#3f7ee0',K(.6))}
 // snow: tuyết rơi ngoài cửa sổ (Noel), đồi phủ tuyết; blink: được chuyển động thì tuyết rơi bằng ba khung hình nối nhau
 // (steps), không thì chỉ khung đầu, đứng yên
-function windowPane(x,y,w,h,snow,blink){let s=RR(x,y,w,h,2,'#f4efe6',K(1))+R(x+3,y+3,w-6,h-6,'url(#sky)');
+function windowPane(x,y,w,h,snowSeason,blink){
+ // thời tiết bạn chọn bằng cách bấm cửa sổ (07-widgets.js): tuyết, mưa, quang đãng; tự động thì theo mùa như trước
+ const snow=wgSnowy(snowSeason);
+ let s=RR(x,y,w,h,2,'#f4efe6',K(1))+R(x+3,y+3,w-6,h-6,'url(#sky)');
  const ph=dayPhase();
  if(NIGHT){s+=C(x+w-18,y+13,5,'#f4e9b8')+C(x+w-16,y+12,4.4,'#1b2a52');[[8,9],[22,18],[35,8],[48,22],[15,30],[58,12]].forEach(([a,b])=>s+=C(x+a,y+b,.8,'#fff'))}
  // sáng sớm mặt trời thấp bên trái, chiều tối bên phải, nửa khuất sau đồi; mây nhuộm màu giấy ấm
  else if(ph==='dawn'||ph==='dusk'){const sx=ph==='dawn'?x+20:x+w-20;
   s+=C(sx,y+h-14,7,PAL.dusk2)+C(sx,y+h-14,5,PAL.sun)+E(x+(ph==='dawn'?52:24),y+12,8,3,PAL.wall1)+E(x+(ph==='dawn'?58:30),y+10,5,3,PAL.wall1)}
  else s+=C(x+w-18,y+12,5,'#ffe27a')+E(x+20,y+14,8,3.5,'#fff')+E(x+26,y+12,6,4,'#fff')+E(x+50,y+24,7,3,'#fff');
+ s+=wgRainFx(x,y,w,h,blink,snowSeason);
  if(snow)s+=snowFall(x,y,w,h,blink);
  s+=P('M'+(x+3)+' '+(y+h-3)+' q'+(w*.25)+' -14 '+(w*.5)+' -6 q'+(w*.25)+' -10 '+(w*.5-6)+' -2 l0 8z',snow?(NIGHT?PAL.metal1:PAL.paper):NIGHT?'#1f3a3a':'#7cc47a');
  s+=R(x+w/2-1.5,y+2,3,h-4,'#f4efe6')+R(x+2,y+h/2-1.5,w-4,3,'#f4efe6');

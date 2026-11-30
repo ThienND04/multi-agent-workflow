@@ -186,3 +186,12 @@ td:last-child{white-space:nowrap}
  /* khung file vừa mở: viền nháy hai nhịp */
  #files details.flash{animation:pxFlash .4s steps(1) 4}@keyframes pxFlash{50%{outline-color:transparent}}
 }
+
+/* ===== Đồ vật bấm cho vui, đồ chơi thú cưng, tên trộm (07-widgets.js, 07-toys.js). Chuyển động theo bậc, chỉ khi máy không đặt giảm chuyển động ===== */
+@media (prefers-reduced-motion:no-preference){
+ /* mưa ngoài cửa sổ: ba khung nối nhau như tuyết nhưng nhanh gấp đôi (dùng lại keyframes pxSnow) */
+ .rainf{animation:pxSnow .6s steps(1) infinite}
+ /* chậu cây lắc: trái phải 2 đơn vị mỗi bậc, 8 bậc rồi đứng lại */
+ .wgwig{animation:wgWig .9s steps(1) 1}
+ @keyframes wgWig{0%{transform:translateX(-2px)}12%{transform:translateX(2px)}25%{transform:translateX(-2px)}37%{transform:translateX(2px)}50%{transform:translateX(-2px)}62%{transform:translateX(2px)}75%{transform:translateX(-2px)}87%{transform:translateX(0)}}
+}
