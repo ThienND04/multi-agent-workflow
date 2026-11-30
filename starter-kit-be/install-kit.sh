@@ -150,6 +150,13 @@ merge_claude_settings() {
       }
       if (dArr.length) dst.permissions[key] = dArr;
     }
+    // Rule allow cũ mà kit nay đã chuyển sang deny (ví dụ Bash(git push:*)) thì gỡ khỏi allow cho khỏi mâu thuẫn.
+    const denySet = new Set(Array.isArray(src.permissions && src.permissions.deny) ? src.permissions.deny : []);
+    if (Array.isArray(dst.permissions.allow)) {
+      const kept = dst.permissions.allow.filter(x => !denySet.has(x));
+      added += dst.permissions.allow.length - kept.length;
+      dst.permissions.allow = kept;
+    }
     if (added > 0 && !dry) {
       fs.writeFileSync(process.argv[2], JSON.stringify(dst, null, 2) + "\n", "utf8");
     }
