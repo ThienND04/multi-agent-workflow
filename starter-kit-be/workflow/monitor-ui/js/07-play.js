@@ -244,13 +244,13 @@ function dogPlay(d,k){
 function fetchDrop(d){
  Object.assign(FETCH,{st:'rest',t:0,x:d.x+d.dir*FETCH_DROP_DX,y:d.y,h:0});fetchDraw();
  d.carry=false;d.mode='present';d.wait=DOG_PRESENT_TICKS;say(d,'Gâu! 🎾',DOG_PRESENT_TICKS)}
-// Bấm sàn trống ở #office: ném bóng. Nhân vật, bàn BẠN, tiêu đề khối, tường không tính; kéo chuột (vuốt ngang, bôi đen chữ),
+// Bấm sàn trống ở #office: ném bóng. Nhân vật, bàn BẠN, tiêu đề khối, đồ vật bấm được (.obj), tường không tính; kéo chuột (vuốt ngang, bôi đen chữ),
 // bấm đúp, có phím bổ trợ cũng không: các cú bấm đó giữ nguyên tác dụng cũ
 function officeFloorClick(e){
  const down=FETCH.down;FETCH.down=null;
  if(!FUN.on||e.button!==0||e.detail>1||e.shiftKey||e.ctrlKey||e.metaKey||e.altKey)return;
  if(!down||Math.hypot(e.clientX-down.x,e.clientY-down.y)>FETCH_DRAG_PX)return;
- if(!(e.target instanceof Element)||e.target.closest('.ag,#owner,.bh'))return;
+ if(!(e.target instanceof Element)||e.target.closest('.ag,#owner,.bh,.obj'))return;
  const sel=getSelection();if(sel&&!sel.isCollapsed)return;
  const m=$('#office').getScreenCTM();if(!m)return;
  const p=new DOMPoint(e.clientX,e.clientY).matrixTransform(m.inverse());

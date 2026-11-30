@@ -171,10 +171,13 @@ function readFeatures() {
     const specText = read(path.join(fd, 'SPEC.md'));
     const s = frontmatter(specText);
     const items = [];
+    // Lần sửa cuối của file (ms): trang tính "đã chờ bạn bao lâu" từ đây. Chỉ là ước lượng (sửa chính tả cũng đổi);
+    // không đọc được thì 0, trang coi như không biết
+    const mtimeOf = rel => { try { return fs.statSync(path.join(fd, rel)).mtimeMs; } catch { return 0; } };
     const add = (rel, m, kind, text) => items.push({
       path: dir + '/' + rel, file: rel, kind, id: m.id || rel, title: m.title || '', status: m.status || '',
       to: m.to || 'none', assignee: m.assignee || '', reviewer: m.reviewer || '', tester: m.tester || '', from: m.from || '',
-      repo: listOf(m.repo).join(', '),
+      repo: listOf(m.repo).join(', '), at: mtimeOf(rel),
       // Chỉ kèm nội dung khi file đang chờ chủ dự án
       sections: m.to !== 'owner' ? [] : kind === 'spec' ? sections(text, /cách thử|báo cáo/i) : [{ title: 'Nội dung', text: bodyOf(text) }],
     });

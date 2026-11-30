@@ -128,3 +128,30 @@ td:last-child{white-space:nowrap}
  #detail{left:8px;right:8px;bottom:8px;width:auto;max-height:45vh}
  .banner{font-size:16px}.banner.owner{font-size:17px}.banner .small{font-size:13px}
 }
+
+/* ===== Cảnh văn phòng: đồ vật bấm được, ăn mừng, mùa lễ (03-office.js, 05-fun.js, 07-things.js). Khối riêng ở cuối file,
+   theo skill pixel-ui: không bo góc, không mờ, chuyển động theo bậc (steps) và chỉ khi máy không đặt giảm chuyển động ===== */
+/* Đồ vật bấm được: khung chọn vàng như của nhân vật, chỉ hiện khi rê chuột hay Tab tới */
+#office .obj{cursor:pointer}
+#office .obj:focus{outline:none}
+#office .obj .sel{opacity:0}
+#office .obj:hover .sel,#office .obj:focus-visible .sel{opacity:1}
+/* Khung file vừa mở từ bảng trắng: viền vàng như :focus-visible của nút */
+#files details.flash{outline:3px solid #ffe066;outline-offset:4px}
+/* Nhãn "🎉 F-xxx xong!" giữa phía trên cảnh: khung pixel ghép bằng box-shadow (như .pix), không nhận chuột (bấm đâu đó để tắt) */
+.partyLabel{position:absolute;left:50%;top:16px;transform:translateX(-50%);z-index:3;pointer-events:none;max-width:calc(100% - 32px);
+ padding:8px 16px;background:var(--paper2);color:var(--fg);font:700 18px/1.3 var(--mono);letter-spacing:.04em;text-align:center;
+ box-shadow:0 -4px 0 0 var(--frame),0 4px 0 0 var(--frame),-4px 0 0 0 var(--frame),4px 0 0 0 var(--frame),
+  inset 0 4px 0 0 rgba(255,255,255,.45),inset 0 -4px 0 0 rgba(0,0,0,.12),8px 8px 0 0 rgba(20,10,4,.45)}
+.partyLabel .partySub{font-size:12px;color:var(--fg2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media (prefers-reduced-motion:no-preference){
+ /* đèn nháy, quả châu: tắt bật một bước, hai nhóm lệch nửa nhịp (animSync) */
+ .twinkle{animation:pxBlink 1.2s steps(1) infinite}@keyframes pxBlink{50%{opacity:.3}}
+ /* tuyết ngoài cửa sổ: ba khung hình nối nhau, mỗi khung hiện một phần ba nhịp */
+ .snowf{animation:pxSnow 1.2s steps(1) infinite}@keyframes pxSnow{0%{opacity:1}33.33%,100%{opacity:0}}
+ /* pháo giấy: rơi 8 bậc (6 đơn vị mỗi bậc, bội số của PX), trôi trái hay phải 2 đơn vị mỗi bậc */
+ .pxconf .cfL{animation:pxFallL 1.6s steps(8) both}.pxconf .cfR{animation:pxFallR 1.6s steps(8) both}
+ @keyframes pxFallL{to{transform:translate(-16px,48px)}}@keyframes pxFallR{to{transform:translate(16px,48px)}}
+ /* khung file vừa mở: viền nháy hai nhịp */
+ #files details.flash{animation:pxFlash .4s steps(1) 4}@keyframes pxFlash{50%{outline-color:transparent}}
+}

@@ -24,7 +24,11 @@
   funStep(obj,dt)             cho đối tượng tự quản (không mượn ai, như quản đốc) đi theo obj.path; obj.speed: tốc độ riêng
                               (mặc định FUN_SPEED); chỉ vẽ bằng funDraw khi obj nằm trong FUN.actors
   funAddon({frame,build,clear})  phần thêm tự lo vòng đời: frame(dt) mỗi khung khi đồng hồ chạy, build() sau mỗi lần vẽ
-                              #office (FUN.spots đã đủ), clear() khi tắt nút (lớp #fun bị xoá sạch ngay sau đó) */
+                              #office (FUN.spots đã đủ), clear() khi tắt nút (lớp #fun bị xoá sạch ngay sau đó)
+ Phần thông tin (chạy cả khi tắt nút, đồng hồ thật setTimeout, không theo FUN.clock):
+  funInfoSay(x,y,text,ms,force)  bong bóng giấy đứng yên (talkBubble), theo luật chồng nhau của funSay và tránh đồng hồ chờ
+  nhân vật nói việc thật      cứ 8-15 giây một người đang chạy việc ở bàn nói mình làm gì (FUN.spots[].job)
+  celebrate(feats,tasks)      build() gọi khi có việc vừa đạt, tính năng vừa xong: reo, pháo giấy, pháo hoa, nhãn "🎉 … xong!" */
 const SVGNS='http://www.w3.org/2000/svg';
 const FUN_PREF_KEY='monitor.funAnim';
 const FUN_DT_MAX_MS=100; // một khung tiến tối đa ngần này: tab vừa hiện lại thì không nhảy cóc
@@ -207,12 +211,14 @@ function funChat(){
  const pr=funPick(near);if(Math.random()<.5)pr.reverse();
  funDialog(funSpotTalk(pr[0].key,FUN_TOP_TALK_DY),funSpotTalk(pr[1].key,FUN_TOP_TALK_DY),funPick(FUN_SMALL_TALK));
 }
-// build(): tính năng vừa xong. Chờ người đi bộ (bàn → cây nước) tới nơi rồi mới reo
-function funCheer(ids){if(FUN.on)funLater(WALK_MS+FUN_CHEER_WAIT_MS,()=>ids.forEach((id,i)=>funCheerOne(id,i)))}
-function funCheerOne(id,i){
+// Ăn mừng (celebrate): việc đạt hay tính năng xong. Chờ người đi bộ (bàn → cây nước) tới nơi rồi mới reo.
+// dir: dãy bàn đang ăn mừng; người ngồi ở nhiều dãy thì reo ở dãy đó, không còn ở dãy đó (đã ra cây nước) thì reo ở chỗ đang đứng
+function funCheer(ids,dir){if(FUN.on)funLater(WALK_MS+FUN_CHEER_WAIT_MS,()=>ids.forEach((id,i)=>funCheerOne(id,i,dir)))}
+function funCheerOne(id,i,dir){
  const trip=[...FUN.actors].find(a=>a.id===id&&a.kind==='trip');
  if(trip){const p=funTalkAt(trip);if(p)funSay(p.x,p.y,FUN_CHEER_COOLER[i%3],FUN_CHEER_MS);return}
- const spot=[...FUN.spots.values()].find(s=>s.id===id&&s.pose!=='ghost'&&!FUN.hide.has(s.key));if(!spot)return;
+ const mine=[...FUN.spots.values()].filter(s=>s.id===id&&s.pose!=='ghost'&&!FUN.hide.has(s.key));
+ const spot=mine.find(s=>dir&&s.dir===dir)||mine[0];if(!spot)return;
  const atCooler=spot.zone==='cooler';
  funSay(spot.x,spot.y-(atCooler?FUN_TOP_TALK_DY:FUN_DESK_TALK_DY),(atCooler?FUN_CHEER_COOLER:FUN_CHEER_DESK)[i%3],FUN_CHEER_MS);
  // giảm chuyển động hay Master đang đứng chờ bạn: chỉ bong bóng
@@ -252,6 +258,116 @@ function funClear(){
  [...FUN.actors].forEach(funRelease);FUN.timers=[];FUN.says=[];
  $('#funActors').replaceChildren();$('#funSays').replaceChildren();
 }
+
+/* ----- bong bóng thông tin, nhân vật nói việc thật: thông tin, không phải trò vui ----- */
+const funBoxHit=(p,q)=>p.x<q.x+q.w&&q.x<p.x+p.w&&p.y<q.y+q.h&&q.y<p.y+p.h;
+const funShuffle=arr=>{const a=arr.slice();for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a};
+// Bong bóng thông tin (nói việc thật, đồ vật trả lời khi bấm): như funSay nhưng hiện cả khi tắt hoạt hình vui, đứng yên, tự tắt
+// theo đồng hồ thật (FUN.clock đứng khi tắt nút). Vẫn ghi vào FUN.says để funSay tránh nó; chồng lên bong bóng khác hay đồng hồ
+// chờ (WAIT_CLOCKS) thì bỏ qua và trả về false, trừ khi force
+function funInfoSay(x,y,text,ms,force){
+ const w=px(bubbleW(text)),bx=px(Math.max(2,Math.min(W-2-w,x-w/2))),by=px(y),box={x:bx,y:by,w,h:FUN_BUBBLE_H+FUN_BUBBLE_TAIL};
+ if(!force&&(FUN.says.some(b=>funBoxHit(b,box))||WAIT_CLOCKS.some(b=>funBoxHit(b,box))))return false;
+ const g=document.createElementNS(SVGNS,'g');g.innerHTML=talkBubble(bx,by,w,x,text);$('#funSays').appendChild(g);
+ box.g=g;FUN.says.push(box);setTimeout(()=>funUnsay(box),ms);
+ return box}
+// Cứ JOB_TALK_MIN_MS cộng tới JOB_TALK_VAR_MS, một người đang chạy việc ở bàn nói mình làm gì (FUN.spots[].job, jobText:
+// "T-03: Thêm API login", Master nói dòng .now của dãy). Một bong bóng mỗi lúc, đè lên bong bóng trạng thái của chính người
+// nói, trên đầu dãy bàn (không che biển tên); không chồng lên bong bóng khác hay đồng hồ chờ
+const JOB_TALK_FIRST_MS=4000,JOB_TALK_MIN_MS=8000,JOB_TALK_VAR_MS=7000,JOB_TALK_MS=4600,JOB_TALK_MAX=30;
+// Từ y của chỗ ngồi (Y-2) lên mép trên bong bóng: đúng chỗ bong bóng trạng thái (top+4), cùng cao, cùng đuôi, nên che kín nó
+const JOB_TALK_DY=44;
+let JOB_TALK=null,JOB_TALK_LAST='';
+function funJobTalk(){
+ if(JOB_TALK&&JOB_TALK.g.isConnected)return false;
+ const ok=[...FUN.spots.values()].filter(s=>s.zone==='desk'&&s.kind==='run'&&s.job&&s.pose!=='ghost'&&!FUN.hide.has(s.key)&&arriving(s.id)==null);
+ // đổi người nói nếu có thể, để không một người nói mãi
+ for(const s of funShuffle(ok.length>1?ok.filter(s=>s.key!==JOB_TALK_LAST):ok)){
+  const b=funInfoSay(s.x,s.y-JOB_TALK_DY,cut(s.job,JOB_TALK_MAX),JOB_TALK_MS);
+  if(b){Object.assign(b,{key:s.key,sx:s.x});JOB_TALK=b;JOB_TALK_LAST=s.key;return true}}
+ return false}
+function funJobTalkTick(){try{if(S&&!document.hidden)funJobTalk()}finally{setTimeout(funJobTalkTick,JOB_TALK_MIN_MS+Math.random()*JOB_TALK_VAR_MS)}}
+// Sau mỗi lần vẽ: người nói thôi chạy việc, đổi chỗ hay đi vắng thì bỏ bong bóng ngay (không nói sai chỗ)
+function funJobTalkBuild(){const b=JOB_TALK;if(!b||!b.g.isConnected)return;const s=FUN.spots.get(b.key);
+ if(!s||s.kind!=='run'||!s.job||FUN.hide.has(s.key)||s.x!==b.sx||px(s.y-JOB_TALK_DY)!==b.y)funUnsay(b)}
+
+/* ----- ăn mừng: việc kiểm tra đạt, tính năng xong (build() gọi celebrate một lần cho mọi sự kiện của một lần làm mới) ----- */
+// Reo: người của mỗi dãy có việc vừa đạt hay tính năng vừa xong, mỗi người một lần (funCheer: chỉ khi bật hoạt hình vui).
+// Được chuyển động: pháo giấy điểm ảnh ở chỗ người làm (tối đa CELEB_BURSTS chỗ), tính năng xong thì pháo hoa phủ cảnh.
+// Nhãn "🎉 F-xxx xong!" luôn hiện (là thông tin), PARTY_MS hay tới khi bấm đâu đó, Esc
+const CELEB_BURSTS=3,CONF_MS=2400,CONF_DY=22,PARTY_MS=6000;
+function celebrate(feats,tasks){
+ const cheered=new Set(),rows=feats.slice();
+ tasks.forEach(x=>{if(!rows.includes(x.f))rows.push(x.f)});
+ rows.forEach(f=>{const ids=(f.members||[]).filter(id=>!cheered.has(id));ids.forEach(id=>cheered.add(id));if(ids.length)funCheer(ids,f.dir)});
+ if(funMotion()){const at=new Set();
+  tasks.forEach(({f,it})=>{const who=it.assignee||f.master;
+   const sp=FUN.spots.get(f.dir+'/'+who)||[...FUN.spots.values()].find(s=>s.id===who)||FUN.spots.get(f.dir+'/'+f.master);
+   if(!sp||at.has(sp.key)||at.size>=CELEB_BURSTS)return;at.add(sp.key);funConfetti(sp.x,sp.y-CONF_DY)})}
+ if(feats.length)partyStart(feats);
+}
+function funConfetti(x,y){const g=document.createElementNS(SVGNS,'g');g.innerHTML=confetti(x,y);$('#funDeco').appendChild(g);setTimeout(()=>g.remove(),CONF_MS)}
+let PARTY_LABEL=null,PARTY_TIMER=0;
+const partyKey=e=>{if(e.key==='Escape')partyStop()};
+// Nhãn khung pixel giữa phía trên cảnh (CSS .partyLabel, không nhận chuột); role=status để trình đọc màn hình đọc lên
+function partyStart(feats){
+ partyStop();
+ const host=$('.sceneScroll');if(!host)return;
+ const box=el('div','partyLabel');box.setAttribute('role','status');
+ box.append(el('div',null,'🎉 '+feats.map(f=>f.id).join(', ')+' xong!'));
+ if(feats.length===1&&feats[0].title)box.append(el('div','partySub',feats[0].title));
+ host.append(box);PARTY_LABEL=box;PARTY_TIMER=setTimeout(partyStop,PARTY_MS);
+ document.addEventListener('pointerdown',partyStop);document.addEventListener('keydown',partyKey);
+ if(funMotion())fwStart();
+}
+function partyStop(){
+ clearTimeout(PARTY_TIMER);if(PARTY_LABEL){PARTY_LABEL.remove();PARTY_LABEL=null}
+ document.removeEventListener('pointerdown',partyStop);document.removeEventListener('keydown',partyKey);
+ fwStop()}
+// Pháo hoa điểm ảnh trên lớp #fun (toạ độ cảnh, không nhận chuột), bắn ở phần cảnh đang thấy trên màn hình. Đổi khung
+// FW_STEP_MS một lần (8 khung mỗi giây, skill pixel-ui mục 7): pháo bay lên thẳng, nổ thành FW_SPARKS hạt ô vuông theo lưới PX,
+// rơi dần; hạt mới nổ là ô 2 PX màu giấy, tàn thì tối một bậc rồi biến mất (đổi màu theo bậc, không mờ dần)
+const FW_STEP_MS=125,FW_LAUNCH_MS=4200,FW_GAP_MS=450,FW_GAP_VAR_MS=450,FW_RISE_STEPS=7;
+const FW_SPARKS=20,FW_SPEED=8,FW_GRAVITY=1.2,FW_DRAG=.84,FW_LIFE=9,FW_BIG_AGE=4;
+const FW={g:null,on:false,t:0,acc:0,next:0,rockets:[],sparks:[]};
+const fwColors=()=>[PAL.xred,PAL.gold,PAL.sky0,PAL.leaf1,PAL.pink,COLORS[0],COLORS[3],COLORS[4]];
+function fwStart(){
+ if(!FW.g){FW.g=document.createElementNS(SVGNS,'g');FW.g.setAttribute('class','fw')}
+ $('#fun').appendChild(FW.g); // luôn trên cùng của lớp #fun
+ Object.assign(FW,{on:true,t:0,acc:0,next:0,rockets:[],sparks:[]})}
+function fwStop(){FW.on=false;FW.rockets=[];FW.sparks=[];if(FW.g)FW.g.replaceChildren()}
+// Phần cảnh đang thấy theo chiều dọc (toạ độ cảnh); cảnh lọt hẳn ngoài màn hình thì lấy cả cảnh
+function fwView(){
+ const r=$('#fun').getBoundingClientRect(),k=r.width?r.width/W:1,h=r.height/k;
+ const top=Math.max(0,-r.top/k),bot=Math.min(h,(innerHeight-r.top)/k);
+ return bot-top>60?{top,bot}:{top:0,bot:h}}
+function fwFrame(dt){
+ if(!FW.on)return;
+ FW.acc+=dt;let stepped=false;
+ while(FW.acc>=FW_STEP_MS){FW.acc-=FW_STEP_MS;fwStep();stepped=true}
+ if(stepped&&FW.on)fwDraw()}
+function fwStep(){
+ FW.t+=FW_STEP_MS;
+ if(FW.t<FW_LAUNCH_MS&&FW.t>=FW.next){FW.next=FW.t+FW_GAP_MS+Math.random()*FW_GAP_VAR_MS;
+  const v=fwView(),y=px(v.bot-8),top=px(v.top+(v.bot-v.top)*(.12+Math.random()*.3));
+  FW.rockets.push({x:px(48+Math.random()*(W-96)),y,top,vy:Math.max(PX,px((y-top)/FW_RISE_STEPS)),c:funPick(fwColors())})}
+ FW.rockets=FW.rockets.filter(r=>{r.y-=r.vy;if(r.y>r.top)return true;fwBoom(r);return false});
+ FW.sparks=FW.sparks.filter(p=>{p.ox=p.x;p.oy=p.y;p.x+=p.vx;p.y+=p.vy;p.vy+=FW_GRAVITY;p.vx*=FW_DRAG;p.vy*=FW_DRAG;return --p.life>0});
+ if(FW.t>=PARTY_MS||(FW.t>=FW_LAUNCH_MS&&!FW.rockets.length&&!FW.sparks.length))fwStop()}
+function fwBoom(r){
+ for(let i=0;i<FW_SPARKS;i++){const a=i/FW_SPARKS*Math.PI*2,v=FW_SPEED*(i%2?1:.62),life=FW_LIFE+(i%3);
+  FW.sparks.push({x:r.x,y:r.top,vx:Math.cos(a)*v,vy:Math.sin(a)*v,life,max:life,c:i%4?r.c:PAL.sun})}}
+function fwDraw(){
+ let s='';
+ FW.rockets.forEach(r=>{s+=R(r.x,r.y,PX,2*PX,PAL.sun)+R(r.x,r.y+3*PX,PX,PX,PAL.gold)+R(r.x,r.y+5*PX,PX,PX,tint(PAL.gold,-.22))});
+ // hạt to (2 PX) lùi một ô để vẫn nằm giữa chỗ của nó, góc vẫn trên lưới PX; vệt 1 PX tối một bậc ở chỗ khung trước cho
+ // chùm hạt đọc thành tia toả ra (hạt rời rạc trông như bụi)
+ FW.sparks.forEach(p=>{const age=p.max-p.life,fresh=age<1,c=fresh?PAL.paper:p.life<=2?tint(p.c,-.22):p.c,big=fresh||age<FW_BIG_AGE,o=big?PX:0,sz=big?2*PX:PX;
+  if(p.ox!=null&&p.life>2)s+=R(px((p.x+p.ox)/2),px((p.y+p.oy)/2),PX,PX,tint(p.c,-.22));
+  s+=R(px(p.x)-o,px(p.y)-o,sz,sz,c)});
+ FW.g.innerHTML=s}
+funAddon({frame:fwFrame,build:funJobTalkBuild,clear:fwStop});
+setTimeout(funJobTalkTick,JOB_TALK_FIRST_MS);
 
 /* ----- vòng lặp chung ----- */
 let funLast=0;

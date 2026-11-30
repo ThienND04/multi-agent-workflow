@@ -1,4 +1,24 @@
 /* ---------- trạng thái một agent trong một tính năng ---------- */
+// Quy ước dòng .now của Master (tương thích ngược: dòng một đoạn, không từ khoá mới thì hiện như trước):
+//  - bắt đầu bằng "Rảnh" hay "Xong": Master không làm gì, chỉ ghi lại việc vừa xong. Ngồi "z", không vào dãy "Làm trực tiếp"
+//  - nhiều đoạn cách nhau ";": dãy bàn của tính năng nào chỉ hiện đoạn có mã F-NNN của tính năng đó
+//  - đoạn có "chờ bạn", "chờ Đại ca", "chờ nghiệm thu", "chờ push", "cho push" hay chữ "duyệt" (trừ "đã/được/vừa duyệt":
+//    việc đã qua): dãy đó hiện "!" (chờ bạn).
+//    Đoạn đầu còn theo cả dòng: dòng bắt đầu bằng "Chờ bạn:" (máy chủ đặt nowWait) thì đoạn đầu là chờ bạn
+const NOW_IDLE_RE=/^\s*(rảnh|xong)(?![\p{L}\p{N}])/iu;
+const NOW_WAIT_RE=/(^|[^\p{L}])(chờ\s+(bạn|đại\s*ca|nghiệm\s*thu|push)|cho\s+push|(?<!(?:đã|được|vừa)\s+)duyệt)(?![\p{L}])/iu;
+// Master còn việc (dòng .now không rỗng, không "Rảnh"/"Xong"): không cầm tính năng nào thì ngồi dãy "Làm trực tiếp"
+const masterBusy=a=>!!a&&a.role==='master'&&!!a.now&&!NOW_IDLE_RE.test(a.now);
+// Phần dòng .now nói về dãy bàn dir: "Đang làm F-002 code T-01; F-001 chờ cho push" ở dãy F-001 chỉ còn "F-001 chờ cho push"
+// (wait: đoạn đó là chờ bạn). null khi dòng không chia đoạn, dãy không phải tính năng, hay không đoạn nào có mã của dãy:
+// khi đó dùng cả dòng như cũ
+function nowPart(a,dir){
+ const code=(String(dir||'').match(/^F-\d+/)||[])[0];if(!code)return null;
+ const parts=a.now.split(/\s*;\s*/).filter(Boolean);if(parts.length<2)return null;
+ const mine=parts.map((t,i)=>({t,i})).filter(p=>(p.t.match(/F-\d+/g)||[]).includes(code));if(!mine.length)return null;
+ return{text:mine.map(p=>p.t).join('; '),wait:mine.some(p=>(p.i===0&&a.nowWait)||NOW_WAIT_RE.test(p.t))};
+}
+// fromNow: trạng thái lấy từ dòng .now (label là dòng hay đoạn của dãy này), shortOf và câu nói việc thật dùng nó
 function stateOf(a,dir){
  if(!a)return{kind:'bad',txt:'?',label:'Chưa khai báo trong agents.txt',on:false};
  const here=a.pending.filter(p=>p.indexOf(dir+'/')===0).length;
@@ -8,16 +28,41 @@ function stateOf(a,dir){
  const runHere=a.running&&inF(a.runIn||[]),what=a.sub||a.job;
  if(runHere)return{kind:'run',txt:'…',label:a.sub?'Master đang gọi ('+a.sub+')':'Đang chạy'+(a.job?' ('+a.job+')':''),on:true};
  if(a.running&&!here)return{kind:'idle',txt:'z',label:'Đang chạy ở '+what,on:false};
- // Dòng .now của Master: có mã F-NNN thì chỉ hiện ở dãy bàn tính năng đó, không có mã thì hiện ở mọi dãy của Master
- if(a.now&&inF(a.now.match(/F-\d+/g)||[]))return a.nowWait?{kind:'wait',txt:'!',label:a.now,on:true}:{kind:'run',txt:'…',label:a.now,on:true};
+ // "Rảnh…"/"Xong…": gật gù, nhãn vẫn là dòng đó; còn file chờ ở dãy này thì số việc chờ quan trọng hơn
+ const nowIdle=!!a.now&&NOW_IDLE_RE.test(a.now);
+ if(nowIdle&&!here)return{kind:'idle',txt:'z',label:a.now,on:false,fromNow:true};
+ // Dòng .now của Master: có mã F-NNN thì chỉ hiện ở dãy bàn tính năng đó, không có mã thì hiện ở mọi dãy của Master;
+ // dòng nhiều đoạn thì mỗi dãy chỉ hiện đoạn của nó (nowPart)
+ if(a.now&&!nowIdle&&inF(a.now.match(/F-\d+/g)||[])){const p=nowPart(a,dir),label=p?p.text:a.now;
+  return(p?p.wait:a.nowWait)?{kind:'wait',txt:'!',label,on:true,fromNow:true}:{kind:'run',txt:'…',label,on:true,fromNow:true}}
  if(here)return{kind:'wait',txt:String(here),label:(Object.hasOwn(MODE_WAIT,a.mode)&&MODE_WAIT[a.mode])||'Có việc, cần mở phiên tay',on:true};
  // Bận ở tính năng khác (.now của Master, hay file chờ ở dãy khác): đừng ghi "Rảnh" kẻo bạn tưởng agent đang rảnh
- const nowIn=(a.now&&a.now.match(/F-\d+/g))||[];
+ const nowIn=(!nowIdle&&a.now&&a.now.match(/F-\d+/g))||[];
  if(nowIn.length)return{kind:'idle',txt:'z',label:'Đang ở '+[...new Set(nowIn)].join(', ')+': '+a.now,on:false};
  const waitIn=[...new Set(a.pending.map(p=>(p.match(/F-\d+/)||[''])[0]).filter(Boolean))];
  if(waitIn.length)return{kind:'idle',txt:'z',label:'Có việc ở '+waitIn.join(', '),on:false};
  return{kind:'idle',txt:'z',label:'Rảnh',on:false};
 }
+// Câu "đang làm gì" của người đang chạy việc ở dãy bàn f (nhân vật nói việc thật, 05-fun.js): Master nói dòng .now của dãy
+// (bỏ mã tính năng của dãy, tiêu đề dãy đã ghi), người khác nói mã và tên việc lấy từ .sub/.job ("F-101 T-03" →
+// "T-03: Thêm API login", tên tìm trong mọi tính năng kể cả đang bị bộ lọc ẩn). Rỗng: không có gì để nói
+function jobText(a,st,f){
+ if(!a||st.kind!=='run')return '';
+ if(st.fromNow)return f.direct?directNow(st.label):nowText(st.label,f.id);
+ const m=(a.sub||a.job||'').match(/(F-\d+)\s+([A-Z]-\d+)/);if(!m)return '';
+ const ff=((S&&(S._all||S.features))||[]).find(x=>x.id===m[1]),it=ff&&ff.items.find(i=>i.id===m[2]||i.file.endsWith('/'+m[2]+'.md'));
+ return m[2]+(it&&it.title?': '+it.title:'');
+}
+// Đã chờ bạn từ lúc nào ở dãy f (đồng hồ cạnh Master đứng chờ): file chờ bạn của tính năng sửa sớm nhất, hay lần ghi dòng .now
+// khi chính dòng đó nói Master chờ bạn ở dãy này; lấy mốc sớm hơn. 0: không biết (không vẽ đồng hồ)
+function waitStartOf(f,a,st){
+ let t=0;const take=v=>{if(v>0&&(!t||v<t))t=v};
+ if(f.dir)S.owner.forEach(o=>{if(o.path.indexOf(f.dir+'/')===0)take(o.at)});
+ if(a&&st.fromNow&&st.kind==='wait')take(a.nowAt);
+ return t;
+}
+// Chỗ các đồng hồ chờ ở lần vẽ gần nhất (toạ độ cảnh): bong bóng nói việc thật tránh đè lên
+let WAIT_CLOCKS=[];
 
 /* ---------- dựng cảnh ---------- */
 const CW=0.6; // độ rộng một ký tự monospace so với cỡ chữ
@@ -41,14 +86,20 @@ const DIRECT_COLOR='#6f7f94';
 const DESK_LBL_W=STEP-2, MASTER_LBL_W=108;
 // Cây nước: tối đa COOLER_MAX người đứng cách nhau COOLER_STEP, đỉnh đầu ở COOLER_Y; biển tên so le COOLER_ROWS hàng để mỗi biển rộng hơn
 const COOLER_X=162, COOLER_Y=80, COOLER_STEP=28, COOLER_ROWS=3, COOLER_MAX=5;
-// Sàn trống dưới bảng trắng, giữa lối chó mèo sát chân tường và lối trên dãy bàn đầu: nhãn pháo giấy, dưới nó là
-// bong bóng "watch.sh ngừng bất thường" (hai cái hiện cùng lúc cũng không chồng nhau, không che người hay cửa)
-const NOTE_X=436, PARTY_Y=127, DEAD_Y=147;
+// Sàn trống dưới bảng trắng, giữa lối chó mèo sát chân tường và lối trên dãy bàn đầu: bong bóng "watch.sh ngừng bất thường"
+// (không che người hay cửa). NOTE_X cũng là giữa bảng trắng
+const NOTE_X=436, DEAD_Y=147;
+// Bảng trắng: tối đa BOARD_LINES tính năng, mỗi tính năng hai dòng cao BOARD_LINE_H từ BOARD_Y; mỗi tính năng bấm được
+// (mở danh sách file của nó, 07-things.js) trên vùng BOARD_HIT_X .. +BOARD_HIT_W
+const BOARD_LINES=4, BOARD_Y=31, BOARD_LINE_H=16.5, BOARD_HIT_X=368, BOARD_HIT_W=138;
+// Đồng hồ treo tường (bấm được: watch.sh quét lúc nào)
+const CLOCK_X=266, CLOCK_Y=40, CLOCK_R=12;
 // Đêm theo giờ máy (skill pixel-ui mục 8), không theo chế độ màu tối; build() tính lại mỗi lần dựng cảnh
 let NIGHT=dayPhase()==='night';
 const MOTION_OK=!window.matchMedia||!window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-// Nhớ chỗ của từng agent ở lần vẽ trước: đổi chỗ (cây nước ↔ bàn) thì cho đi bộ; tính năng vừa xong thì bắn pháo giấy
-const PREV_PLACE=new Map(),PREV_STATUS=new Map(),ARRIVE=new Map();let PARTY=[];
+// Nhớ chỗ của từng agent ở lần vẽ trước: đổi chỗ (cây nước ↔ bàn) thì cho đi bộ. Trạng thái tính năng và việc (tasks) ở lần
+// vẽ trước: vừa xong thì ăn mừng (finishedNow)
+const PREV_PLACE=new Map(),PREV_STATUS=new Map(),PREV_ITEM=new Map(),ARRIVE=new Map();
 const WALK_MS=1400;
 // Agent vừa đi bộ tới chỗ mới: ẩn ở chỗ mới cho tới khi người đi bộ tới nơi (kể cả qua các lần làm mới 3 giây)
 const arriving=id=>{const t=ARRIVE.get(id);if(!t)return null;const e=Date.now()-t;return e<WALK_MS+50?e:null};
@@ -66,8 +117,8 @@ function station(f,id,a,x,w,top,isMaster,color){
  // Khối phiên chat chỉ có dòng .now (không file, có khi không mã F-NNN): đang làm, hay chờ bạn. Dòng không đổi quá
  // STALE_NOW_MS thì phiên có thể đã đóng: ngồi gật gù, không gõ phím, kẻo dòng từ mấy hôm trước trông như việc đang làm
  const since=f.direct?whenOf(a.nowAt):'',nowOld=f.direct&&!a.nowWait&&Date.now()-a.nowAt>STALE_NOW_MS;
- let st=!f.direct?stateOf(a,f.dir):a.nowWait?{kind:'wait',txt:'!',label:a.now,on:true}
-  :nowOld?{kind:'idle',txt:'z',label:a.now+' (không đổi từ '+since+', phiên có thể đã đóng)',on:false}:{kind:'run',txt:'…',label:a.now,on:true};
+ let st=!f.direct?stateOf(a,f.dir):a.nowWait?{kind:'wait',txt:'!',label:a.now,on:true,fromNow:true}
+  :nowOld?{kind:'idle',txt:'z',label:a.now+' (không đổi từ '+since+', phiên có thể đã đóng)',on:false}:{kind:'run',txt:'…',label:a.now,on:true,fromNow:true};
  // Master không còn file chờ nhưng tính năng đang chờ chủ dự án: hiện "!" thay vì "z" (như trước)
  if(isMaster&&st.kind==='idle'&&S.owner.some(o=>o.path.indexOf(f.dir+'/')===0))st={kind:'wait',txt:'!',label:'Chờ bạn (xem mục Cần bạn)',on:true};
  // Câu hỏi của agent này trong tính năng còn mở, chưa tới lượt nó: giơ tay
@@ -89,15 +140,21 @@ function station(f,id,a,x,w,top,isMaster,color){
  // khối phiên chat: tiêu đề khối đã ghi dòng .now, biển tên chỉ ghi từ lúc nào (biết việc nhỏ kéo dài bao lâu)
  const short=f.direct?(standUp?'chờ bạn':nowOld?'không đổi':'đang làm')+' từ '+since:shortOf(a,st,asking,f.id);
  s+=bubble(cx,top+4,bubbleTxt,bubbleKind)+label(cx,Y+56,id,short,asking?'wait':st.kind,isMaster?MASTER_LBL_W:DESK_LBL_W);
+ // Master đứng chờ bạn: thẻ đồng hồ "đã chờ bao lâu" ngay bên phải bong bóng "!" (như roi nhỏ cạnh bong bóng số), ngang
+ // hàng bong bóng trạng thái: trên màn hình thứ hai của bàn Master, dưới tiêu đề dãy, xa biển tên dưới bàn
+ const waitFrom=standUp?waitStartOf(f,a,st):0,waited=waitFrom?Math.max(0,Date.now()-waitFrom):-1;
+ if(waited>=0){const wx=px(cx+bubbleW(bubbleTxt)/2+PX),wy=px(top+4),wc=waitClock(wx,wy,waited);
+  s+='<g class="wclock">'+wc.svg+'</g>';WAIT_CLOCKS.push({x:wx,y:wy,w:wc.w,h:WAIT_CLOCK_H})}
  // có việc mà chưa ai làm (bong bóng số, không giơ tay hỏi): quản đốc tới nhắc (hoạt hình vui); không có chuyển động
  // thì chỉ vẽ cái roi nhỏ cạnh bong bóng, cùng ý. Đang chạy ở tính năng khác (subagent, auto có việc xếp hàng ở dãy này)
  // thì không ai lười cả: không nhắc
  const running=!!(a&&a.running);
  if(pose==='wait'&&/^\d+$/.test(st.txt)&&!running&&!funMotion())s+=whipIcon(cx+bubbleW(bubbleTxt)/2+2,top+3);
  const key=(f.dir||'direct')+'/'+id;
- // chỗ ngồi cho hoạt hình vui (vươn vai, nói chuyện, reo mừng, quản đốc); y như người đứng ở bàn (Y-2), giống chỗ của người đi bộ
- FUN.spots.set(key,{id,key,zone:'desk',x:cx,y:Y-2,pose:standUp?'stand':a?pose:'ghost',kind:st.kind,txt:st.txt,run:running,dir:f.dir,role,color});
- return agG(id,st.label+(asking?' · đang chờ Master trả lời câu hỏi':'')+(bugs?' · có lỗi Tester báo':''),s,key);
+ // chỗ ngồi cho hoạt hình vui (vươn vai, nói chuyện, reo mừng, quản đốc); y như người đứng ở bàn (Y-2), giống chỗ của người đi bộ.
+ // job: câu nói việc thật (jobText), rỗng nếu không chạy việc ở dãy này
+ FUN.spots.set(key,{id,key,zone:'desk',x:cx,y:Y-2,pose:standUp?'stand':a?pose:'ghost',kind:st.kind,txt:st.txt,run:running,dir:f.dir,role,color,job:jobText(a,st,f)});
+ return agG(id,st.label+(waited>=0?' · '+waitClockLong(waited)+' (từ '+whenOf(waitFrom)+')':'')+(asking?' · đang chờ Master trả lời câu hỏi':'')+(bugs?' · có lỗi Tester báo':''),s,key);
 }
 
 // Tiêu đề khối: tên, nhãn trạng thái, nhãn làn. Mọi thứ cắt cho vừa bề rộng khối w (khối gọn chỉ nửa hàng).
@@ -127,15 +184,28 @@ function layoutRows(blocks){
  });
  return rows;
 }
+// Ăn mừng: việc (tasks) và tính năng vừa xong so với lần vẽ trước. Lần vẽ đầu chưa có trạng thái cũ nên không tính (mở trang
+// không ăn mừng việc cũ). Theo dõi mọi tính năng (all, kể cả đang bị bộ lọc ẩn) nhưng chỉ ăn mừng cái đang hiện (shown: tập
+// dir), kẻo đổi bộ lọc là ăn mừng việc xong từ lâu. Trả về feats: tính năng vừa sang done; tasks: [{f,it}] việc vừa sang
+// verified/done ở tính năng còn trong văn phòng (tính năng vừa xong thì việc của nó gộp vào lần ăn mừng lớn)
+const TASK_FIN=s=>s==='verified'||s==='done';
+function finishedNow(all,shown){
+ const feats=[],tasks=[];
+ all.forEach(f=>{const known=PREV_STATUS.has(f.dir),p=PREV_STATUS.get(f.dir);PREV_STATUS.set(f.dir,f.status);
+  const here=shown.has(f.dir),open=f.status!=='done'&&f.status!=='delivered';
+  if(here&&known&&p!=='done'&&f.status==='done')feats.push(f);
+  f.items.forEach(it=>{if(it.kind!=='tasks')return;const seen=PREV_ITEM.has(it.path),q=PREV_ITEM.get(it.path);PREV_ITEM.set(it.path,it.status);
+   if(here&&open&&seen&&!TASK_FIN(q)&&TASK_FIN(it.status))tasks.push({f,it})})});
+ return{feats,tasks};
+}
 
 function build(){
- NIGHT=dayPhase()==='night';
+ NIGHT=dayPhase()==='night';SEASON=seasonOf(new Date(),FORCE_SEASON);WAIT_CLOCKS=[];
  const byId=Object.fromEntries(S.agents.map(a=>[a.id,a]));
  const now=Date.now();
  FUN.spots.clear(); // station() và cây nước ghi lại chỗ của từng nhân vật ở lần vẽ này
- // tính năng vừa chuyển sang "xong" ở lần làm mới này: pháo giấy 6 giây, người trong nhóm reo mừng (hoạt hình vui)
- S.features.forEach(f=>{const p=PREV_STATUS.get(f.dir);if(p&&p!=='done'&&f.status==='done'){PARTY.push({id:f.id,at:now});funCheer(f.members)}PREV_STATUS.set(f.dir,f.status)});
- PARTY=PARTY.filter(p=>now-p.at<6000);
+ // việc, tính năng vừa xong ở lần làm mới này: ăn mừng một lần cho cả lô, sau khi dựng xong (celebrate, 05-fun.js)
+ const fin=finishedNow(S._all||S.features,new Set(S.features.map(f=>f.dir)));
  // tính năng đã xong hay đã giao rời văn phòng (chỉ còn trên bảng trắng); màu lấy từ FEAT_COLOR
  const blocks=S.features.filter(f=>f.status!=='done'&&f.status!=='delivered').map(f=>{
   const ms=f.members.filter(m=>m===f.master);
@@ -149,9 +219,10 @@ function build(){
  // Master có .now mà không cầm tính năng nào đang mở vẫn là đang làm việc: ngồi ở một khối gọn riêng, không đứng ở cây nước.
  // Chỉ ghi "Làm trực tiếp" khi dòng .now nói vậy (làn trực tiếp: Master tự sửa 1-3 file, không có file trong workflow/).
  // Còn lại là "Phiên chat": chờ xác nhận làn, watch.sh dừng, tính năng đã giao chờ MR… không phải đang sửa việc nhỏ
- // Đang lọc theo luồng hay repo: Master cầm tính năng bị ẩn không phải "rảnh", nên không dựng khối phiên chat cho họ
+ // Đang lọc theo luồng hay repo: Master cầm tính năng bị ẩn không phải "rảnh", nên không dựng khối phiên chat cho họ.
+ // Dòng .now "Rảnh…"/"Xong…" là rảnh thật (masterBusy): đứng ở cây nước
  const hiddenBusy=new Set((S._all||[]).filter(f=>!S.features.includes(f)&&f.status!=='done'&&f.status!=='delivered').flatMap(f=>f.members||[]));
- S.agents.filter(a=>a.role==='master'&&a.now&&!members.has(a.id)&&!hiddenBusy.has(a.id)).forEach(a=>blocks.push({
+ S.agents.filter(a=>masterBusy(a)&&!members.has(a.id)&&!hiddenBusy.has(a.id)).forEach(a=>blocks.push({
   f:{dir:'',id:'',title:'',items:[],direct:true},color:DIRECT_COLOR,master:a.id,others:[],rows:1,h:HEAD+ROW_H+6,
   title:(/làn trực tiếp/i.test(a.now)?'Làm trực tiếp':'Phiên chat')+' · '+a.id,status:directNow(a.now),warn:a.nowWait,compact:true}));
  const busy=new Set(blocks.flatMap(b=>[b.master,...b.others]));
@@ -173,22 +244,31 @@ function build(){
  // ---- tường, sàn, đồ trang trí: chỉ để nhìn, trình đọc màn hình bỏ qua (số liệu đã có ở huy hiệu và băng rôn)
  let s=defs()+'<g aria-hidden="true">'+wall()+R(0,FLOOR_Y,W,H-FLOOR_Y,'url(#fl)')+R(0,FLOOR_Y,W,5,'rgba(60,30,10,.12)');
  if(need)s+=P('M298 118 l50 0 l16 28 l-82 0z','rgba(255,214,140,.25)');
- s+=aisle(AX,FLOOR_Y,AW,H-FLOOR_Y)+bunting(64,290,11,4)+bunting(514,646,11,3);
- s+=bookshelf(10,28,48,84)+cooler(66)+pantry(102)+sconce(134,30)+windowPane(152,18,80,46)+clock(266,40,watch==='running')+door(DOOR_X,need>0)
-  +P('M'+(HOLE_X-5)+' 117.5 l0 -4 q5 -7 10 0 l0 4z','#2b1d16')+whiteboard()+calendar(520,20)+poster(560,16)+sconce(604,30)+plantBig(616,FLOOR_Y);
+ // mùa lễ: Noel thay dây cờ bằng dây đèn nháy, chậu cây lớn bằng cây thông, tuyết ngoài cửa sổ; Tết có băng rôn treo trước
+ // mép trên cửa sổ (thay dây cờ bên trái: dây cờ đi ngang đúng chỗ đó), đèn lồng, cây đào trên tường, cây mai ở góc nghỉ
+ // (lounge). Đèn nháy, tuyết rơi chỉ khi được chuyển động
+ const blink=funMotion(),noel=SEASON==='noel',tet=SEASON==='tet';
+ s+=aisle(AX,FLOOR_Y,AW,H-FLOOR_Y)+(noel?fairyLights(64,290,11,4,blink)+fairyLights(514,646,11,3,blink):(tet?'':bunting(64,290,11,4))+bunting(514,646,11,3));
+ s+=bookshelf(10,28,48,84)+cooler(66)+pantry(102)+sconce(134,30)+windowPane(152,18,80,46,noel,blink)+clock(CLOCK_X,CLOCK_Y,watch==='running')+door(DOOR_X,need>0)
+  +P('M'+(HOLE_X-5)+' 117.5 l0 -4 q5 -7 10 0 l0 4z','#2b1d16')+whiteboard()+calendar(520,20)+poster(560,16)+sconce(604,30)
+  +(noel?pineTree(616,FLOOR_Y,blink):tet?blossomTree(616,FLOOR_Y,'dao'):plantBig(616,FLOOR_Y));
+ // vẽ sau cửa sổ: băng rôn che mép rèm, không bị rèm che chữ
+ if(tet)s+=tetBanner(142,238,8)+lantern(244,12)+lantern(358,12)+lantern(554,12);
  s+=lounge(laneB-4);
  if(NIGHT)s+=R(0,0,W,H,'rgba(20,30,70,.18)')+E(134,34,26,20,'url(#glow)')+E(604,34,26,20,'url(#glow)')+E(22,laneB-52,30,26,'url(#glow)');
  s+='</g>';
  if(need)s+=bubble(323,6,'!'+need,'bad');
- // ---- bảng trắng: các tính năng đang làm, rồi các tính năng đã giao, đã xong
+ // ---- đồ vật bấm được (07-things.js): ngoài nhóm trang trí aria-hidden để phím Tab, trình đọc màn hình tới được.
+ // Đồng hồ: vùng bấm phủ lên mặt đồng hồ đã vẽ ở trên (giữ nguyên lớp tối ban đêm)
+ s+=clk('clock','',CLOCK_X-CLOCK_R-2,CLOCK_Y-CLOCK_R-2,2*CLOCK_R+4,2*CLOCK_R+4,'Đồng hồ: watch.sh quét lần cuối lúc nào (bấm để xem)');
+ // ---- bảng trắng: các tính năng đang làm, rồi các tính năng đã giao, đã xong; bấm một tính năng thì mở danh sách file của nó
  s+=T(NOTE_X,26,8.5,'#3b2a20','CÁC TÍNH NĂNG');
  const board=featBlocks.map(b=>({f:b.f,color:b.color})).concat(delivered.map(f=>({f,color:DELIVERED_COLOR})),done.slice().reverse().map(f=>({f,color:DONE_COLOR})));
- board.slice(0,4).forEach((b,i)=>{const y=31+i*16.5;
-  s+=RR(371,y+1,6,6,1.5,b.color)+T(381,y+7.5,7.5,'#3b2a20',cut(b.f.id+' '+b.f.title,Math.floor(122/(CW*7.5))),'start')+T(381,y+15,7.2,b.f.to==='owner'?'#b23030':'#6b5c4e',stOf(b.f),'start')});
- if(board.length>4)s+=T(502,99,7,'#6b5c4e','+'+(board.length-4)+' nữa','end');
+ board.slice(0,BOARD_LINES).forEach((b,i)=>{const y=BOARD_Y+i*BOARD_LINE_H;
+  s+=clk('board',b.f.dir,BOARD_HIT_X,y-.5,BOARD_HIT_W,BOARD_LINE_H,b.f.id+' '+b.f.title+' · '+stOf(b.f)+': bấm để mở danh sách file',
+   RR(371,y+1,6,6,1.5,b.color)+T(381,y+7.5,7.5,'#3b2a20',cut(b.f.id+' '+b.f.title,Math.floor(122/(CW*7.5))),'start')+T(381,y+15,7.2,b.f.to==='owner'?'#b23030':'#6b5c4e',stOf(b.f),'start'))});
+ if(board.length>BOARD_LINES)s+=T(502,99,7,'#6b5c4e','+'+(board.length-BOARD_LINES)+' nữa','end');
  if(!board.length)s+=T(NOTE_X,60,7.5,'#6b5c4e','(chưa có)');
- // pháo giấy: một nhãn chung trên sàn dưới bảng trắng (nền trắng, đọc được), nhiều tính năng xong cùng lúc không chồng chữ
- if(PARTY.length){const last=PARTY[PARTY.length-1];s+=confetti(NOTE_X,14,now-last.at)+bubble(NOTE_X,PARTY_Y,cut('🎉 '+PARTY.map(p=>p.id).join(', ')+' xong!',26),'run')}
  // ---- cây nước: agent rảnh đứng uống nước; biển tên so le COOLER_ROWS hàng để không đè nhau
  // .fig: hình và bong bóng, ẩn khi người đó đang ở lớp #fun (đi chơi); khung chọn và biển tên luôn ở lại
  free.slice(0,COOLER_MAX).forEach((a,k)=>{const cx=COOLER_X+k*COOLER_STEP,y=COOLER_Y,st=stateOf(a,''),key='cooler/'+a.id;
@@ -236,14 +316,17 @@ function build(){
  if(watch==='dead'){const t='watch.sh ngừng bất thường',bw=t.length*8.5*CW+10;
   s+='<g pointer-events="none">'+R(0,0,W,H,'rgba(10,10,30,.38)')+'<g class="bub bob">'+RR(NOTE_X-bw/2,DEAD_Y,bw,16,4,'#ffe6e3',K(1.5))+T(NOTE_X,DEAD_Y+11.5,8.5,'#b23030',t)+'</g></g>'}
  const svg=$('#office');
- // thay cả SVG mỗi lần vẽ: nhớ ai đang được chọn bằng bàn phím (đúng chỗ ngồi) để trả lại tiêu điểm, kẻo Tab phải đi lại từ đầu trang
- const fe=document.activeElement,refocus=fe&&svg.contains(fe)?{owner:fe.id==='owner',key:fe.dataset.k,id:fe.dataset.id}:null;
+ // thay cả SVG mỗi lần vẽ: nhớ ai (hay đồ vật nào) đang được chọn bằng bàn phím (đúng chỗ ngồi) để trả lại tiêu điểm, kẻo Tab
+ // phải đi lại từ đầu trang
+ const fe=document.activeElement,refocus=fe&&svg.contains(fe)?{owner:fe.id==='owner',key:fe.dataset.k,id:fe.dataset.id,obj:fe.classList.contains('obj')?fe.dataset.act:''}:null;
  svg.setAttribute('viewBox','0 0 '+W+' '+H);svg.innerHTML=s;
  // lớp người đi bộ, chó mèo nằm trên lớp tối của #office: tự làm tối theo, kẻo đèn tắt mà chúng vẫn sáng
  const wk=$('#walk');wk.setAttribute('viewBox','0 0 '+W+' '+H);wk.classList.toggle('dim',watch==='dead');
  const pets=$('#pets');pets.setAttribute('viewBox','0 0 '+W+' '+H);pets.classList.toggle('dim',watch==='dead');
  const fun=$('#fun');fun.setAttribute('viewBox','0 0 '+W+' '+H);fun.classList.toggle('dim',watch==='dead');
  funAfterBuild(laneB);
+ // FUN.spots đã đủ chỗ của mọi người ở lần vẽ này: reo ở đúng dãy bàn, pháo giấy ở chỗ người làm
+ if(fin.feats.length||fin.tasks.length)celebrate(fin.feats,fin.tasks);
  walkers.forEach(w=>{const g=document.createElementNS('http://www.w3.org/2000/svg','g');g.setAttribute('class','walker');g.innerHTML=w.svg;wk.appendChild(g);
   const an=g.animate([{transform:'translate('+w.x0+'px,'+w.y0+'px)'},{transform:'translate('+w.x1+'px,'+w.y1+'px)'}],{duration:WALK_MS,easing:'ease-in-out',fill:'forwards'});
   an.onfinish=()=>g.remove();setTimeout(()=>g.remove(),WALK_MS+800)}); // dự phòng: tab chạy nền thì hoạt hình có thể dừng
@@ -257,13 +340,14 @@ function build(){
  svg.querySelectorAll('.ag').forEach(g=>{const go=()=>{openId=g.dataset.id;openKey=g.dataset.k;KEY_DETAIL='';build();showDetail();$('#detailTitle').focus({preventScroll:true})};g.addEventListener('click',go);g.addEventListener('keydown',onActivate(go))});
  const ow=svg.querySelector('#owner');
  ow.addEventListener('click',toNeed);ow.addEventListener('keydown',onActivate(toNeed));
- if(refocus){const n=refocus.owner?ow:findAg(svg,refocus.key,refocus.id);if(n)n.focus({preventScroll:true})}
+ if(refocus){const n=refocus.owner?ow:refocus.obj?findObj(svg,refocus.obj,refocus.key):findAg(svg,refocus.key,refocus.id);if(n)n.focus({preventScroll:true})}
  const lg=$('#legend');lg.replaceChildren();
  lg.append(el('span',null,'Màn hình chạy code, tay gõ phím = đang làm · gõ ngón tay = có việc chờ (số trên bong bóng) · giơ tay "?" = đang chờ Master trả lời · bọ đỏ trên bàn = có lỗi Tester báo · Master đứng dậy quay lại giơ giấy "!" = chờ bạn · gật gù "z" = không có việc ở dãy này · bóng mờ "?" = ID chưa khai trong agents.txt'),
   el('span',null,'Dãy bàn nhỏ (Master và 1-2 người) chỉ rộng nửa hàng · khối xám = Master đang làm trong phiên chat, không cầm tính năng nào đang mở: "Làm trực tiếp" là tự sửa việc nhỏ, không có file trong workflow/; "Phiên chat" là việc khác (chọn làn, chờ MR…)'),
   el('span',null,'Cửa mở = có việc chờ bạn · đồng hồ đứng = watch.sh không chạy · đèn tắt = watch.sh ngừng bất thường · bấm (hoặc chạm) vào ai để mở chi tiết · bấm bàn "BẠN" để tới mục Cần bạn · bấm vào chó, mèo, chuột để vuốt ve (tắt hoạt hình vui thì chỉ nghe chúng kêu) · bấm sàn trống để ném bóng cho chó'),
   el('span',null,'Hoạt hình vui (nút bên dưới, chỉ để vui, không phải trạng thái): ai rảnh ở cây nước thỉnh thoảng đi pha cà phê (máy bốc khói), đọc sách, ngắm cửa sổ, ngồi sofa rồi quay về; ai rảnh ở bàn vươn vai; bong bóng tán gẫu, máy bay giấy; tính năng xong thì cả nhóm reo mừng; chó ghé cây nước xin xoa đầu, mèo nằm sofa hay trèo lên bàn người đang chờ. Người đi vắng vẫn bấm được ở chỗ cũ (biển tên còn đó), bấm hay Tab tới là về ngay; chó mèo đang ngồi cạnh ai, trên bàn ai thì bấm vào đó vẫn mở chi tiết người đó'),
-  el('span',null,'Quản đốc cầm roi = có việc mà chưa ai làm (chưa được đánh thức): thỉnh thoảng quản đốc vào từ cửa, quất roi vào không khí cạnh người đó (với Master thì thổi còi) rồi đi tiếp. Tắt hoạt hình vui hay máy giảm chuyển động: chỉ có cái roi nhỏ cạnh bong bóng số'));
+  el('span',null,'Quản đốc cầm roi = có việc mà chưa ai làm (chưa được đánh thức): thỉnh thoảng quản đốc vào từ cửa, quất roi vào không khí cạnh người đó (với Master thì thổi còi) rồi đi tiếp. Tắt hoạt hình vui hay máy giảm chuyển động: chỉ có cái roi nhỏ cạnh bong bóng số'),
+  el('span',null,'Đồng hồ nhỏ cạnh Master đứng chờ = đã chờ bạn bao lâu (xanh dưới 30 phút, vàng dưới 2 giờ, đỏ lâu hơn) · bong bóng giấy trên đầu dãy bàn = người đang chạy việc nói mình làm gì (cả khi tắt hoạt hình vui) · bấm đồng hồ treo tường: watch.sh quét lúc nào · bấm một tính năng trên bảng trắng: mở danh sách file của nó · việc kiểm tra đạt: cả dãy reo, pháo giấy; tính năng xong: pháo hoa (bấm đâu đó để tắt) · tháng 12 có Noel, quanh Tết có hoa đào, mai, đèn lồng (xem thử: ?mua=noel, ?mua=tet, ?mua=khong; giờ: ?gio=21)'));
  if(free.length>COOLER_MAX)lg.append(el('span',null,'Ở cây nước, không hiện hết: '+free.slice(COOLER_MAX).map(a=>{const st=stateOf(a,'');return a.id+(st.kind==='idle'?'':' ('+st.label+')')}).join(', ')));
 }
 
