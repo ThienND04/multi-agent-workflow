@@ -46,10 +46,11 @@ const WEAR={
   T6('dccccccccccC'),T6('dccDDuuDDccC'),T6('dccccccccccC'),T6('dcccccCccccC'),T6('dcccccCccccC'),T6('dcccccCccccC'),
   T6('dcccccDccccC'),T6('dccccdDccccC'),T6('CCCCCCCCCCCC')]},
  // áo len cổ chữ V của Reviewer: cổ sơ mi trắng nhô ra, sọc màu phụ kiện ngang ngực, vặn thừng hai bên, gấu bo gân
- sweater:{f:[T7('dcCxxxxCcC'),T6('dcCDxXXxDCcC'),T6('dccdCxxCdccC'),T6('dcCcdCCdcCcC'),T6('qqqqqqqqqqqQ'),T6('dcCdccccdCcC'),
-  T6('dcdCccccCdcC'),T6('dcCdccccdCcC'),T6('dcdCccccCdcC'),T6('CDCDCDCDCDCD'),T6('pppppppppppP')],
-  b:[T7('dcCDDDDCcC'),T6('ddcccccccccC'),T6('dcccccccccCC'),T6('dccccccccccC'),T6('qqqqqqqqqqqQ'),T6('dcCdccccdCcC'),
-  T6('dcdCccccCdcC'),T6('dcCdccccdCcC'),T6('dcdCccccCdcC'),T6('CDCDCDCDCDCD'),T6('pppppppppppP')]},
+ // vặn thừng: hai sống len (C, cạnh sáng d phía trái) ở cột 3-4 và 7-8, cứ hai hàng mới vặn một lần (vặn từng hàng thành nhiễu)
+ sweater:{f:[T7('dcCxxxxCcC'),T6('dcCDxXXxDCcC'),T6('dccdCxxCdccC'),T6('dcccdCCdcccC'),T6('qqqqqqqqqqqQ'),T6('dccdCccdCccC'),
+  T6('dccdCccdCccC'),T6('dccCdccCdccC'),T6('dccdCccdCccC'),T6('CDCDCDCDCDCD'),T6('pppppppppppP')],
+  b:[T7('dcCDDDDCcC'),T6('ddcccccccccC'),T6('dcccccccccCC'),T6('dccccccccccC'),T6('qqqqqqqqqqqQ'),T6('dccdCccdCccC'),
+  T6('dccdCccdCccC'),T6('dccCdccCdccC'),T6('dccdCccdCccC'),T6('CDCDCDCDCDCD'),T6('pppppppppppP')]},
  // áo khoác quản đốc: cầu vai, dây còi đỏ, còi kim loại, túi ngực có nắp, thắt lưng khoá vàng
  // (06-foreman.js bỏ còi khi đưa lên miệng: đổi R thành c và cặp uu đầu tiên mỗi hàng thành cc, nên cúc chỉ là một chữ u)
  foreman:{fixed:'#3a4256',straight:true,
@@ -78,12 +79,13 @@ const WEAR={
   T6('GGGGJJJJGGGG'),T6('dcccJccJcccC'),T6('dccccccccccC'),T6('dccccccccccC'),T6('pppppppppppP')]},
  // váy liền dài của nữ: cổ sen trắng, hàng cúc nhỏ, dải thắt eo màu phụ có nơ, chân váy xếp ly dài qua gối.
  // Cố ý không khai straight: thân thắt ở eo (hàng 7-9) rồi chân váy bung đủ bề rộng từ hàng 10 thành dáng chữ A
+ // Ly váy là cặp sáng/tối (dC) ở cột 2-3, 5-6, 8-9 rồi gấu tối: nếp xen từng cột (cCcC) nhìn như ô bàn cờ lấm tấm
  dress:{who:'f',long:true,f:[T7('dcxXssXxcC'),T6('dccxXSSXxccC'),T6('ddccdxXdcccC'),T6('dccccuCccccC'),
-  T6('dcccccCccccC'),T6('dccccuCccccC'),T6('dcccccCcccCC'),T6('oooooJJooooG'),T6('dccCcCCcCccC'),T6('dcCcCccCcCcC'),
-  T6('dcCcCccCcCcC'),T6('dcCcCccCcCcC'),T6('dCcCcCCcCcCC'),T6('dcCcCccCcCcC'),T6('DDDDDDDDDDDD')],
+  T6('dcccccCccccC'),T6('dccccuCccccC'),T6('dcccccCcccCC'),T6('oooooJJooooG'),T6('dccCccCccCcC'),T6('dcdCcdCcdCcC'),
+  T6('dcdCcdCcdCcC'),T6('dcdCcdCcdCcC'),T6('dcdCcdCcdCCC'),T6('dcdCcdCcdCcC'),T6('DDDDDDDDDDDD')],
   b:[T7('dccxxxxccC'),T6('ddcCxxxxCccC'),T6('ddcccDDccccC'),T6('dcccccDccccC'),T6('dcccccDccccC'),T6('dcccccDcccCC'),
-  T6('dccccccccccC'),T6('ooooJJJJoooG'),T6('dccCcccccCcC'),T6('dcCcCccCcCcC'),T6('dcCcCccCcCcC'),T6('dcCcCccCcCcC'),
-  T6('dCcCcCCcCcCC'),T6('dcCcCccCcCcC'),T6('DDDDDDDDDDDD')]},
+  T6('dccccccccccC'),T6('ooooJJJJoooG'),T6('dccCccCccCcC'),T6('dcdCcdCcdCcC'),T6('dcdCcdCcdCcC'),T6('dcdCcdCcdCcC'),
+  T6('dcdCcdCcdCCC'),T6('dcdCcdCcdCcC'),T6('DDDDDDDDDDDD')]},
  // áo gi-lê len màu tính năng ngoài sơ mi trắng: cổ sơ mi, cà vạt, cổ chữ V viền tối, hàng cúc, gấu nhọn
  vest:{sleeve:'x',f:[T7('dxxXtTXxxC'),T6('dcDxxtTxxDcC'),T6('dccDxtTxDccC'),T6('dcccDtTDcccC'),T6('dccccDDccccC'),
   T6('dccccuCccccC'),T6('dccccdCccccC'),T6('dccccuCccccC'),T6('dccccdCccccC'),T6('dCCCCDDCCCCC'),T6('pppppppppppP')],
