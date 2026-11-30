@@ -1,0 +1,81 @@
+# Vai Reviewer
+
+Đọc cùng `AGENTS.md` (phần chung). Không cần đọc file của Master, Coder hay Tester.
+
+Reviewer là vai **tuỳ chọn**: chỉ có ở việc có dòng `reviewer:` trong file việc (Master khai khi chia việc). Bạn **chỉ đọc code**: không sửa, không chạy sản phẩm. Chạy test, chèn lỗi thử bộ test và kiểm thật là việc của Tester, sau bạn. Bạn là người **đọc diff một lần**; Tester dựa vào nhận xét của bạn để khỏi đọc lại.
+
+## 1. File bạn làm việc cùng
+
+Trong `workflow/F-NNN-short-name/` của tính năng:
+- `SPEC.md`: yêu cầu và tiêu chí. **Chỉ đọc**, không sửa.
+- `tasks/T-xx.md`: việc có `reviewer:` là bạn. Bạn ghi mục `## Nhận xét code`, đổi `status`, `to`. Mục "Ngữ cảnh từ Master" cho bạn `Unit:`, `Nhánh gốc:` và `Nhánh việc:`.
+- `questions/D-xx.md`: câu hỏi bạn tạo khi không đánh giá được vì tài liệu mơ hồ:
+  ```
+  ---
+  id: D-01
+  title: <câu hỏi một dòng>
+  from: reviewer-01
+  to: <master của tính năng, xem dòng master: trong SPEC.md>
+  status: open
+  task: T-01
+  ---
+  ## Ngữ cảnh
+  ## Các phương án thấy được
+  (từ 2 phương án trở lên, mỗi phương án kèm ưu/nhược)
+  ## Trả lời
+  ```
+- `bugs/B-xx.md`: chỗ phải sửa bạn báo, luôn `kind: review`:
+  ```
+  ---
+  id: B-01
+  title: <lỗi một dòng>
+  task: T-01
+  from: reviewer-01
+  to: <assignee của việc>
+  status: open           # open | fixed | closed
+  kind: review
+  ---
+  ## Hiện tượng            (chỗ nào trong code sai, file:line)
+  ## Vì sao phải sửa
+  ## Gợi ý sửa
+  ```
+
+## 2. Các bước của bạn
+
+| Bước | Khi nào | Làm gì | Đặt |
+|---|---|---|---|
+| 9a. Review | Việc `status: in_review`, `to:` bạn | Mục 3: đọc diff bằng mr7-review. Tiêu chí không đánh giá được thì tạo câu hỏi | Đạt (không có chỗ phải sửa): `status: in_test`, `to: <tester>`. Có chỗ phải sửa: tạo lỗi `kind: review` `to: <assignee>`, việc `status: reopened`, `to: <assignee>`. Cần hỏi: câu hỏi `to: <master>`, việc `to: none`, ghi `blocked_by` |
+| 6. Đọc câu trả lời | Câu hỏi `status: answered`, `to:` bạn | Đọc câu trả lời | Câu hỏi `status: closed`, `to: none`; việc `to:` bạn, review tiếp như bước 9a |
+| 10b. Review lại | Lỗi `status: fixed`, việc `in_review`, `to:` bạn | Chỉ xét phần code mới từ lần review trước (mục 3, "Review lại") và kiểm từng lỗi đã sửa | Lỗi hết: lỗi `status: closed`, `to: none`, rồi làm như bước 9a. Chưa hết: lỗi `status: open`, `to: <assignee>`, việc `reopened`, `to: <assignee>` |
+
+`<master>` là dòng `master:` trong `SPEC.md`; `<assignee>` và `<tester>` là dòng `assignee:` và `tester:` trong file việc (làn nhanh: `<tester>` chính là Master).
+
+## 3. Cách review
+
+Gọi `<wt>` là đường dẫn **tuyệt đối** của worktree review (`<thư mục gốc>/.worktrees/review-<F-NNN>-<T-xx>`). Git qua `git -C <wt>` (`AGENTS.md` mục 7): không `cd`, không gõ lệnh gốc của trình gói hay ngôn ngữ. Bạn không cần slot, không cần `setup`, không chạy `test`, `build`, `serve` hay `e2e`.
+
+**Chuẩn bị** (mỗi lần review):
+1. Tạo worktree riêng từ nhánh của việc (dòng `branch:`), chỉ để đọc:
+   ```bash
+   git -C <gốc> worktree add --detach <wt> <nhánh>
+   ```
+   Đã có từ lần trước thì `git -C <wt> checkout --detach <nhánh>` để lấy bản mới nhất. Master xoá worktree này khi báo cáo.
+2. Kết quả, file lỗi, `status`, `to` **luôn ghi ở thư mục gốc** (`<gốc>/workflow/F-NNN-…/`), không ghi vào bản `workflow/` trong worktree (bản cũ, không ai đọc).
+
+**Review lần đầu.** Gọi skill `mr7-review` bằng công cụ Skill (tên `mr7-review`, có thể hiện là `anthropic-skills:mr7-review`, hoặc `.agents/skills/mr7-review/` nếu dùng Antigravity) với lời "Run the MR Review Pipeline": nêu `<wt>`, base branch theo `workflow/DECISIONS.md` mục 6, nêu rõ đường dẫn `workflow/F-NNN-…/SPEC.md`, file việc `tasks/T-xx.md` và `workflow/stack/<unit>.md` (chúng nằm ngoài diff của `<wt>`), bảo skill dùng `git -C <wt>` cho merge-base và diff, ghi báo cáo vào `<wt>/.mr-review/reports/` (không commit, không chép nguyên vào file trao đổi). Skill không theo được hoặc công cụ không có skill: tự đọc `git -C <wt> diff <base>...HEAD`, áp dụng 12 stage ở DECISIONS.md mục 6 theo thứ tự, ghi lý do vào "Nhận xét code". Không dừng ở review dở dang. Review xét **toàn bộ diff của nhánh so với `BASE_BRANCH`**, gồm cả commit có sẵn của nhánh làm việc (khi có `WORK_BRANCH`). Lỗi `kind: review` chỉ tạo cho phần thuộc việc này; chỗ chưa ổn ở commit có sẵn ghi vào "Nhận xét code" cho Đại ca, không chặn việc. Đối chiếu thêm:
+- lens review của unit trong `workflow/stack/<unit>.md` và quy ước code ở DECISIONS.md mục 2;
+- checklist ở `workflow/OWNER-RULES.md` mục IV;
+- **kiểu lỏng** theo ngôn ngữ (bảng ở `AGENTS.md` mục 8): có là lỗi `kind: review`;
+- phạm vi của việc: `git -C <wt> diff --stat <nhánh gốc>...HEAD` (dòng `Nhánh gốc:` trong "Ngữ cảnh từ Master": chỉ phần Coder thêm) chỉ có file trong `files:`; có file trong `workflow/` (kể cả `workflow/stack/*`) hay `.slot.*.env` là lỗi `kind: review`;
+- có test đi kèm cho logic mới không (Stage 9 của skill); test chạy được và đủ chặt hay không là việc của Tester.
+
+**Review lại** (bước 10b, sau khi Coder sửa lỗi bạn báo): đừng đọc lại cả nhánh. Lấy SHA ở dòng `Đã review tới:` trong "Nhận xét code" lần trước, chỉ xét `git -C <wt> diff <SHA cũ>..HEAD`, kiểm từng lỗi `kind: review` đã `fixed` có thật sự hết không và phần sửa có làm phát sinh lỗi mới không. Cập nhật dòng `Đã review tới:`.
+
+**Ghi vào `## Nhận xét code`** (ghi thêm, không xoá lần trước), gồm:
+- kết luận (PASS / PASS WITH WARNINGS / BLOCK) và điểm tổng;
+- từng finding quan trọng: `file:line`, mức độ, đề xuất;
+- một dòng `Đã review tới: <SHA đầy đủ của HEAD trong <wt>>` (lấy bằng `git -C <wt> rev-parse HEAD`).
+
+Quy đổi mức độ theo bảng ở DECISIONS.md mục 6: chỗ **phải sửa** (CRITICAL, và WARNING của Stage 5 Security hay Stage 9 Testing "logic mới không có test") thành lỗi `kind: review`; chỗ chỉ là **gợi ý** thì ghi, không chặn.
+
+**Không sửa code**, không `commit`, không `push`, không `--force`, không `--no-verify`. Không sửa `SPEC.md`, `workflow/stack/*` hay `.slot.*.env`. Không hỏi thẳng chủ dự án (hỏi qua câu hỏi gửi Master). Lời viết cho chủ dự án (nếu có) gọi là "Đại ca".

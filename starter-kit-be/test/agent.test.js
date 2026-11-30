@@ -434,6 +434,32 @@ test('update-kit.sh ghi đè core, merge settings.json và giữ nguyên cấu h
   assert.ok(mergedSettings.permissions.allow.includes('Bash(sh workflow/agent.sh:*)'));
 });
 
+test('install-kit và update-kit chép đủ file vai và subagent reviewer', t => {
+  const { repoDir, env } = createTempProject(t);
+  const files = ['workflow/roles/reviewer.md', '.claude/agents/reviewer.md'];
+
+  // Cài mới (createTempProject đã chạy install-kit.sh vào repo chưa có .claude).
+  for (const f of files) assert.ok(fs.existsSync(path.join(repoDir, f)), `cài mới phải có ${f}`);
+
+  // Cài vào dự án đã có sẵn .claude/: nhánh chép riêng từng subagent.
+  const base = path.dirname(repoDir);
+  const otherRepo = path.join(base, 'repo-with-claude');
+  assert.equal(run('git', ['init', '-b', 'main', otherRepo]).status, 0);
+  fs.mkdirSync(path.join(otherRepo, '.claude'), { recursive: true });
+  const inst = run('sh', [path.join(KIT_DIR, 'install-kit.sh'), otherRepo], { env });
+  assert.equal(inst.status, 0, inst.stderr || inst.stdout);
+  for (const f of files) assert.ok(fs.existsSync(path.join(otherRepo, f)), `cài vào dự án có .claude phải có ${f}`);
+
+  // Cập nhật: file bị xoá hoặc cũ được khôi phục theo bản của kit.
+  fs.rmSync(path.join(repoDir, '.claude/agents/reviewer.md'));
+  fs.writeFileSync(path.join(repoDir, 'workflow/roles/reviewer.md'), 'outdated\n', 'utf8');
+  const upd = run('sh', [path.join(KIT_DIR, 'update-kit.sh'), repoDir], { env });
+  assert.equal(upd.status, 0, upd.stderr);
+  for (const f of files) {
+    assert.equal(fs.readFileSync(path.join(repoDir, f), 'utf8'), fs.readFileSync(path.join(KIT_DIR, f), 'utf8'), `${f} phải khớp bản kit sau update`);
+  }
+});
+
 function freePort() {
   return new Promise((resolve, reject) => {
     const s = net.createServer();

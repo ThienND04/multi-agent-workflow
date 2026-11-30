@@ -184,7 +184,7 @@ if [ "$UPDATE" = 1 ]; then
   fi
 
   # 2. Subagent và skill của Claude Code + Antigravity
-  for f in .claude/agents/coder.md .claude/agents/coder-pro.md .claude/agents/tester.md; do
+  for f in .claude/agents/coder.md .claude/agents/coder-pro.md .claude/agents/tester.md .claude/agents/reviewer.md; do
     copy_core "$f"
   done
   copy_core_dir ".claude/skills/mr7-review"
@@ -258,7 +258,7 @@ echo "đã chép workflow/"
 # .claude/: dự án đã có thì chỉ thêm phần chưa có, không đụng settings.json
 if [ -d "$TARGET/.claude" ]; then
   mkdir -p "$TARGET/.claude/agents" "$TARGET/.claude/skills"
-  for d in agents/coder.md agents/coder-pro.md agents/tester.md skills/mr7-review; do
+  for d in agents/coder.md agents/coder-pro.md agents/tester.md agents/reviewer.md skills/mr7-review; do
     if [ -e "$TARGET/.claude/$d" ]; then echo "bỏ qua .claude/$d (đã có)"; else cp -R "$KIT/.claude/$d" "$TARGET/.claude/$d" && echo "đã chép .claude/$d"; fi
   done
   if [ -e "$TARGET/.claude/settings.json" ]; then
