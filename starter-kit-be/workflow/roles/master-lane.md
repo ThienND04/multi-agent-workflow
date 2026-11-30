@@ -20,7 +20,7 @@
 | 10b. Kiểm lại | Reviewer, Tester | Reviewer: chỉ review phần code mới từ `Đã review tới:`, kiểm lỗi `kind: review` đã sửa. Tester: kiểm lại lỗi đã sửa và cả việc: chạy test, Kiểm thật lại; code sửa đáng kể mà việc có `reviewer:` thì chuyển việc về `in_review` cho Reviewer, không có thì tự `mr7-review` | Lỗi hết: lỗi `status: closed`, `to: none`, rồi làm như bước 9a (Reviewer) hoặc 9 (Tester) |
 | 10c. Tích hợp | Master | Mọi việc `verified`: dựng nhánh tích hợp, mỗi việc một commit, chạy toàn bộ test (`master-integration.md`) | Xanh: sang bước 11. Xung đột hay đỏ: việc gây ra `status: reopened`, `to: <assignee>` |
 | 11. Báo cáo | Master | Xoá các worktree của tính năng (giữ nhánh), viết mục "Báo cáo" **theo mẫu** (`master-delivery.md`, "Báo cáo"), dán nguyên mục đó vào phiên chat | Mỗi việc `to: none`; `SPEC.md` `status: acceptance`, `to: owner` |
-| 12. Nghiệm thu | Chủ dự án | Tự thử **ở thư mục gốc** sau `git switch <nhánh tích hợp>`, nói "đạt" với Master | Master giao hàng theo `DELIVERY` (`master-delivery.md`, "Giao hàng"), đặt `SPEC.md` `status: done`, `to: none`. Push: chỉ chủ dự án tự push, Master chỉ đưa lệnh (`master-delivery.md`, "Push") |
+| 12. Nghiệm thu | Chủ dự án | Tự thử **ở thư mục gốc** sau `git switch <nhánh tích hợp>` (nhà chung: trên các worktree tích hợp, `master-home.md` mục 4), nói "đạt" với Master | Master giao hàng theo `DELIVERY` (`master-delivery.md`, "Giao hàng"), đặt `SPEC.md` `status: done`, `to: none`. Push: chỉ chủ dự án tự push, Master chỉ đưa lệnh (`master-delivery.md`, "Push") |
 
 Giữa chừng phát sinh câu hỏi thì quay lại bước 3–6.
 

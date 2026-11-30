@@ -2,6 +2,8 @@
 
 Đọc sau `master.md` (lõi) khi mọi việc của tính năng đã `verified` và bạn gom chúng lại (làn nhanh, làn đủ; ở `mode: sequential` thì ngay khi từng việc `verified`, xem thêm `master-sequential.md`).
 
+**Nhà chung nhiều repo:** làm mọi bước dưới đây riêng cho từng repo bị chạm (`git -C <nhà>/<repo>`, `<worktree tích hợp>` = `<nhà>/.worktrees/<F-NNN>-integration-<repo>`), rồi kiểm slot 0 chung cho mọi unit (`master-home.md` mục 4).
+
 Chủ dự án nghiệm thu đúng bản sẽ đi tiếp từ `<nhánh làm việc>`, không phải từng nhánh lẻ, và **mỗi việc thành đúng một commit**:
 - kiểm từng nhánh việc: `git -C <thư mục gốc> diff --name-only <nhánh gốc của việc>...<nhánh>` (dòng `Nhánh gốc:` của việc; chỉ phần Coder thêm, không tính commit có sẵn của nhánh làm việc hay các việc đã gộp) chỉ được có file trong `files:` của việc. Có file trong `workflow/` (kể cả `workflow/stack/*`), `.slot.*.env`, hoặc ngoài `files:` thì **không gộp**: đặt việc `status: reopened`, `to: <assignee>`, ghi rõ file nào sai (trạng thái phải ghi ở thư mục gốc, xem `AGENTS.md` mục 4);
 - mở `<worktree tích hợp>` (`<thư mục gốc>/.worktrees/<F-NNN>-integration`, đường dẫn tuyệt đối) tuỳ chế độ:

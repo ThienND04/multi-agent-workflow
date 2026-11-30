@@ -264,8 +264,21 @@ lint() {
     done
   done
   lint_slots
+  lint_port_offsets
   [ "$HOME_MODE" = 1 ] && lint_home
   return 0
+}
+
+# Mọi unit (ở nhà chung là unit của mọi repo) cùng chạy trong một slot: PORT_OFFSET trùng là cổng trùng.
+lint_port_offsets() {
+  for u in "$W"/stack/*.sh; do
+    [ -f "$u" ] || continue
+    case "$(basename "$u")" in _*) continue ;; esac
+    o=$(sed -n 's/^PORT_OFFSET=//p' "$u" | tail -n 1 | tr -d "\"' \r")
+    echo "${o:-0} $(basename "$u" .sh)"
+  done | awk '
+    { units[$1] = units[$1] (units[$1] == "" ? "" : ", ") $2; n[$1]++ }
+    END { for (o in n) if (n[o] > 1) print "PORT_OFFSET=" o " trùng ở các unit: " units[o] " (cùng slot sẽ đụng cổng)" }'
 }
 
 # Việc đang chạy (chưa xong) mà dùng chung số slot thì tranh cổng và DB tạm của nhau.

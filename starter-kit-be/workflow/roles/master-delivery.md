@@ -2,6 +2,8 @@
 
 Đọc sau `master.md` (lõi) khi tới bước 11–12 (làn nhanh, làn đủ) hoặc khi xong việc ở làn trực tiếp.
 
+**Nhà chung nhiều repo:** báo cáo có thêm bảng theo repo, Đại ca thử tay trên các worktree tích hợp (không `git switch` ở repo gốc), giao hàng theo `DELIVERY` của từng repo mà không đụng chỗ làm việc của Đại ca: `master-home.md` mục 4 thay cho các chỗ tương ứng bên dưới.
+
 ## Báo cáo
 
 Bước 11, và cuối làn trực tiếp. Ở `mode: parallel`, trước khi viết: dừng mọi tác vụ nền, chạy `sh workflow/run.sh teardown <worktree tích hợp> <unit>` (unit có tài nguyên: DB tạm, container; cảnh báo nếu `SLOT_PORT` còn bận), rồi `git worktree remove` mọi worktree của tính năng (Coder, Reviewer, Tester, tích hợp; giữ nhánh), để Đại ca `git switch` được nhánh tích hợp ở thư mục gốc. (Ở `mode: sequential`, `<worktree tích hợp>` đã được `teardown` và gỡ ngay cuối bước 10c; chỉ giữ worktree của việc hiện tại tới khi Đại ca nói "đạt".) Mục "Báo cáo" trong `SPEC.md` (hoặc báo cáo rút gọn của việc ở `sequential`) **bắt buộc đủ**, rồi dán nguyên mục đó vào phiên chat:

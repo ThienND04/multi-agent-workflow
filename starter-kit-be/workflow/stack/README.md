@@ -44,6 +44,7 @@ stack_slot_env() { echo "PORT=$SLOT_PORT"; echo "MONGO_URI=mongodb://localhost:2
 | Biến | Ý nghĩa |
 |---|---|
 | `UNIT_PATH` | Thư mục unit, tính từ gốc worktree. `.` là chính gốc |
+| `UNIT_REPO` | Repo chứa code của unit. Một repo: bỏ trống (chính repo gốc). Nhà chung nhiều repo: **bắt buộc**, là tên repo trong `workflow/repos.conf`; `run.sh` chỉ nhận worktree của đúng repo đó (`AGENTS.md` mục 9) |
 | `UNIT_KIND` | `web-service`, `web-frontend`, `cli`, `library` hoặc `worker`. Quyết định cách kiểm thật (`DECISIONS.md` mục 3) |
 | `PORT_OFFSET` | Số nguyên ≥ 0, < `SLOT_STRIDE`. Mỗi unit trong cùng repo một số khác nhau |
 | `HEALTH_PATH` | Đường kiểm server sẵn sàng (`web-service`, `web-frontend`). Rỗng nếu không có: khi đó chờ dòng log báo sẵn sàng |
@@ -77,7 +78,7 @@ Ví dụ `stack_smoke` cho unit `cli` (đầu vào nằm trong repo, không gọ
 stack_smoke() { go -C "$UNIT_DIR" run ./cmd/tool --input testdata/smoke.txt; }
 ```
 
-**Biến `run.sh` đặt sẵn:** `ROOT` (thư mục gốc), `WT` (worktree), `UNIT`, `UNIT_DIR` (= `$WT/$UNIT_PATH`, hoặc `$WT` khi `UNIT_PATH=.`). Khi có slot: `SLOT`, `SLOT_PORT`, `SLOT_NAME` (`s<n>`) và mọi dòng trong `<worktree>/.slot.<unit>.env` (đã `export`). Hàm chạy với thư mục hiện tại là `UNIT_DIR`, trong cùng tiến trình `run.sh`, có `set -u`. `_slots.sh` (gồm `slot_port_at`) được nạp trước khi gọi bất kỳ hàm `stack_*` nào.
+**Biến `run.sh` đặt sẵn:** `ROOT` (thư mục gốc; nhà chung: thư mục chứa `workflow/`), `REPO_ROOT` (repo của unit), `HOME_MODE` (`1` ở nhà chung), `WT` (worktree), `UNIT`, `UNIT_DIR` (= `$WT/$UNIT_PATH`, hoặc `$WT` khi `UNIT_PATH=.`). Khi có slot: `SLOT`, `SLOT_PORT`, `SLOT_NAME` (`s<n>`) và mọi dòng trong `<worktree>/.slot.<unit>.env` (đã `export`). Hàm chạy với thư mục hiện tại là `UNIT_DIR`, trong cùng tiến trình `run.sh`, có `set -u`. `_slots.sh` (gồm `slot_port_at`) được nạp trước khi gọi bất kỳ hàm `stack_*` nào.
 
 **Luật viết:**
 - File chỉ định nghĩa biến và hàm. Nạp file không được chạy lệnh nào, không in gì.
@@ -141,7 +142,7 @@ Dự án thiếu script `test:cov` hay gói coverage của Jest/Vitest: Master *
 ## 5. Slot trong file unit
 
 - Cổng: `SLOT_PORT = BASE_PORT + n × SLOT_STRIDE + PORT_OFFSET`. Slot 0 là của Master. Server chỉ nghe `SLOT_PORT`. Khi unit cần thêm cổng phụ (gRPC, metrics, WebSocket) hoặc kết nối tới unit khác trong cùng slot, dùng hàm `slot_port_at <offset>` từ `_slots.sh` (được `run.sh` nạp trước mọi hàm `stack_*`, gồm cả `stack_slot_env` và `stack_doctor`): in ra `BASE_PORT + SLOT * SLOT_STRIDE + offset`, kiểm tra `offset < SLOT_STRIDE` và cổng `<= 65535`.
-- `stack_slot_env` in mỗi dòng `KEY=giá_trị`: tên chữ hoa, số, `_`; giá trị không có `` ` ``, `$`, `(`, `)`, `;`, `&`, `|`, `<`, `>`, hay ký tự điều khiển (`\r`, CRLF). Không được đè `SLOT`, `SLOT_PORT`, `SLOT_NAME`, `ROOT`, `WT`, `UNIT`, `UNIT_DIR`, `UNIT_PATH`, `UNIT_KIND`, `PORT_OFFSET`, `HEALTH_PATH`, `UNIT_TOOLS`, `BASE_PORT`, `SLOT_STRIDE`, `PATH`, `IFS`. `run.sh` kiểm khi ghi (động từ `slot`) và khi nạp; một dòng sai là dừng (mã `2`). Giá trị được gán nguyên văn: đừng bọc nháy (nháy sẽ nằm trong giá trị), tránh dấu cách. **Tuyệt đối không dùng `&` trong URI kết nối DB** (ví dụ không ghép nhiều tham số sau dấu `?` bằng ký tự `&`) và chuỗi kết nối không chứa `;`: khi cấu hình DB cần nhiều tham số, **tách thành các biến môi trường riêng** (`PGSSLMODE=disable`, `PGCONNECT_TIMEOUT=5`, `MONGO_AUTH_SOURCE=admin`…), hoặc app tự ghép từ khoá riêng (nếu đổi code app, hỏi Đại ca).
+- `stack_slot_env` in mỗi dòng `KEY=giá_trị`: tên chữ hoa, số, `_`; giá trị không có `` ` ``, `$`, `(`, `)`, `;`, `&`, `|`, `<`, `>`, hay ký tự điều khiển (`\r`, CRLF). Không được đè `SLOT`, `SLOT_PORT`, `SLOT_NAME`, `ROOT`, `REPO_ROOT`, `HOME_MODE`, `WT`, `UNIT`, `UNIT_REPO`, `UNIT_DIR`, `UNIT_PATH`, `UNIT_KIND`, `PORT_OFFSET`, `HEALTH_PATH`, `UNIT_TOOLS`, `BASE_PORT`, `SLOT_STRIDE`, `PATH`, `IFS`. `run.sh` kiểm khi ghi (động từ `slot`) và khi nạp; một dòng sai là dừng (mã `2`). Giá trị được gán nguyên văn: đừng bọc nháy (nháy sẽ nằm trong giá trị), tránh dấu cách. **Tuyệt đối không dùng `&` trong URI kết nối DB** (ví dụ không ghép nhiều tham số sau dấu `?` bằng ký tự `&`) và chuỗi kết nối không chứa `;`: khi cấu hình DB cần nhiều tham số, **tách thành các biến môi trường riêng** (`PGSSLMODE=disable`, `PGCONNECT_TIMEOUT=5`, `MONGO_AUTH_SOURCE=admin`…), hoặc app tự ghép từ khoá riêng (nếu đổi code app, hỏi Đại ca).
 - Chỉ GIÁ TRỊ THỬ: tài khoản DB cục bộ, khoá giả. Không bao giờ trỏ vào DB chung hay thật. Worktree mới không có `.env` (và quyền `Read(**/.env)` / `Read(**/.env.*)` bị chặn): Master đọc `.env.example` / `.env.sample` / `.env.template` để lấy danh sách biến khởi động bắt buộc (`JWT_SECRET`, `SECRET_KEY`…) và điền **giá trị thử** vào `stack_slot_env`.
 - Tài nguyên đặt tên theo `SLOT_NAME`: DB `<app>_<SLOT_NAME>`, compose project `<app>_<SLOT_NAME>`.
   - *MongoDB:* tự tạo DB khi ghi, chỉ cần xoá ở `stack_teardown` (mẫu `nestjs-pnpm`).

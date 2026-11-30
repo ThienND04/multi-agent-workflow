@@ -15,10 +15,39 @@ Bộ workflow multi-agent cho mọi dự án: frontend, backend, CLI, thư việ
 
 ## Chép vào dự án và Cập nhật
 1. Từ thư mục kit chạy `sh install-kit.sh <thư mục gốc dự án>` (thêm `--local` cho dự án của team: kit ẩn khỏi git, chỉ có trên máy này). Script chép `.claude/`, `.agents/skills/mr7-review/`, `workflow/`, `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.gitattributes` (không chép README này), không ghi đè file dự án đã có: `AGENTS.md` có sẵn thì kit vào `AGENTS-WORKFLOW.md`; `settings.json` có sẵn thì gộp tay; `workflow/` đã có thì dừng. Đặt `BASE_BRANCH` theo nhánh hiện tại; `--local` tự thêm `.agents/` (hoặc `/.agents/skills/mr7-review/` nếu dự án đã có `.agents/`) cùng `.claude/`, `workflow/`, `.worktrees/`, `.mr-review/`, `.slot.*.env` vào `.git/info/exclude`.
-2. **Cập nhật khi bộ kit có bản mới:** chạy `sh update-kit.sh <thư mục gốc dự án>` (hoặc `sh install-kit.sh <thư mục gốc dự án> --update`, thêm `--dry-run` để xem trước). Lệnh sẽ ghi đè các file core của kit (`agent.js`, `agent.sh`, `watch.sh`, `monitor.js`, `run.sh`, `notify.sh`, `.env.example`, `roles/*`, `hooks/*`, `stack/README.md`, `stack/examples/*`, `.claude/agents/*`, `skills/mr7-review/*`, `AGENTS.md`), tự gộp các rule mới vào `.claude/settings.json` mà **giữ nguyên** toàn bộ cấu hình và dữ liệu riêng của dự án (`project.conf`, `agents.txt`, `OWNER-RULES.md`, `DECISIONS.md`, `stack/<unit>.*`, `F-*`, `.run/`, `logs/`, `.env`).
+2. **Cập nhật khi bộ kit có bản mới:** chạy `sh update-kit.sh <thư mục gốc dự án>` (hoặc `sh install-kit.sh <thư mục gốc dự án> --update`, thêm `--dry-run` để xem trước). Lệnh sẽ ghi đè các file core của kit (`agent.js`, `agent.sh`, `watch.sh`, `monitor.js`, `run.sh`, `notify.sh`, `telegram.js`, `.env.example`, `repos.conf.example`, `streams/README.md`, `roles/*`, `hooks/*`, `stack/README.md`, `stack/examples/*`, `.claude/agents/*`, `skills/mr7-review/*`, `AGENTS.md`), tự gộp các rule mới vào `.claude/settings.json` mà **giữ nguyên** toàn bộ cấu hình và dữ liệu riêng của dự án (`project.conf`, `agents.txt`, `OWNER-RULES.md`, `DECISIONS.md`, `stack/<unit>.*`, `repos.conf`, `streams/*.conf`, `F-*`, `.run/`, `logs/`, `.env`).
 3. Sửa `workflow/project.conf` (`BASE_BRANCH`: đích của MR và thước đo review, ví dụ `develop`; `WORK_BRANCH`: nhánh bạn đang code nếu nó đã đi trước `BASE_BRANCH`; `DELIVERY`). `install-kit.sh` đặt `BASE_BRANCH` theo nhánh hiện tại, **sai nếu đó là nhánh tính năng**, `workflow/agents.txt`, thay `workflow/OWNER-RULES.md` nếu cần.
 4. Chạy `sh workflow/watch.sh --lint`.
 5. Mở phiên chat Master và dán: "Bạn là master-01. Làm phần lần đầu trong dự án theo workflow/roles/master-first-run.md: khảo sát, điền workflow/DECISIONS.md, viết workflow/stack/<unit>.sh và .md, chạy thử, rồi đưa tôi duyệt."
+
+## Nhà chung nhiều repo (việc công ty, nhiều repo cùng lúc)
+
+Cài kit **một lần** ở thư mục cha chứa các repo (ví dụ `~/Documents`), thay vì cài vào từng repo. Repo của team không bị thêm file nào được git theo dõi: chỉ có hook chặn push và vài dòng `.git/info/exclude`.
+
+1. `sh install-kit.sh ~/Documents --home --repo api --repo worker`. Script chép kit vào `~/Documents/workflow/`, tạo `workflow/repos.conf` liệt kê mọi repo con (repo nêu bằng `--repo` được bật, còn lại để dạng chú thích), không cần `~/Documents` là repo git.
+2. Sửa `workflow/repos.conf`: mỗi repo một dòng `tên  nhánh-chính  giao-hàng(merge|mr)  tiền-tố-nhánh`. Mẫu: `workflow/repos.conf.example`.
+3. Đại ca chạy `sh workflow/hooks/install.sh` trong `~/Documents`: cài hook chặn push vào **từng** repo đã bật (repo husky cũng được). Thêm repo sau này thì chạy lại.
+4. Mở `claude` trong `~/Documents`, nói với Master: *"Bạn là master-01, nhà chung. Việc đầu: <mô tả>, làm trên repo api, worker, nhánh fix/x"*. Master tạo `workflow/streams/<luồng>.conf` (nhóm repo cùng nhánh làm việc) cho Đại ca duyệt, và **khảo sát repo khi tính năng đầu tiên chạm tới nó** (không khảo sát hết một lúc).
+
+Cách chạy:
+- Một `watch.sh`, một monitor, một `agents.txt` cho cả nhà. Agent đi theo việc, không theo repo; mỗi việc ghi `repo:`, và mỗi cặp (agent, repo) có session riêng nên coder chuyển repo không lẫn ngữ cảnh.
+- File unit khai `UNIT_REPO=<tên>`; `run.sh` chỉ nhận worktree của đúng repo đó. Worktree vẫn ở `~/Documents/.worktrees/`. Các unit của mọi repo dùng chung slot (khác `PORT_OFFSET`), nên kiểm thật xuyên repo (FE gọi BE, API gọi worker) chạy được trong một slot.
+- Repo gốc là chỗ làm việc của Đại ca: agent không đổi nhánh, không chạy app ở đó. Đại ca thử tay trên worktree tích hợp; giao hàng theo `DELIVERY` của từng repo, báo cáo ghi lệnh push và thứ tự gộp MR của từng repo.
+- Nhiều agent chung một tài khoản AI: đặt `MAX_RUNNING=<n>` trong `project.conf` để giới hạn số agent chạy cùng lúc.
+- `sh workflow/watch.sh --lint` kiểm thêm: repo thiếu hook, unit thiếu `UNIT_REPO` hay trỏ repo lạ, việc thiếu `repo:`, luồng không có file, hai việc đang chạy trùng slot, `PORT_OFFSET` trùng.
+- Đang có bản thử dùng `UNIT_REPO` bằng bản vá cục bộ: tạo `workflow/repos.conf`, rồi `sh update-kit.sh ~/Documents` (bản vá không còn cần, `update-kit` không làm mất nó nữa).
+
+Chi tiết cho Master: `workflow/roles/master-home.md`; luật chung: `AGENTS.md` mục 9.
+
+## Chat với agent qua Telegram
+
+`workflow/telegram.js` là bot hai chiều; `watch.sh` tự bật khi `workflow/.env` có `TELEGRAM_BOT_TOKEN` và `TELEGRAM_CHAT_ID` (mẫu: `workflow/.env.example`). Bot chỉ nhận tin từ đúng chat ID đó; tin từ chỗ khác bị bỏ qua, không trả lời.
+- `/agents`: danh sách agent (🟢 đang chạy, 🟡 có việc chờ, ⚪ rảnh) kèm nút; bấm để chọn người đang nói chuyện cùng, rồi gõ tin thường.
+- `@coder-01 nội dung`: gửi thẳng cho coder-01 (nhiều `@` thì gửi cho từng agent, chạy song song).
+- **Trả lời (reply)** vào tin kết quả của một agent: nói tiếp với đúng agent đó.
+- `/status` (việc chờ Đại ca, agent đang chạy), `/new <id>`, `/stop <id>`, `/log <id>`, `/repos`.
+- Mỗi lời nhắn chạy `agent.js run <id>` trong **phiên của agent đó** (dùng lại session cũ); bot báo "đang chạy", hiện "đang gõ…", rồi gửi câu trả lời cuối (dài thì tách nhiều tin). Master (chế độ `manual`) chạy bằng `CHAT_CMD` trong `project.conf`, là một phiên nền riêng, không phải phiên chat đang mở trong ứng dụng.
+- Một bot chỉ phục vụ một `watch.sh`. Tắt chiều nhận: `TELEGRAM_CHAT=0`; giới hạn thời gian mỗi lượt: `TELEGRAM_RUN_TIMEOUT` (phút). Log: `workflow/.run/telegram.log` (không chứa token).
 
 ## Lần đầu trong dự án (Master làm, chi tiết ở `workflow/roles/master-first-run.md`)
 1. Chưa có git thì hỏi Đại ca trước khi `git init`.

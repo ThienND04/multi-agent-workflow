@@ -49,7 +49,7 @@ Trong `workflow/F-NNN-short-name/` của tính năng:
 `<worktree>` luôn là đường dẫn tuyệt đối; git dùng `git -C <worktree>`; lệnh code (cài, test, chạy) chỉ qua `sh workflow/run.sh <động từ> <worktree> <unit> [n]` (12 động từ: `slot`, `setup`, `migrate`, `seed`, `test`, `e2e`, `build`, `serve`, `smoke`, `lint`, `doctor`, `teardown`; trong đó `migrate`, `seed`, `e2e`, `serve` bắt buộc đã có `.slot.<unit>.env` do `run.sh slot` sinh, còn `test` không nhận thêm đối số và luôn chạy `test:cov --maxWorkers=2`), không `cd`, không gõ lệnh gốc (`AGENTS.md` mục 7); file code sửa bằng đường dẫn bắt đầu bằng `<worktree>/`. **Không bao giờ sửa code hay commit ở thư mục gốc.**
 
 1. Đọc `workflow/DECISIONS.md` mục 1 (unit), 2 (quy ước, gồm `workflow/stack/<unit>.md` của unit bạn), 3 (kiểm thật).
-2. Tạo worktree:
+2. Tạo worktree (nhà chung nhiều repo: `<gốc>` của lệnh git là `<nhà>/<repo>` theo dòng `repo:` của việc, `AGENTS.md` mục 9; Master thường ghi sẵn lệnh trong "Ngữ cảnh từ Master"):
    ```bash
    git -C <gốc> worktree add <worktree> -b <nhánh việc> <nhánh gốc>
    ```

@@ -345,6 +345,63 @@ test('watch.sh MAX_RUNNING: đủ trần thì agent có việc chờ lượt sau
   assert.equal(readCalls(callLog).length, 1);
 });
 
+// ---------- Monitor ----------
+
+function getText(port, reqPath) {
+  return new Promise((resolve, reject) => {
+    http.get({ host: '127.0.0.1', port, path: reqPath }, res => {
+      let raw = '';
+      res.setEncoding('utf8');
+      res.on('data', c => { raw += c; });
+      res.on('end', () => resolve(raw));
+    }).on('error', reject);
+  });
+}
+
+async function startMonitorAt(t, cwd, env, extra = []) {
+  const port = await new Promise(resolve => { const s = http.createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => resolve(p)); }); });
+  const mon = cp.spawn(process.execPath, [path.join(cwd, 'workflow', 'monitor.js'), '--port', String(port), ...extra], { cwd, env, stdio: 'ignore' });
+  t.after(() => { try { mon.kill('SIGTERM'); } catch {} });
+  const html = await waitForAsync(async () => { try { return await getText(port, '/'); } catch { return null; } });
+  return { port, html };
+}
+
+async function waitForAsync(fn, ms = 8000) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    const v = await fn();
+    if (v) return v;
+    await new Promise(r => setTimeout(r, 100));
+  }
+  throw new Error('hết giờ chờ');
+}
+
+test('monitor.js nhà chung: gốc không cần git, state có repo, luồng, repo của việc; trang có bộ lọc và script biên dịch được', async t => {
+  const { home, wf, env } = createHome(t);
+  fs.writeFileSync(path.join(wf, 'streams', 'import.conf'), 'api fix/import\nworker fix/import\n');
+  writeFeature(wf, {
+    'F-001-a/SPEC.md': '---\nid: F-001\ntitle: A\nlane: full\nstatus: in_dev\nto: none\nmaster: master-01\nstream: import\nrepos: [api, worker]\n---\n',
+    'F-001-a/tasks/T-01.md': '---\nid: T-01\ntitle: a\nstatus: ready\nto: coder-01\nassignee: coder-01\ntester: tester-01\nrepo: api\n---\n',
+  });
+  const { port, html } = await startMonitorAt(t, home, env);
+  const vm = require('node:vm');
+  for (const m of html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)) assert.doesNotThrow(() => new vm.Script(m[1]));
+  assert.ok(html.includes('id="fScope"'));
+  const state = JSON.parse(await getText(port, '/api/state'));
+  assert.equal(state.project, 'home');
+  assert.deepEqual(state.home.repos.map(r => r.name), ['api', 'worker']);
+  assert.deepEqual(state.home.streams.map(s => s.name), ['import']);
+  const f = state.features.find(x => x.id === 'F-001');
+  assert.equal(f.stream, 'import');
+  assert.deepEqual(f.repos, ['api', 'worker']);
+  assert.equal(f.items.find(i => i.id === 'T-01').repo, 'api');
+  assert.ok(state.agents.find(a => a.id === 'coder-01').pending.length === 1);
+
+  const demo = await startMonitorAt(t, home, env, ['--demo']);
+  const dstate = JSON.parse(await getText(demo.port, '/api/state'));
+  assert.ok(dstate.home && dstate.home.streams.length === 2, 'xem thử có dữ liệu nhà chung');
+});
+
 // ---------- Telegram ----------
 
 function startFakeTelegram() {

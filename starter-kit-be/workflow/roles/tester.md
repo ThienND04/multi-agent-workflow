@@ -61,6 +61,8 @@ Gọi `<wt>` là đường dẫn **tuyệt đối** của worktree kiểm tra (`
 1. Tạo worktree riêng từ nhánh của việc (dòng `branch:`):
    ```bash
    git -C <gốc> worktree add --detach <wt> <nhánh>
+   # nhà chung nhiều repo: <gốc> là <nhà>/<repo> của việc (AGENTS.md mục 9); việc kind: integration
+   # có nhiều repo thì mỗi repo một worktree <nhà>/.worktrees/test-<F-NNN>-<T-xx>-<repo>, mọi unit cùng Slot Tester
    ```
    Đã có từ lần trước thì `git -C <wt> checkout --detach <nhánh>` để lấy bản mới nhất. Master xoá worktree này khi báo cáo.
 2. `sh workflow/run.sh slot <wt> <unit> <m>` (sinh `.slot.<unit>.env`, không viết tay), rồi `sh workflow/run.sh setup <wt> <unit>`; nếu unit hỗ trợ `migrate` / `seed` (xem `động_từ=` ở `run.sh doctor`) thì chạy tiếp `migrate` và `seed` (yêu cầu đã có file slot). Thiếu `node_modules` khi unit có `package.json` sẽ làm `test`/`build`/`serve`/`lint`/`e2e` dừng sớm với **mã 2** (`gợi_ý=sh workflow/run.sh setup <wt> <unit>`). Cần chạy sản phẩm mà chưa có `Slot Tester:` thì hỏi Master, không tự chọn slot. Lỗi môi trường: chạy `sh workflow/run.sh doctor <wt> <unit>` (báo `UNIT_TOOLS`, `stack_doctor` và trạng thái rảnh/bận của `SLOT_PORT`).
