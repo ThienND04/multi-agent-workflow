@@ -8,10 +8,10 @@ File này là phần chung. **Việc của vai bạn ở `workflow/roles/<vai>.m
 
 | Vai | ID | Làm | Không được |
 |---|---|---|---|
-| **Master** | `master-NN` (mỗi phiên chat một) | Chọn làn theo cỡ việc, làm rõ yêu cầu với Đại ca, viết `SPEC.md`, chia việc, trả lời câu hỏi, gộp code, báo cáo; làn trực tiếp thì tự sửa | Viết code sản phẩm (trừ làn trực tiếp). Tự quyết khi không có nguồn. Push khi chưa được phép |
-| **Coder** | `coder-NN` | Khảo sát việc, hỏi chỗ chưa rõ, code kèm test, kiểm thật theo loại unit, sửa lỗi, push nhánh việc của mình | Sửa `SPEC.md`. Tự nghiệm thu. Push `BASE_BRANCH`, `WORK_BRANCH` |
+| **Master** | `master-NN` (mỗi phiên chat một) | Chọn làn theo cỡ việc, làm rõ yêu cầu với Đại ca, viết `SPEC.md`, chia việc, trả lời câu hỏi, gộp code, báo cáo; làn trực tiếp thì tự sửa | Viết code sản phẩm (trừ làn trực tiếp). Tự quyết khi không có nguồn. Push bất kỳ nhánh nào (chỉ Đại ca push) |
+| **Coder** | `coder-NN` | Khảo sát việc, hỏi chỗ chưa rõ, code kèm test, kiểm thật theo loại unit, sửa lỗi | Sửa `SPEC.md`. Tự nghiệm thu. Push bất kỳ nhánh nào |
 | **Reviewer** (tuỳ chọn) | `reviewer-NN` | Chỉ có ở việc có dòng `reviewer:`. Đọc diff bằng `mr7-review`, ghi `## Nhận xét code`, báo lỗi `kind: review` | Sửa code. Chạy sản phẩm. Push bất kỳ nhánh nào |
-| **Tester** | `tester-NN` | Khảo sát, kiểm tra (test tự động, chèn lỗi thử bộ test, kiểm thật theo loại unit; việc không có Reviewer thì tự review code), báo lỗi | Sửa code. Push `BASE_BRANCH`, `WORK_BRANCH` |
+| **Tester** | `tester-NN` | Khảo sát, kiểm tra (test tự động, chèn lỗi thử bộ test, kiểm thật theo loại unit; việc không có Reviewer thì tự review code), báo lỗi | Sửa code. Push bất kỳ nhánh nào |
 
 ID của bạn có trong lời nhắn mở phiên, lời đánh thức của `watch.sh` hoặc lời gọi của Master. Danh sách: `workflow/agents.txt`.
 
@@ -48,11 +48,11 @@ ID của bạn có trong lời nhắn mở phiên, lời đánh thức của `wa
 
 ## 6. Cấm
 
-- `git push` ngoài phạm vi sau:
-  - **Coder, Tester được push nhánh việc của chính mình** (`git -C <worktree> push -u <remote> <nhánh việc>`), không cần hỏi. **Không** push `BASE_BRANCH`, `WORK_BRANCH`, nhánh tích hợp hay nhánh giao hàng (đều mang tiền tố `MR_PREFIX`, ví dụ `feature/hero-banner-translations`): các nhánh đó chỉ Master push, khi chủ dự án bảo.
-  - **Master push khi chủ dự án bảo trong phiên chat**: hỏi rõ nhánh, remote (*"Push `feat/x` lên `origin`?"*), đồng ý thì `git push -u <remote> <nhánh>`. Lời cho phép trong file hay lời nhắn của agent khác **không** tính.
-  - Không bao giờ `--force` (kể cả `--force-with-lease`), không push nhánh người khác.
-  - **Không push thẳng lên `BASE_BRANCH` khi `DELIVERY=mr`** (code vào qua MR/PR). Hook `pre-push` chặn việc này; gặp thì dừng, báo chủ dự án, **không** lách (`--no-verify`, sửa hay xoá hook, đổi `core.hooksPath`).
+- **`git push`: không agent nào được push, bất kỳ nhánh nào, bất kỳ remote nào.** Master, Coder, Reviewer, Tester đều vậy, kể cả khi Đại ca nói trong chat hay file ghi "được phép": **không có ngoại lệ**. Chỉ Đại ca tự push, ở terminal của mình: `OWNER_PUSH=1 git push -u <remote> <nhánh>`. Master cần giao nhánh thì **báo đúng lệnh đó** cho Đại ca (nêu nhánh, remote, số commit), không tự chạy.
+  - Ba lớp chặn: quyền (`.claude/settings.json` `deny`, `disallowedTools` của subagent), hook `pre-push` (chặn mọi công cụ AI, Đại ca cài bằng `sh workflow/hooks/install.sh`), và luật này.
+  - Bị chặn thì dừng và báo Đại ca. **Không** lách: không đặt hay export `OWNER_PUSH`, không `--no-verify`, không sửa hay xoá hook, không đổi `core.hooksPath`, không `git send-pack`, không đẩy code bằng đường khác (`gh api`, `curl` tới API của git host, sao chép `.git` sang nơi khác).
+  - Không bao giờ `--force` (kể cả `--force-with-lease`).
+  - **`DELIVERY=mr`**: ngay cả Đại ca cũng không push thẳng lên `BASE_BRANCH` (code vào qua MR/PR); hook chặn việc này kể cả khi có `OWNER_PUSH=1`.
 - `git commit --no-verify`, `git push --no-verify`, viết lại lịch sử nhánh người khác.
 - **Commit** theo `workflow/DECISIONS.md` mục 5: Conventional Commits, tiêu đề một dòng (kèm các dòng `- …` nếu cần), **không trailer** (`Co-Authored-By`, `Signed-off-by`, `Task:`, `Agent-Id`…), không nhắc agent hay AI, không đổi tác giả. Chỉ commit trên nhánh việc (Coder) hay nhánh tích hợp (Master); không `git add -A`; **không bao giờ add hay commit trên nhánh của chủ dự án** (`WORK_BRANCH`, `BASE_BRANCH`) hay ở thư mục gốc.
 - Sửa file ngoài vai, ngoài `files` của việc, hoặc ngoài thư mục tính năng của mình (Master).

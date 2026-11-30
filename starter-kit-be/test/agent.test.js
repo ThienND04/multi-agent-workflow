@@ -464,6 +464,74 @@ test('watch.sh --lint nhắc cài hook chặn push khi chưa cài, hết nhắc 
   assert.doesNotMatch(lint(), /hook chặn git push chưa cài/);
 });
 
+const PUSH_DENY_PATTERNS = [
+  'Bash(git push:*)', 'Bash(git -C * push:*)', 'Bash(git -C* push:*)', 'Bash(git -c * push:*)',
+  'Bash(git --git-dir=* push*)', 'Bash(git --work-tree=* push*)', 'Bash(git send-pack:*)', 'Bash(git -C * send-pack*)',
+];
+const PUSH_DENY_SETTINGS = [
+  'Bash(git push)', 'Bash(git push:*)', 'Bash(git -C * push)', 'Bash(git -C * push *)', 'Bash(git -c * push)', 'Bash(git -c * push *)',
+  'Bash(git --git-dir=* push*)', 'Bash(git --work-tree=* push*)', 'Bash(git send-pack:*)', 'Bash(git -C * send-pack*)',
+];
+
+test('quyền: settings.json không allow push, deny đủ dạng, mọi subagent đều khoá git push', () => {
+  const settings = JSON.parse(fs.readFileSync(path.join(KIT_DIR, '.claude', 'settings.json'), 'utf8'));
+  assert.deepEqual(settings.permissions.allow.filter(rule => /\bpush\b|send-pack/.test(rule)), [], 'allow không được có rule push');
+  for (const rule of PUSH_DENY_SETTINGS) assert.ok(settings.permissions.deny.includes(rule), `deny thiếu ${rule}`);
+
+  const agentsDir = path.join(KIT_DIR, '.claude', 'agents');
+  const agentFiles = fs.readdirSync(agentsDir).filter(name => name.endsWith('.md'));
+  assert.ok(agentFiles.length >= 4, 'phải có đủ subagent coder, coder-pro, reviewer, tester');
+  for (const name of agentFiles) {
+    const text = fs.readFileSync(path.join(agentsDir, name), 'utf8');
+    const disallowed = text.match(/^disallowedTools:(.*)$/m);
+    assert.ok(disallowed, `${name} phải có disallowedTools`);
+    for (const rule of PUSH_DENY_PATTERNS) assert.ok(disallowed[1].includes(rule), `${name} thiếu ${rule}`);
+    assert.match(text, /Không bao giờ `git push`|không push/, `${name} phải ghi luật không push`);
+  }
+});
+
+test('update-kit gỡ rule allow git push cũ khỏi settings.json của dự án và thêm deny', t => {
+  const { repoDir, env } = createTempProject(t);
+  const settingsPath = path.join(repoDir, '.claude', 'settings.json');
+  const old = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
+  old.permissions.allow.push('Bash(git push:*)', 'Bash(custom-keep:*)');
+  old.permissions.deny = old.permissions.deny.filter(rule => !/push|send-pack/.test(rule) || /force|-f|\+/.test(rule));
+  fs.writeFileSync(settingsPath, JSON.stringify(old, null, 2), 'utf8');
+
+  const upd = run('sh', [path.join(KIT_DIR, 'update-kit.sh'), repoDir], { env });
+  assert.equal(upd.status, 0, upd.stderr);
+  const merged = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
+  assert.ok(!merged.permissions.allow.includes('Bash(git push:*)'), 'allow git push cũ phải bị gỡ');
+  assert.ok(merged.permissions.allow.includes('Bash(custom-keep:*)'), 'rule riêng của dự án phải được giữ');
+  for (const rule of PUSH_DENY_SETTINGS) assert.ok(merged.permissions.deny.includes(rule), `deny thiếu ${rule} sau update`);
+});
+
+test('tài liệu không còn luật cũ cho phép agent push, và mọi file vai đều ghi luật không push', () => {
+  const walk = dir => fs.readdirSync(dir, { withFileTypes: true }).flatMap(entry => {
+    if (['node_modules', '.git', 'test'].includes(entry.name)) return [];
+    const full = path.join(dir, entry.name);
+    return entry.isDirectory() ? walk(full) : [full];
+  });
+  const docs = walk(KIT_DIR).filter(f => /\.(md|txt|conf|sh|json)$/.test(f));
+  const oldRules = [
+    'được push nhánh việc của chính mình', 'Được push nhánh việc của mình', 'cho phép Master push',
+    'Master push khi chủ dự án bảo', 'chủ dự án cho phép đúng lần push đó', 'Push không bị khoá ở công cụ',
+  ];
+  for (const file of docs) {
+    const text = fs.readFileSync(file, 'utf8');
+    for (const phrase of oldRules) assert.ok(!text.includes(phrase), `${path.relative(KIT_DIR, file)} còn luật cũ: "${phrase}"`);
+  }
+
+  const read = rel => fs.readFileSync(path.join(KIT_DIR, rel), 'utf8');
+  assert.match(read('AGENTS.md'), /không agent nào được push, bất kỳ nhánh nào/);
+  assert.match(read('workflow/roles/master-delivery.md'), /Master không bao giờ push/);
+  for (const rel of ['CLAUDE.md', 'GEMINI.md']) assert.match(read(rel), /Không bao giờ `git push`/, `${rel} phải ghi luật không push`);
+  for (const role of ['coder', 'tester', 'reviewer']) {
+    assert.match(read(`workflow/roles/${role}.md`), /không `?(bao giờ )?`?git push|không `push`|Không bao giờ `git push`/i, `roles/${role}.md phải ghi luật không push`);
+  }
+  assert.match(read('workflow/hooks/pre-push'), /OWNER_PUSH/);
+});
+
 test('agent chạy ngầm không thừa hưởng OWNER_PUSH, kể cả khi shell của Đại ca đã export sẵn', t => {
   const { repoDir, callLog, env } = createTempProject(t);
   const ownerEnv = { ...env, OWNER_PUSH: '1' };
