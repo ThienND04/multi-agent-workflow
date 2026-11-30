@@ -6,7 +6,7 @@
  Chữ: c C d D màu tính năng (màu chính, là thông tin: phải chiếm phần lớn thân); o G J màu phụ của người (áo khoác, quần yếm…);
  x X trắng; i I áo trong; t T cà vạt; p P quần; s S da (cổ áo hở); Z thắt lưng; u kim loại; a vàng; q Q màu phụ kiện; R đỏ.
  Khoá: white (áo trắng, i là màu tính năng), straight (áo suông, không thắt eo), long (áo dài che váy), fixed (màu cố định),
- sleeve ('o' tay áo màu phụ, 'x' tay áo trắng; mặc định cùng màu thân). */
+ sleeve ('o' tay áo màu phụ, 'x' tay áo trắng; mặc định cùng màu thân), who ('f' chỉ nữ, 'm' chỉ nam; mặc định ai cũng mặc). */
 const WEAR={
  tee:{f:[T7('dcCSssSCcC'),T6('dccCSssSCccC'),T6('dcccCCCCcccC'),T6('dccccccccccC'),T6('dcccxccxcccC'),T6('dccccxxccccC'),
   T6('dccccccccccC'),T6('dCcccccccCcC'),T6('dccccccccccC'),T6('CCCCCCCCCCCC'),T6('pppppppppppP')],

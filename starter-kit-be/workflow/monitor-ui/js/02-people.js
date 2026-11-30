@@ -45,8 +45,10 @@ const fullLook=L=>Object.assign({key:'',fem:false,style:'short',build:'normal',h
 const OWNER_LOOK={key:'owner',style:'short',hair:'#2d2d3a',skin:'#f5cfa6',glasses:true,shoe:'#2b2118'};
 
 // Trang phục theo vai (WEAR_BY_ROLE ở 02-style-wear.js); màu chính luôn là màu tính năng, trừ áo trắng (blouse) và áo cố định màu
+// Áo khai báo who:'f' hay 'm' (váy liền…) chỉ dành cho người hợp; vai không có kiểu nào hợp thì dùng cả danh sách
 function outfitOf(role,color,L){
- const kind=pick(WEAR_BY_ROLE[role]||WEAR_BY_ROLE.coder,L.variant),def=WEAR[kind];
+ const all=WEAR_BY_ROLE[role]||WEAR_BY_ROLE.coder,fit=all.filter(k=>!WEAR[k].who||WEAR[k].who===(L.fem?'f':'m'));
+ const kind=pick(fit.length?fit:all,L.variant),def=WEAR[kind];
  return{kind,def,c:def.fixed||(def.white?'#f2efe8':color),i:def.fixed||color};
 }
 function pplPal(L,o){
