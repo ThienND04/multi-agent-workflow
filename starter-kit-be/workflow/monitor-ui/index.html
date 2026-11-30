@@ -6,11 +6,13 @@
 </head>
 <body><main>
 <header class="pix"><h1 id="proj">VĂN PHÒNG AGENT</h1>
-<div class="badges"><span class="badge" id="bFeat"></span><span class="badge" id="bRun"></span><span class="badge" id="bNeed"></span><span class="badge" id="bWatch"></span><span class="badge" id="bConn">…</span></div>
-<label class="scopeSel" id="scopeBox" hidden>Xem<select id="fScope" aria-label="Lọc theo luồng việc hoặc repo"></select></label></header>
+<div class="badges"><span class="badge" id="bFeat"></span><span class="badge" id="bRun"></span><span class="badge" id="bNeed"></span><span class="badge" id="bWatch"></span><span class="badge" id="bConn">…</span>
+<button type="button" class="badge hbtn" id="bHelp" aria-expanded="false" aria-controls="help"><span class="hicon" aria-hidden="true">?</span>CHÚ THÍCH</button></div>
+<label class="scopeSel" id="scopeBox" hidden>Xem<select id="fScope" aria-label="Lọc theo luồng việc hoặc repo"></select></label>
+<div class="hctl"><button type="button" class="badge hbtn" id="bNotify" aria-pressed="false">Báo khi cần bạn<span id="notifyState" aria-hidden="true">: tắt</span></button></div></header>
 <section class="pix banner" id="banner" hidden></section>
 <section class="pix need" id="needBox"><h2>Cần bạn</h2><div id="need"></div></section>
-<section class="pix scene" aria-label="Văn phòng: mỗi tính năng một dãy bàn">
+<section class="pix scene" data-key="scene" aria-label="Văn phòng: mỗi tính năng một dãy bàn">
 <p class="swipe">Vuốt ngang để xem cả văn phòng →</p>
 <div class="sceneScroll">
 <svg id="office" role="group" aria-label="Văn phòng agent"></svg>
@@ -19,10 +21,11 @@
 <svg id="pets" aria-hidden="true"></svg>
 </div>
 <div class="legend" id="legend"></div>
+<p class="sceneNote" id="moreAgents" hidden></p>
 <div class="funbar"><button type="button" class="funbtn" id="funBtn" aria-pressed="true">Hoạt hình vui<span id="funState" aria-hidden="true">: bật</span></button>
 <span id="funNote" hidden>Máy bạn đặt giảm chuyển động: chỉ hiện bong bóng thoại, không ai đi lại hay nhảy.</span></div>
 </section>
-<section class="pix" id="mgrBox"><h2>Quản lý Agent &amp; Session</h2>
+<section class="pix" id="mgrBox" data-key="mgr"><h2>Quản lý Agent &amp; Session</h2>
 <form class="mgrForm" id="mgrForm">
 <label>Vai<select id="fRole"><option value="coder">coder</option><option value="reviewer">reviewer</option><option value="tester">tester</option><option value="master">master</option></select></label>
 <label>ID<input id="fId" size="11" placeholder="coder-03" required></label>
@@ -39,6 +42,8 @@
 <p class="muted">Tự làm mới 3 giây một lần. Bấm vào nhân vật để xem chi tiết hoặc đánh thức/đổi session. Trả lời và duyệt file: nói với Master.</p>
 </main>
 <section class="pix" id="detail" role="region" aria-labelledby="detailTitle"></section>
+<section class="pix" id="help" role="region" aria-labelledby="helpTitle" hidden><div class="helpHead"><h2 id="helpTitle" tabindex="-1">Chú thích văn phòng</h2>
+<button type="button" class="btn" id="helpClose" aria-label="Đóng chú thích">Đóng</button></div><div id="helpBody"></div></section>
 <script>const UI_TOKEN='__UI_TOKEN__';</script>
 <script src="/ui/app.js"></script>
 </body></html>

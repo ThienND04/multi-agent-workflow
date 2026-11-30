@@ -320,6 +320,8 @@ function state() {
     hasWorkflow: isDir(W), agents, features, owner, unknown: [...unknown], masters, watch: readWatch(), home: readHome(),
     // Do watch.sh ghi mỗi lần quét (việc không ai cầm, status/to lệch, thiếu Nguồn:, chờ quá lâu)
     anomalies: read(path.join(W, '.run', 'lint.txt')).split(/\r?\n/).filter(Boolean).map(s => s.replace(/`/g, '')),
+    // Phiên bản giao diện: tab đang mở thấy v khác lần đầu thì tự tải lại trang (uiVersion() ở cuối file)
+    v: uiVersion(),
   };
 }
 
@@ -591,9 +593,37 @@ server.listen(port, '127.0.0.1', () => {
 // /ui/app.js, vì các phần gọi lẫn nhau và có lệnh chạy ngay lúc nạp). Đọc lại mỗi lần phục vụ: sửa giao diện
 // không cần khởi động lại monitor, chỉ cần tải lại trang.
 const UI_DIR = path.join(__dirname, 'monitor-ui');
+const UI_JS_RE = /^\d\d-[a-z-]+\.js$/;
 function uiFile(name) { return fs.readFileSync(path.join(UI_DIR, name), 'utf8'); }
 function uiScript() {
   const dir = path.join(UI_DIR, 'js');
-  return fs.readdirSync(dir).filter(n => /^\d\d-[a-z-]+\.js$/.test(n)).sort()
+  return fs.readdirSync(dir).filter(n => UI_JS_RE.test(n)).sort()
     .map(n => '// ===== ' + n + ' =====\n' + fs.readFileSync(path.join(dir, n), 'utf8')).join('\n');
+}
+
+// Phiên bản giao diện (v trong /api/state): băm tên, giờ sửa, cỡ của các file trang phục vụ (index.html, style.css,
+// js/NN-*.js) và chính monitor.js. Sửa giao diện, hay watch.sh nạp monitor bản mới, thì v đổi và mọi tab đang mở tự tải
+// lại, không phải F5 từng tab. Chỉ stat, không đọc nội dung. Nhớ đệm UI_VERSION_TTL_MS: nhiều tab cùng hỏi 3 giây một lần
+// không phải stat lại cả thư mục. stat lỗi (file đang được lưu, vừa đổi tên) thì giữ v cũ, kẻo tab tải lại hai lần liền
+const UI_VERSION_TTL_MS = 2000;
+const UI_VERSION_LEN = 12;
+const uiVer = { at: 0, v: '', err: '' };
+function uiVersion() {
+  const now = Date.now();
+  if (uiVer.v && now - uiVer.at < UI_VERSION_TTL_MS) return uiVer.v;
+  uiVer.at = now;
+  try {
+    const jsDir = path.join(UI_DIR, 'js');
+    const files = [path.join(UI_DIR, 'index.html'), path.join(UI_DIR, 'style.css')]
+      .concat(fs.readdirSync(jsDir).filter(n => UI_JS_RE.test(n)).sort().map(n => path.join(jsDir, n)), __filename);
+    const h = crypto.createHash('sha1');
+    for (const f of files) { const st = fs.statSync(f); h.update(path.relative(__dirname, f) + ':' + st.mtimeMs + ':' + st.size + '\n'); }
+    uiVer.v = h.digest('hex').slice(0, UI_VERSION_LEN);
+    uiVer.err = '';
+  } catch (e) {
+    // Chỉ in một lần cho mỗi lỗi: file thiếu hẳn thì lần hỏi nào (2 giây một lần) cũng lỗi
+    if (e.message !== uiVer.err) console.error('Không tính được phiên bản giao diện, giữ bản cũ: ' + e.message);
+    uiVer.err = e.message;
+  }
+  return uiVer.v;
 }

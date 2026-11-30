@@ -36,9 +36,54 @@ let KEY_NEED='',KEY_FILES='',KEY_DETAIL='',selAt=0;
 document.addEventListener('selectionchange',()=>{selAt=Date.now()});
 const selIn=n=>{const s=getSelection();return !!(s&&!s.isCollapsed&&s.rangeCount&&n.contains(s.getRangeAt(0).commonAncestorContainer))&&Date.now()-selAt<SEL_HOLD_MS};
 const keepScroll=(box,fn)=>{const ps=[...box.querySelectorAll('pre')].map(p=>p.scrollTop),top=box.scrollTop;fn();box.querySelectorAll('pre').forEach((p,i)=>{if(ps[i])p.scrollTop=ps[i]});box.scrollTop=top};
+// swapKids: khu dựng vào khung tạm rồi chỉ thay khi khác bản đang hiện. Phần lớn các lần làm mới không đổi gì: không thay
+// thì không nháy, không giật, giữ được chữ đang chọn và tiêu điểm
+function swapKids(target,fresh){if(target.innerHTML!==fresh.innerHTML)target.replaceChildren(...fresh.childNodes)}
+// Dựng lại một khu khi tiêu điểm bàn phím đang ở một <summary> trong đó: trả tiêu điểm về đúng mục đó (theo data-key hay
+// data-k của <details>), kẻo Tab phải đi lại từ đầu trang
+function keepSummaryFocus(box,fn){
+ const ae=document.activeElement,dt=ae&&ae.tagName==='SUMMARY'&&box.contains(ae)?ae.parentElement:null,k=dt&&(dt.dataset.key||dt.dataset.k);
+ fn();
+ if(!k||box.contains(ae))return;
+ const d=[...box.querySelectorAll('details')].find(x=>(x.dataset.key||x.dataset.k)===k);
+ if(d&&d.firstElementChild)d.firstElementChild.focus({preventScroll:true});
+}
+/* ---------- Giữ chỗ đang xem khi trang vẽ lại (3 giây một lần) ----------
+ Các khu phía trên cao lên hay thấp đi (việc mới chờ bạn, băng rôn thêm bớt dòng, văn phòng đổi chiều cao) thì thứ bạn đang
+ nhìn bị đẩy đi. Mốc là các phần tử có data-key trong <main>: từng dòng băng rôn, từng mục Cần bạn, từng tính năng trong
+ danh sách file, khung văn phòng, khung Quản lý Agent. Thứ tự ưu tiên:
+  1. khối lá (không chứa mốc con nào) chiếm nhiều chỗ nhất trên màn hình: thứ bạn nhiều khả năng đang nhìn. Không lấy theo
+     mép trên: mép trên hay nằm trong khu Cần bạn rất cao, trong khi bạn đang nhìn văn phòng bên dưới;
+  2. khối lá chứa đường giữa màn hình;
+  3. dự phòng: vài phần tử đầu tiên nằm trọn trong màn hình (khi mốc trên biến mất, ví dụ việc vừa xong).
+ Vẽ xong, tìm lại mốc đầu tiên còn tồn tại và cuộn bù đúng phần nó bị dịch. Đang ở đầu trang thì để yên. CSS tắt cơ chế giữ
+ chỗ của trình duyệt (main{overflow-anchor:none}) để không bù hai lần. #detail, #help nằm ngoài <main>: không làm mốc */
+const PAGE_ANCHOR_MAX=8;
+function pageAnchors(){
+ const vh=window.innerHeight,mid=vh/2,out=[],seen=new Set();
+ const vis=[...document.querySelectorAll('main [data-key]')].map(e=>({e,r:e.getBoundingClientRect()})).filter(x=>x.r.height>0&&x.r.bottom>0&&x.r.top<vh);
+ const leaf=vis.filter(x=>!vis.some(y=>y!==x&&x.e.contains(y.e)));
+ const shown=x=>Math.min(x.r.bottom,vh)-Math.max(x.r.top,0);
+ const add=x=>{if(x&&!seen.has(x.e.dataset.key)){seen.add(x.e.dataset.key);out.push({k:x.e.dataset.key,top:x.r.top})}};
+ add(leaf.slice().sort((p,q)=>shown(q)-shown(p))[0]);
+ add(leaf.find(x=>x.r.top<=mid&&x.r.bottom>mid));
+ for(const x of vis){if(out.length>=PAGE_ANCHOR_MAX)break;if(x.r.top>=0)add(x)}
+ return out;
+}
+function restoreAnchors(list){
+ for(const a of list){
+  const e=document.querySelector('main [data-key="'+CSS.escape(a.k)+'"]');if(!e)continue;
+  const r=e.getBoundingClientRect();if(r.height<=0)continue;
+  const d=r.top-a.top;if(Math.abs(d)>.5)window.scrollBy(0,d);
+  return true;
+ }
+ return false;
+}
+// keepPage(fn): vẽ lại cả trang mà chỗ đang xem đứng yên. Tên khác keepScroll(box,fn) (giữ chỗ cuộn bên trong một khung)
+const keepPage=fn=>{const list=window.scrollY>0?pageAnchors():[];fn();if(list.length)restoreAnchors(list)};
 const MODE_NAME={auto:'chạy ngầm tự động',window:'tự mở cửa sổ',manual:'đánh thức tay',subagent:'subagent, Master tự gọi'};
 const MODE_WAIT={auto:'Có việc, chờ watch.sh đánh thức',window:'Có việc, chờ watch.sh mở cửa sổ',manual:'Có việc, cần mở phiên tay',subagent:'Có việc, chờ Master gọi'};
-const ST={draft:'chờ bạn duyệt',review:'đang khảo sát',reviewed:'đã khảo sát',blocked:'đang chờ',in_dev:'đang làm',ready:'sẵn sàng làm',in_review:'đang review code',in_test:'đang kiểm tra',verified:'kiểm tra đạt',reopened:'phải sửa lại',acceptance:'chờ bạn nghiệm thu',delivered:'đã giao, chờ merge',done:'xong',open:'đang mở',answered:'đã trả lời',closed:'đã đóng',fixed:'đã sửa'};
+const ST={draft:'chờ bạn duyệt',review:'đang khảo sát',reviewed:'đã khảo sát',blocked:'đang chờ',in_dev:'đang làm',ready:'sẵn sàng làm',in_progress:'đang làm',in_review:'đang review code',in_test:'đang kiểm tra',verified:'kiểm tra đạt',reopened:'phải sửa lại',acceptance:'chờ bạn nghiệm thu',delivered:'đã giao, chờ merge',done:'xong',open:'đang mở',answered:'đã trả lời',closed:'đã đóng',fixed:'đã sửa'};
 // status/mode đọc từ file: chỉ tra khoá riêng của bảng, tránh trúng tên có sẵn của Object (constructor, toString…)
 const stVi=x=>(Object.hasOwn(ST,x)&&ST[x])||x||'?';
 // Vì sao dãy bàn không có Tester: ghi theo làn của tính năng. chip: nhãn ngắn trên tiêu đề khối (vừa cả khối gọn nửa hàng),
@@ -57,4 +102,37 @@ function ownerAction(o){
  return{act:'Cần bạn xem',how:'Mở file workflow/'+o.path+' rồi trao đổi với Master.',say:''};
 }
 const hashN=s=>{let h=0;for(const c of s)h=(h*31+c.charCodeAt(0))>>>0;return h};
+/* ---------- Đã chờ bạn bao lâu ---------- */
+const MIN_MS=60e3,HOUR_MS=3600e3,HOURS_PER_DAY=24;
+// Mức chờ (màu PAL, skill pixel-ui mục 3): dưới WAIT_OK_MS xanh, dưới WAIT_LONG_MS vàng, lâu hơn đỏ. Luôn kèm chữ số phút
+const WAIT_OK_MS=30*MIN_MS,WAIT_LONG_MS=2*HOUR_MS;
+const waitTone=ms=>ms<WAIT_OK_MS?PAL.run:ms<WAIT_LONG_MS?PAL.wait:PAL.bad;
+const minuteNow=()=>Math.floor(Date.now()/MIN_MS);
+// "25 phút", "1 giờ 5 phút", "2 ngày 3 giờ"
+function durVi(ms){
+ const m=Math.floor(ms/MIN_MS),h=Math.floor(m/60),d=Math.floor(h/HOURS_PER_DAY);
+ if(h<1)return m+' phút';
+ if(d<1)return h+' giờ'+(m%60?' '+m%60+' phút':'');
+ return d+' ngày'+(h%HOURS_PER_DAY?' '+h%HOURS_PER_DAY+' giờ':'');
+}
+// Mốc giờ: chỉ giờ nếu là hôm nay, kèm ngày/tháng nếu từ hôm trước
+const sinceVi=t=>new Date(t).toDateString()===new Date().toDateString()?hm(t):whenOf(t)+' '+hm(t);
+const isTime=t=>Number.isFinite(t)&&t>0;
+// Lúc bắt đầu chờ bạn của một file to: owner: items[].at (giờ sửa file, máy chủ có thể chưa gửi); không có thì giờ Master
+// ghi "Chờ bạn: … F-NNN" cho đúng tính năng đó (Master ghi dòng này cùng lúc đặt file sang to: owner). 0 là không biết
+function ownerSince(o){
+ if(isTime(o.at))return o.at;
+ const m=(S.masters||[]).find(x=>x.waitOwner&&(x.text.match(/F-\d+/g)||[]).includes(o.feature));
+ return m&&isTime(m.at)?m.at:0;
+}
+// Thẻ "Đã chờ bạn 25 phút (từ 14:05)": khung và ô vuông đầu thẻ màu theo mức chờ
+function waitChip(since){
+ const ms=Math.max(0,Date.now()-since);
+ const p=el('p','waited',ms<MIN_MS?'Vừa tới lượt bạn ('+sinceVi(since)+')':'Đã chờ bạn '+durVi(ms)+' (từ '+sinceVi(since)+')');
+ p.style.setProperty('--lv',waitTone(ms));
+ return p;
+}
+// Xem thử (--demo) không ghi được gì: không hiện phần điều khiển session. Máy chủ chưa gửi cờ demo (S.demo) nên nhận cả
+// theo tên dự án giả mà monitor.js đặt cho chế độ này
+const isDemo=()=>!!S&&(S.demo===true||S.project==='XEM THỬ (dữ liệu giả)');
 

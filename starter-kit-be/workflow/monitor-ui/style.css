@@ -10,7 +10,9 @@
 /* Nền ván gỗ: dải đặc, mạch tối 2px, không chuyển mượt */
 body{margin:0;color:var(--fg);font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding:20px 16px;
  background:repeating-linear-gradient(180deg,var(--wood) 0 30px,var(--wood2) 30px 32px),var(--wood)}
-main{max-width:1200px;margin:0 auto}
+/* Trang tự giữ chỗ đang xem theo mốc data-key khi vẽ lại (keepPage trong 01-core.js): tắt cơ chế giữ chỗ của trình duyệt
+   kẻo bù hai lần */
+main{max-width:1200px;margin:0 auto;overflow-anchor:none}
 main>p.muted{color:#e9dcc6}
 .pix{--hi:color-mix(in srgb,var(--paper) 55%,#fff);--lo:color-mix(in srgb,var(--paper) 80%,#000);
  background:var(--paper);border:0;padding:16px 20px;margin:4px 4px 24px;
@@ -94,6 +96,10 @@ h2::before{content:"";display:inline-block;width:8px;height:8px;margin-right:8px
  .conf rect{animation:fall 2.8s linear infinite;transform-origin:center}@keyframes fall{0%{transform:translateY(-6px) rotate(0)}100%{transform:translateY(96px) rotate(540deg)}}
  .blink{animation:bl 1s steps(2) infinite}@keyframes bl{50%{opacity:.35}}}
 .legend{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12px;color:#e9dcc6;padding:6px 4px 2px}
+/* Chú thích đã dời vào bảng ❔ CHÚ THÍCH (#help). 03-office.js vẫn ghi vào #legend cho tới khi phần đó được gỡ: ẩn đi.
+   Dòng "Ở cây nước, không hiện hết" giờ là #moreAgents (08-panels.js) */
+#legend{display:none}
+.sceneNote{font-size:12px;color:#e9dcc6;padding:6px 4px 2px;margin:0}
 details{margin:6px 0}details summary{cursor:pointer;font-weight:600}
 table{border-collapse:collapse;width:100%;font-size:13px;margin-top:4px}
 td{padding:3px 6px;border-top:1px dashed var(--line);vertical-align:top}
@@ -121,10 +127,38 @@ td:last-child{white-space:nowrap}
 .rowAct{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:6px}
 .msgStatus{font-size:13px;margin:6px 0 0;font-weight:600}
 .msgStatus.err{color:var(--bad)}.msgStatus.ok{color:var(--run)}
+/* Nút trên thanh tiêu đề (? CHÚ THÍCH, Báo khi cần bạn): dáng huy hiệu nhưng bấm được; đang mở, đang bật thì nền xanh.
+   Nút báo nằm hàng dưới cùng bộ lọc "Xem", sát phải: hàng huy hiệu trạng thái không bị đẩy xuống hai dòng */
+.hctl{display:flex;gap:10px;margin-left:auto;margin-top:6px}.hctl .hbtn{text-transform:uppercase}
+.hbtn{cursor:pointer}
+/* Biểu tượng "?" của nút chú thích: ô vuông màu chữ, chữ màu nền (emoji ❔ trắng gần như không thấy trên nền giấy, mỗi máy
+   vẽ một kiểu). Lấy theo biến màu nên chế độ tối tự đảo */
+.hicon{display:inline-block;width:14px;height:14px;margin-right:6px;background:var(--fg);color:var(--paper);font:700 11px/14px var(--mono);text-align:center;vertical-align:-2px}
+.hbtn[aria-expanded="true"],.hbtn[aria-pressed="true"]{background:var(--runbg);color:var(--run)}
+.hbtn[aria-expanded="true"] .hicon{background:var(--run);color:var(--runbg)}
+.hbtn:active:not(:disabled){transform:translate(2px,2px);box-shadow:0 -2px 0 0 var(--frame),0 2px 0 0 var(--frame),-2px 0 0 0 var(--frame),2px 0 0 0 var(--frame)}
+.hbtn:focus-visible{outline:3px solid #ffe066;outline-offset:4px}
+.hbtn:disabled{opacity:.6;cursor:not-allowed}
+/* Bảng chú thích: nổi ở góc dưới trái (bảng chi tiết ở góc dưới phải), cuộn bên trong */
+#help{position:fixed;left:16px;bottom:16px;width:min(620px,calc(100% - 32px));max-height:min(76vh,calc(100vh - 40px));overflow:auto;z-index:6;margin:0}
+.helpHead{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.helpHead h2{margin:0}#helpTitle:focus{outline:none}
+#help h3{font:700 12px var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--fg2);margin:12px 0 4px}
+#help ul,.mfeat ul{margin:2px 0 6px;padding-left:20px;list-style:square}
+#help li{font-size:13.5px;margin:2px 0}
+/* Thẻ "Đã chờ bạn …": khung và ô vuông đầu thẻ màu theo mức chờ (--lv lấy từ PAL: xanh, vàng, đỏ), chữ màu thường cho dễ đọc */
+.waited{display:flex;align-items:center;gap:8px;width:fit-content;max-width:100%;font:700 12px var(--mono);letter-spacing:.02em;padding:2px 8px;margin:6px 2px 10px;background:var(--paper2);color:var(--fg);
+ box-shadow:0 -2px 0 0 var(--lv,var(--wait)),0 2px 0 0 var(--lv,var(--wait)),-2px 0 0 0 var(--lv,var(--wait)),2px 0 0 0 var(--lv,var(--wait)),4px 4px 0 0 rgba(20,10,4,.25)}
+.waited::before{content:"";flex:none;width:8px;height:8px;background:var(--lv,var(--wait));box-shadow:2px 2px 0 rgba(0,0,0,.25)}
+/* Bảng chi tiết của Master: mỗi tính năng (hay mỗi việc chờ bạn) một khối, ngăn bằng nét đứt */
+.mfeat{border-top:2px dashed var(--line);padding:8px 0 4px;margin-top:4px}
+.mfeat p{margin:2px 0}.mfeat .mtitle{font-weight:700}.mfeat li{font-size:13px}
+.mfeat .say code{background:var(--paper2);border:2px solid var(--ink);padding:1px 6px;font-size:13px}
 .scopeSel{display:flex;align-items:center;gap:8px;font:700 12px var(--mono);margin-top:6px;color:var(--onwood)}
 .scopeSel select{font:700 12px var(--mono);color:var(--fg)}
 .repoTag{display:inline-block;margin-left:8px;padding:0 6px;border:2px solid currentColor;font:700 11px var(--mono);opacity:.85}
 @media (max-width:600px){
  #detail{left:8px;right:8px;bottom:8px;width:auto;max-height:45vh}
+ #help{left:8px;right:8px;bottom:8px;width:auto;max-height:60vh}
  .banner{font-size:16px}.banner.owner{font-size:17px}.banner .small{font-size:13px}
 }
