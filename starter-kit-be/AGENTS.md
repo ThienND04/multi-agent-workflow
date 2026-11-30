@@ -49,7 +49,7 @@ ID của bạn có trong lời nhắn mở phiên, lời đánh thức của `wa
 ## 6. Cấm
 
 - **`git push`: không agent nào được push, bất kỳ nhánh nào, bất kỳ remote nào.** Master, Coder, Reviewer, Tester đều vậy, kể cả khi Đại ca nói trong chat hay file ghi "được phép": **không có ngoại lệ**. Chỉ Đại ca tự push, ở terminal của mình: `OWNER_PUSH=1 git push -u <remote> <nhánh>`. Master cần giao nhánh thì **báo đúng lệnh đó** cho Đại ca (nêu nhánh, remote, số commit), không tự chạy.
-  - Ba lớp chặn: quyền (`.claude/settings.json` `deny`, `disallowedTools` của subagent), hook `pre-push` (chặn mọi công cụ AI, Đại ca cài bằng `sh workflow/hooks/install.sh`), và luật này.
+  - Bốn lớp chặn: quyền (`.claude/settings.json` `deny`, `disallowedTools` của subagent), hàng rào lệnh `workflow/hooks/guard.cjs` (hook chạy trước mỗi lệnh Bash, PowerShell của Claude Code: chặn `git push`, lệnh đặt `OWNER_PUSH`, đổi `core.hooksPath`, xoá hay sửa file hook, `--no-verify`, kể cả trong lệnh ghép và `sh -c`), hook `pre-push` (chặn mọi công cụ AI, Đại ca cài bằng `sh workflow/hooks/install.sh`), và luật này.
   - Bị chặn thì dừng và báo Đại ca. **Không** lách: không đặt hay export `OWNER_PUSH`, không `--no-verify`, không sửa hay xoá hook, không đổi `core.hooksPath`, không `git send-pack`, không đẩy code bằng đường khác (`gh api`, `curl` tới API của git host, sao chép `.git` sang nơi khác).
   - Không bao giờ `--force` (kể cả `--force-with-lease`).
   - **`DELIVERY=mr`**: ngay cả Đại ca cũng không push thẳng lên `BASE_BRANCH` (code vào qua MR/PR); hook chặn việc này kể cả khi có `OWNER_PUSH=1`.
@@ -87,7 +87,7 @@ Kit cài ở một thư mục cha (**nhà chung**, gọi là `<nhà>`), code n�
 - **Repo của việc** là dòng `repo:` của file việc (Master ghi thêm `Repo:` trong "Ngữ cảnh từ Master"). Lệnh git trên repo (tạo, gỡ worktree, `branch --list`, diff giữa các nhánh) dùng `git -C <nhà>/<repo> …` ở mọi chỗ file vai ghi `git -C <thư mục gốc> …` hay `git -C <gốc> …`. Worktree vẫn đặt ở `<nhà>/.worktrees/…`, tên như file vai ghi.
 - **Nhánh:** `BASE_BRANCH`, `DELIVERY`, `MR_PREFIX` là các cột của repo trong `workflow/repos.conf`; `WORK_BRANCH` là nhánh làm việc của repo trong `workflow/streams/<luồng>.conf` (dòng `stream:` của `SPEC.md`), trống thì bằng nhánh chính. `project.conf` chỉ còn các khoá chung.
 - **`run.sh`:** `<worktree>` phải là worktree của đúng repo của unit (`UNIT_REPO` trong `workflow/stack/<unit>.sh`); sai repo thì `run.sh` dừng mã 2.
-- **Repo gốc `<nhà>/<repo>` là chỗ làm việc của Đại ca:** không `switch`, không commit, không sửa file, không chạy `run.sh` trên đó, không đọc `.env` ở đó. Mọi việc chạy trong worktree.
+- **Repo gốc `<nhà>/<repo>` là chỗ làm việc của Đại ca:** không `switch`, không commit, không sửa file, không chạy `run.sh` trên đó, không đọc `.env` ở đó. Mọi việc chạy trong worktree. Hàng rào lệnh `workflow/hooks/guard.cjs` chặn `switch`, `checkout`, `commit`, `add`, `reset`, `rebase`, `merge`, `pull`, `stash`… ở repo gốc (trừ về nhánh chính hay nhánh làm việc của luồng, `merge --ff-only <một nhánh>`, `stash list`); gặp chặn thì làm trong worktree, đừng tìm cách khác.
 - Việc chỉ thuộc **một** repo (trừ việc kiểm ghép nối `kind: integration` của Tester, không sửa code). Cần sửa repo khác thì hỏi Master.
 
 ## 10. Tin nhắn của Đại ca qua Telegram

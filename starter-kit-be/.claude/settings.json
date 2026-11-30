@@ -56,6 +56,7 @@
       "Bash(curl -i -X * http://127.0.0.1:*)",
       "Bash(git -C:*)",
       "Bash(git rebase:*)",
+      "Bash(date +%Y-%m-%dT%H:%M)",
       "Read(.claude/skills/**)",
       "Read(.agents/skills/**)",
       "Read(.env.example)",
@@ -144,6 +145,21 @@
       "Bash(uvx:*)",
       "Bash(mise exec:*)",
       "Bash(direnv exec:*)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|PowerShell",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/workflow/hooks/guard.cjs\"",
+            "timeout": 10,
+            "statusMessage": "Kiểm tra lệnh: chặn push, OWNER_PUSH, lách hook"
+          }
+        ]
+      }
     ]
   }
 }
