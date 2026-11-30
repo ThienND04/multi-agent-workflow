@@ -44,7 +44,8 @@ const COOLER_X=162, COOLER_Y=80, COOLER_STEP=28, COOLER_ROWS=3, COOLER_MAX=5;
 // Sàn trống dưới bảng trắng, giữa lối chó mèo sát chân tường và lối trên dãy bàn đầu: nhãn pháo giấy, dưới nó là
 // bong bóng "watch.sh ngừng bất thường" (hai cái hiện cùng lúc cũng không chồng nhau, không che người hay cửa)
 const NOTE_X=436, PARTY_Y=127, DEAD_Y=147;
-const NIGHT=!!(window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches);
+// Đêm theo giờ máy (skill pixel-ui mục 8), không theo chế độ màu tối; build() tính lại mỗi lần dựng cảnh
+let NIGHT=dayPhase()==='night';
 const MOTION_OK=!window.matchMedia||!window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 // Nhớ chỗ của từng agent ở lần vẽ trước: đổi chỗ (cây nước ↔ bàn) thì cho đi bộ; tính năng vừa xong thì bắn pháo giấy
 const PREV_PLACE=new Map(),PREV_STATUS=new Map(),ARRIVE=new Map();let PARTY=[];
@@ -110,7 +111,7 @@ function blockHead(b,x,y,w){
  const sv=cut(b.status,Math.max(6,Math.floor((room-keep*CW*HEAD_FS-12)/(CW*CHIP_FS)))),svw=sv.length*CW*CHIP_FS+12;
  const lbl=cut(b.title,Math.floor((room-svw)/(CW*HEAD_FS))),lw=lbl.length*CW*HEAD_FS,lx=x+22+lw+svw;
  let s=RR(x+4,y+6,lw+svw+18+(lane?lnw+6:0),18,4,b.color)+T(x+10,y+18.5,HEAD_FS,'#ffffff',lbl,'start')
-  +'<rect x="'+(x+16+lw)+'" y="'+(y+9)+'" width="'+svw+'" height="12" rx="3" fill="'+(b.warn?'#ffe066':'rgba(255,255,255,.88)')+'"/>'+T(x+16+lw+svw/2,y+17.8,CHIP_FS,b.warn?'#7a2a00':'#3b2a20',sv);
+  +RR(x+16+lw,y+9,svw,12,3,b.warn?'#ffe066':'rgba(255,255,255,.88)')+T(x+16+lw+svw/2,y+17.8,CHIP_FS,b.warn?'#7a2a00':'#3b2a20',sv);
  if(lane)s+='<g role="img" aria-label="'+esc(lane.full)+'"><title>'+esc(lane.full)+'</title>'
   +RR(lx,y+9,lnw,12,3,'rgba(255,255,255,.16)',' stroke="#ffffff" stroke-width="1"')+T(lx+lnw/2,y+17.6,LANE_FS,'#ffffff',lane.chip)+'</g>';
  return s;
@@ -128,6 +129,7 @@ function layoutRows(blocks){
 }
 
 function build(){
+ NIGHT=dayPhase()==='night';
  const byId=Object.fromEntries(S.agents.map(a=>[a.id,a]));
  const now=Date.now();
  FUN.spots.clear(); // station() và cây nước ghi lại chỗ của từng nhân vật ở lần vẽ này

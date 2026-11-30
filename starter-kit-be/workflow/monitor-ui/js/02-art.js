@@ -1,25 +1,96 @@
-/* ---------- vẽ: hình vector bo tròn, có viền và đổ bóng nhẹ ---------- */
-const OL='#2b1d16'; // viền
+/* ---------- vẽ: tranh điểm ảnh bằng SVG (luật: skill pixel-ui, .claude/skills/pixel-ui/SKILL.md) ----------
+   Một điểm ảnh nghệ thuật PX = 2 đơn vị cảnh. Góc chữ nhật là bậc thang, hình tròn là chồng hàng ngang (đĩa điểm
+   ảnh), nét đầu vuông; CSS đặt shape-rendering: crispEdges cho mọi SVG cảnh. Mọi hàm vẽ phía sau đi qua đây. */
+const PX=2;
+const px=v=>Math.round(v/PX)*PX;
+// Bảng màu (skill pixel-ui mục 3): chỉ dùng các màu này, màu tính năng, và sáng/tối một bậc bằng tint()
+const PAL={ol:'#2b1d16',wood0:'#5a3420',wood1:'#7a4a2c',wood2:'#a86a3c',wood3:'#d0955a',
+ plank0:'#b97d4b',plank1:'#c98d58',plank2:'#d9a06a',wall0:'#e9d9b8',wall1:'#f3e6c8',wall2:'#d8c39c',
+ skirt0:'#8aa58a',skirt1:'#a8bea6',leaf0:'#3f7a3a',leaf1:'#5aa04a',leaf2:'#8ccf5a',pot0:'#a4512c',pot1:'#d9774a',
+ sky0:'#5aa8e8',sky1:'#8cc8f2',sky2:'#c8e8fb',dusk0:'#5a4a8a',dusk1:'#d8706a',dusk2:'#f2b46a',
+ night0:'#141a3a',night1:'#24305e',night2:'#3a4a7a',sun:'#ffe27a',lamp:'#ffd98a',
+ metal0:'#6c7488',metal1:'#9aa3b5',metal2:'#d5d9e1',scr0:'#15142a',scr1:'#302c5c',paper:'#fbf7ec',parch:'#f4e7c9',
+ ink:'#3b2a20',ink2:'#6b5c4e',run:'#3f9a4a',wait:'#e0a020',bad:'#d64545'};
+const OL=PAL.ol; // viền
 const R=(x,y,w,h,c,ex)=>'<rect x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" fill="'+c+'"'+(ex||'')+'/>';
-const RR=(x,y,w,h,r,c,ex)=>'<rect x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" rx="'+r+'" fill="'+c+'"'+(ex||'')+'/>';
-const E=(cx,cy,rx,ry,c,ex)=>'<ellipse cx="'+cx+'" cy="'+cy+'" rx="'+rx+'" ry="'+ry+'" fill="'+c+'"'+(ex||'')+'/>';
-const C=(cx,cy,r,c,ex)=>'<circle cx="'+cx+'" cy="'+cy+'" r="'+r+'" fill="'+c+'"'+(ex||'')+'/>';
+// Chữ nhật góc bậc thang: r >= 1 khuyết một ô PX mỗi góc, r >= 3PX khuyết hai bậc. Không bao giờ ra góc tròn
+function RR(x,y,w,h,r,c,ex){
+ const steps=r>=3*PX&&w>=6*PX&&h>=6*PX?2:r>=1&&w>=3*PX&&h>=3*PX?1:0;
+ if(!steps)return R(x,y,w,h,c,ex);
+ const s=PX,x2=x+w,y2=y+h;
+ const d=steps===1
+  ?'M'+(x+s)+' '+y+'H'+(x2-s)+'V'+(y+s)+'H'+x2+'V'+(y2-s)+'H'+(x2-s)+'V'+y2+'H'+(x+s)+'V'+(y2-s)+'H'+x+'V'+(y+s)+'H'+(x+s)+'Z'
+  :'M'+(x+2*s)+' '+y+'H'+(x2-2*s)+'V'+(y+s)+'H'+(x2-s)+'V'+(y+2*s)+'H'+x2+'V'+(y2-2*s)+'H'+(x2-s)+'V'+(y2-s)+'H'+(x2-2*s)+'V'+y2
+   +'H'+(x+2*s)+'V'+(y2-s)+'H'+(x+s)+'V'+(y2-2*s)+'H'+x+'V'+(y+2*s)+'H'+(x+s)+'V'+(y+s)+'H'+(x+2*s)+'Z';
+ return '<path d="'+d+'" fill="'+c+'"'+(ex||'')+'/>';
+}
+// Đĩa điểm ảnh: các hàng ngang cao PX theo lưới chung; quá nhỏ thì là một ô PX
+function discPath(cx,cy,rx,ry){
+ if(!(rx>0&&ry>0))return '';
+ const top=Math.floor((cy-ry)/PX)*PX,bot=Math.ceil((cy+ry)/PX)*PX;let d='';
+ // Độ rộng mỗi hàng tính ở mép hàng gần tâm nhất: đĩa nhỏ ra bát giác đầy đặn, không thành dấu cộng
+ for(let y=top;y<bot;y+=PX){const near=y+PX<=cy?y+PX:y>=cy?y:cy,t=(near-cy)/ry;if(Math.abs(t)>=1)continue;
+  const hw=rx*Math.sqrt(1-t*t),x0=px(cx-hw),x1=px(cx+hw);if(x1>x0)d+='M'+x0+' '+y+'h'+(x1-x0)+'v'+PX+'h'+(x0-x1)+'z'}
+ return d||'M'+Math.floor(cx/PX)*PX+' '+Math.floor(cy/PX)*PX+'h'+PX+'v'+PX+'h'+(-PX)+'z';
+}
+// Tách phần viền (stroke…) khỏi thuộc tính thêm: đĩa điểm ảnh vẽ viền bằng một đĩa to hơn phía sau, không bằng nét
+const STROKE_ATTR=/\s(stroke|stroke-width|stroke-linejoin|stroke-linecap|stroke-dasharray|stroke-opacity)="[^"]*"/g;
+function disc(cx,cy,rx,ry,c,ex){
+ ex=ex||'';const sc=(ex.match(/\sstroke="([^"]*)"/)||[])[1],rest=ex.replace(STROKE_ATTR,'');
+ let s='';
+ if(sc&&sc!=='none'){
+  // Viền: đĩa to hơn một ô; hình rỗng (fill none, như thảm tròn) thì chỉ còn vòng viền
+  const outer=discPath(cx,cy,rx+PX/2,ry+PX/2);
+  s+=c==='none'?'<path d="'+outer+discPath(cx,cy,rx-PX/2,ry-PX/2)+'" fill="'+sc+'" fill-rule="evenodd"/>':'<path d="'+outer+'" fill="'+sc+'"/>';
+ }
+ if(c!=='none')s+='<path d="'+discPath(cx,cy,rx-(sc&&sc!=='none'?PX/2:0),ry-(sc&&sc!=='none'?PX/2:0))+'" fill="'+c+'"/>';
+ return rest.trim()?'<g'+rest+'>'+s+'</g>':s;
+}
+const E=(cx,cy,rx,ry,c,ex)=>disc(cx,cy,rx,ry,c,ex);
+const C=(cx,cy,r,c,ex)=>disc(cx,cy,r,r,c,ex);
 const P=(d,c,ex)=>'<path d="'+d+'" fill="'+c+'"'+(ex||'')+'/>';
-const LN=(d,c,w)=>'<path d="'+d+'" fill="none" stroke="'+c+'" stroke-width="'+(w||1)+'" stroke-linecap="round" stroke-linejoin="round"/>';
-const K=w=>' stroke="'+OL+'" stroke-width="'+(w||1)+'" stroke-linejoin="round"';
+const LN=(d,c,w)=>'<path d="'+d+'" fill="none" stroke="'+c+'" stroke-width="'+Math.max(PX/2,Math.round((w||1)/(PX/2))*(PX/2))+'" stroke-linecap="square" stroke-linejoin="miter"/>';
+const K=w=>' stroke="'+OL+'" stroke-width="'+(w&&w<1?PX/2:Math.max(PX/2,Math.round((w||1)/(PX/2))*(PX/2)))+'" stroke-linejoin="miter"';
+// Khối ba tông (skill mục 5): sáng một hàng trên và một cột trái, tối một cột phải và một hàng dưới
+function shade(x,y,w,h,c){
+ const hi=tint(c,.18),lo=tint(c,-.22);
+ return R(x,y,w,h,c)+R(x,y,w,PX,hi)+R(x,y,PX,h,hi)+R(x+w-PX,y,PX,h,lo)+R(x,y+h-PX,w,PX,lo);
+}
+// Vùng chuyển tông bằng ô cờ, thay cho dải màu mượt
+const dither=(x,y,w,h,c)=>'<rect x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" fill="'+c+'" mask="url(#dithm)"/>';
 const T=(x,y,s,c,t,a)=>'<text x="'+x+'" y="'+y+'" font-size="'+s+'" fill="'+c+'" text-anchor="'+(a||'middle')+'">'+esc(t)+'</text>';
 const ROT=(a,x,y)=>' transform="rotate('+a+' '+x+' '+y+')"';
 // Làm tối (k<0) hay sáng (k>0) một màu #rrggbb
 const tint=(h,k)=>{const n=parseInt(h.slice(1),16),f=v=>Math.round(k<0?v*(1+k):v+(255-v)*k);return '#'+[n>>16,(n>>8)&255,n&255].map(v=>f(v).toString(16).padStart(2,'0')).join('')};
-function defs(){return '<defs>'
- +'<linearGradient id="shd" x1="0" x2="1"><stop offset="0" stop-color="#fff" stop-opacity=".28"/><stop offset=".45" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".22"/></linearGradient>'
- +'<linearGradient id="scr" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#302c5c"/><stop offset="1" stop-color="#15142a"/></linearGradient>'
- +'<linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="'+(NIGHT?'#0d1636':'#68b8ef')+'"/><stop offset="1" stop-color="'+(NIGHT?'#2b3d70':'#d6f1ff')+'"/></linearGradient>'
- +'<linearGradient id="wallg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f4ebd9"/><stop offset="1" stop-color="#e7d9bf"/></linearGradient>'
- +'<radialGradient id="glow"><stop offset="0" stop-color="#ffd98a" stop-opacity=".55"/><stop offset="1" stop-color="#ffd98a" stop-opacity="0"/></radialGradient>'
- +'<pattern id="wp" width="22" height="22" patternUnits="userSpaceOnUse">'+P('M11 6 l2.4 5 l-2.4 5 l-2.4 -5z','#e6d7ba')+C(0,0,1.3,'#e6d7ba')+C(22,0,1.3,'#e6d7ba')+C(0,22,1.3,'#e6d7ba')+C(22,22,1.3,'#e6d7ba')+'</pattern>'
- +'<pattern id="fl" width="80" height="20" patternUnits="userSpaceOnUse">'+R(0,0,80,10,'#dcaa74')+R(0,10,80,10,'#d5a06a')+R(0,0,80,.8,'#b88250')+R(0,10,80,.8,'#b88250')+R(52,0,.8,10,'#b88250')+R(18,10,.8,10,'#b88250')
-  +LN('M4 4 q12 -1.6 24 0 t22 0','#e8bb88',.6)+LN('M57 6 q9 1 18 0','#e8bb88',.6)+LN('M24 15 q14 -1.6 28 0','#c8915c',.6)+LN('M60 16 q6 -1 14 0','#c8915c',.6)+'</pattern>'
+// Dải màu bậc thang: các điểm dừng trùng vị trí, ra các dải màu đặc (không chuyển mượt)
+function bands(id,attrs,cols,op){
+ const n=cols.length;let s='<linearGradient id="'+id+'" '+attrs+'>';
+ cols.forEach((c,i)=>{const o=op?' stop-opacity="'+op[i]+'"':'';s+='<stop offset="'+(i/n)+'" stop-color="'+c+'"'+o+'/><stop offset="'+((i+1)/n)+'" stop-color="'+c+'"'+o+'/>'});
+ return s+'</linearGradient>';
+}
+// Buổi trong ngày theo giờ máy (skill mục 8); window.PIXEL_HOUR ép giờ để thử
+function dayPhase(){
+ const h=typeof window.PIXEL_HOUR==='number'?window.PIXEL_HOUR:new Date().getHours();
+ return h>=19||h<5?'night':h<7?'dawn':h<17?'day':'dusk';
+}
+const SKY={day:[PAL.sky0,PAL.sky1,PAL.sky2],dawn:[PAL.dusk0,PAL.dusk2,PAL.sky2],dusk:[PAL.dusk0,PAL.dusk1,PAL.dusk2],night:[PAL.night0,PAL.night1,PAL.night2]};
+function defs(){const ph=dayPhase();return '<defs>'
+ +bands('shd','x1="0" x2="1"',['#fff','#fff','#000'],[.22,0,.2])
+ +bands('scr','x1="0" y1="0" x2="0" y2="1"',[PAL.scr1,PAL.scr0])
+ +bands('sky','x1="0" y1="0" x2="0" y2="1"',SKY[ph])
+ +bands('wallg','x1="0" y1="0" x2="0" y2="1"',[PAL.wall1,PAL.wall0])
+ // Quầng đèn đêm: ba vòng bậc thang
+ +'<radialGradient id="glow"><stop offset="0" stop-color="'+PAL.lamp+'" stop-opacity=".5"/><stop offset=".4" stop-color="'+PAL.lamp+'" stop-opacity=".5"/><stop offset=".4" stop-color="'+PAL.lamp+'" stop-opacity=".28"/><stop offset=".72" stop-color="'+PAL.lamp+'" stop-opacity=".28"/><stop offset=".72" stop-color="'+PAL.lamp+'" stop-opacity=".12"/><stop offset="1" stop-color="'+PAL.lamp+'" stop-opacity=".12"/></radialGradient>'
+ // Giấy dán tường: hoa thoi điểm ảnh và chấm, lặp 24 đơn vị
+ +'<pattern id="wp" width="24" height="24" patternUnits="userSpaceOnUse">'+R(10,6,4,2,PAL.wall2)+R(8,8,8,2,PAL.wall2)+R(10,10,4,2,PAL.wall2)+R(0,22,2,2,PAL.wall2)+R(22,22,2,2,PAL.wall2)+R(22,0,2,2,PAL.wall2)+R(0,0,2,2,PAL.wall2)+'</pattern>'
+ // Sàn ván gỗ: hai hàng ván so le, mạch tối, vân gỗ là các vệt ngang điểm ảnh
+ +'<pattern id="fl" width="96" height="24" patternUnits="userSpaceOnUse">'+R(0,0,96,12,PAL.plank2)+R(0,12,96,12,PAL.plank1)
+  +R(0,0,96,2,PAL.plank0)+R(0,12,96,2,PAL.plank0)+R(60,2,2,10,PAL.plank0)+R(22,14,2,10,PAL.plank0)
+  +R(6,6,14,2,tint(PAL.plank2,.12))+R(30,4,10,2,tint(PAL.plank2,.12))+R(70,8,12,2,tint(PAL.plank2,-.06))
+  +R(30,18,16,2,tint(PAL.plank1,-.08))+R(66,16,10,2,tint(PAL.plank1,.1))+R(4,20,8,2,tint(PAL.plank1,-.08))+'</pattern>'
+ // Mặt nạ ô cờ cho dither()
+ +'<pattern id="dith" width="'+(2*PX)+'" height="'+(2*PX)+'" patternUnits="userSpaceOnUse">'+R(0,0,PX,PX,'#fff')+R(PX,PX,PX,PX,'#fff')+'</pattern>'
+ +'<mask id="dithm" maskUnits="userSpaceOnUse" x="0" y="0" width="100%" height="100%"><rect width="100%" height="100%" fill="url(#dith)"/></mask>'
  +'</defs>'}
 /* ---------- tường, sàn ---------- */
 function wall(){
@@ -248,8 +319,10 @@ function bubble(cx,y,txt,kind){
  const w=bubbleW(txt),x=cx-w/2;
  const cls=kind==='wait'||kind==='bad'?'bob':txt==='z'?'zz':'';
  return '<g class="bub '+cls+'">'
-  +'<rect x="'+x+'" y="'+y+'" width="'+w+'" height="13" rx="3.5" fill="'+col[0]+'" stroke="'+OL+'" stroke-width="1.3"/>'
-  +'<path d="M'+(cx-2.5)+' '+(y+12.3)+' l2.5 4 l2.5 -4" fill="'+col[0]+'" stroke="'+OL+'" stroke-width="1.3" stroke-linejoin="round"/>'
+  +RR(x,y,w,13,3,col[0],K(1))
+  // Đuôi bong bóng: bậc thang hai ô, viền theo cùng màu viền
+  +R(cx-2*PX,y+12,4*PX,PX,col[0])+R(cx-PX,y+12+PX,2*PX,PX,col[0])+R(cx-2*PX-PX/2,y+12,PX/2,PX,OL)+R(cx+2*PX,y+12,PX/2,PX,OL)
+  +R(cx-PX-PX/2,y+12+PX,PX/2,PX,OL)+R(cx+PX,y+12+PX,PX/2,PX,OL)+R(cx-PX,y+12+2*PX,2*PX,PX/2,OL)
   +T(cx,y+9.6,8.5,col[1],txt)+'</g>'}
 // Roi nhỏ (x, y: góc trên trái, rộng ~15, cao ~14): gợi ý tĩnh "có việc mà chưa ai làm" thay cho quản đốc khi không có
 // chuyển động (tắt hoạt hình vui, máy giảm chuyển động). Cán chéo, dây cuộn lên, hai vạch "tách" ở đầu dây
@@ -261,8 +334,9 @@ function label(cx,y,name,short,kind,maxW){
  const c={run:'#8ff0b8',wait:'#ffd27a',idle:'#ddd3c5',bad:'#ff9c9c'}[kind];maxW=maxW||90;
  const n=cut(name,Math.floor((maxW-8)/(LBL_NAME*CW))),sh=cut(short,Math.floor((maxW-8)/(LBL_SHORT*CW)));
  const w=Math.min(maxW,Math.max(n.length*LBL_NAME*CW,sh.length*LBL_SHORT*CW)+10);
- return '<g class="lbl"><rect x="'+(cx-w/2)+'" y="'+y+'" width="'+w+'" height="'+LBL_H+'" rx="3.5" fill="rgba(43,33,27,.84)"/>'+T(cx,y+8.5,LBL_NAME,'#fff6e6',n)+T(cx,y+17,LBL_SHORT,c,sh)+'</g>'}
-function selBox(x,y,w,h){return '<rect class="sel" x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" rx="6" fill="rgba(255,224,102,.12)" stroke="#ffe066" stroke-width="2"/>'}
+ // Biển tên kiểu tấm gỗ tối: góc bậc thang, một hàng sáng ở mép trên
+ return '<g class="lbl">'+RR(cx-w/2,y,w,LBL_H,3,'rgba(43,33,27,.88)')+R(cx-w/2+PX,y,w-2*PX,PX/2,'rgba(255,240,210,.22)')+T(cx,y+8.5,LBL_NAME,'#fff6e6',n)+T(cx,y+17,LBL_SHORT,c,sh)+'</g>'}
+function selBox(x,y,w,h){return RR(x,y,w,h,6,'rgba(255,224,102,.12)',' class="sel" stroke="#ffe066" stroke-width="2"')}
 // Trạng thái ngắn ghi dưới bàn
 // fid: mã tính năng của dãy bàn; tiêu đề dãy đã ghi mã này nên bỏ khỏi dòng .now để còn chỗ cho chữ có ích.
 // Bỏ cả chữ "Đang" đầu dòng: bong bóng "…" và tay gõ phím đã nói Master đang làm, biển Master chỉ chứa ~23 ký tự
@@ -282,5 +356,5 @@ function shortOf(a,st,asking,fid){
 }
 function confetti(cx,y,elapsed){let s='<g class="conf">';const c=['#d64545','#f2c14e','#3f8f4a','#2f6fe0','#8b4fd0'];
  for(let i=0;i<26;i++){const x=cx-70+((i*37)%140),d=-((elapsed/1000)+(i%7)*.4);
-  s+='<rect x="'+x+'" y="'+y+'" width="3" height="5" rx="1" fill="'+c[i%c.length]+'" style="animation-delay:'+d.toFixed(2)+'s"/>'}
+  s+='<rect x="'+x+'" y="'+y+'" width="'+PX+'" height="'+(2*PX)+'" fill="'+c[i%c.length]+'" style="animation-delay:'+d.toFixed(2)+'s"/>'}
  return s+'</g>'}
