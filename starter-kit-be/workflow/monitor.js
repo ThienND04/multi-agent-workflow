@@ -222,12 +222,16 @@ function readMasters() {
   return out;
 }
 
-// watch.sh ghi .run/watch.beat "<giây> <chu kỳ> <pid>" mỗi vòng quét; dừng đàng hoàng thì ghi .run/watch.stopped
+// watch.sh ghi .run/watch.beat "<giây> <chu kỳ> <pid> <số giây vòng quét trước>" nhiều lần mỗi vòng quét (bản cũ
+// chỉ có 3 trường); dừng đàng hoàng thì ghi .run/watch.stopped
 function readWatch() {
   const b = read(path.join(RUNDIR, 'watch.beat')).trim().split(/\s+/);
   if (b[0]) {
-    const at = Number(b[0]) * 1000, iv = Number(b[1]) || 30;
-    return { state: Date.now() - at < (iv * 3 + 30) * 1000 ? 'running' : 'dead', at };
+    // Vòng quét chậm (Git Bash, nhiều file) thì nới ngưỡng theo nó, kẻo báo nhầm "đã chết" khi watch.sh vẫn đang quét
+    // dở; chậm hơn 2 chu kỳ thì báo "chậm" để Đại ca biết agent sẽ được đánh thức trễ
+    const at = Number(b[0]) * 1000, iv = Number(b[1]) || 30, tick = Number(b[3]) || 0;
+    const limit = Math.max(iv * 3, tick * 2) + 30;
+    return { state: Date.now() - at < limit * 1000 ? 'running' : 'dead', at, tick, slow: tick > iv * 2 };
   }
   const s = read(path.join(RUNDIR, 'watch.stopped')).trim();
   if (s) { const i = s.indexOf(' '); return { state: 'stopped', at: Number(i > 0 ? s.slice(0, i) : s) * 1000, reason: i > 0 ? s.slice(i + 1) : '' }; }
