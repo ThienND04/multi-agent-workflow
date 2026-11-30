@@ -140,7 +140,7 @@ function funDraw(a){
    :a.pose==='seat'?sitBack(0,0,a.L,a.role,a.color,'stretch'):standFront(0,0,a.L,a.role,a.color,a.pose==='sit'?'sit':a.hold);
   // ngồi ở bàn: ghế vẽ lại phía trước người (như ở #office), người nhổm lên thì ghế đứng yên
   a.g.innerHTML='<g>'+art+'</g>'+(a.pose==='seat'?chair(a.x,a.y+FUN_CHAIR_DY):'')}
- a.g.firstChild.setAttribute('transform','translate('+a.x.toFixed(1)+','+(a.y-a.lift).toFixed(1)+')')}
+ a.g.firstChild.setAttribute('transform','translate('+px(a.x)+','+px(a.y-a.lift)+')')}
 
 /* ----- người rảnh ở cây nước đi chơi rồi về ----- */
 const funCount=kind=>[...FUN.actors].filter(a=>a.kind===kind).length;

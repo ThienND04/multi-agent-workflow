@@ -42,27 +42,18 @@ const FM={a:null,door:null,phase:'off',phaseT:0,target:null,ch:null,visits:0,nex
 // (giữa người, y: đỉnh đầu, chân ở y+38), mặt quay sang phải; quay trái thì lật cả hình.
 // pose: stand (roi cuộn thõng), raise (giơ roi lấy đà), crack (quất ra trước, đầu roi ở FM_TIP), whistle (thổi còi)
 function foremanArt(pose){
- const skin='#e8b585',coat='#3a4256',lash='#4a2e1c',grip='#8a5a2e';
- const leg=(x,cls)=>'<g class="'+cls+'">'+RR(x,24,5.5,12,2,'#2b2b33',K(.9))+E(x+3.4,36.4,4.2,1.9,'#1d1612')+'</g>';
+ const lash='#4a2e1c',grip='#8a5a2e';
  const coil=(x,y)=>LN('M'+x+' '+y+' c4 1.6 4.4 7 .6 7.6 c-3.6 .6 -4 -4 -.6 -4.8 c2.6 -.6 3.8 1.8 3.4 4.6',lash,1.1);
- let s=leg(-6,'legL')+leg(.5,'legR')+RR(-12.5,14,5,12,2.5,coat,K(.9))+C(-10,26,2.2,skin,K(.7));
- s+=RR(-9.5,12,19,15,6,coat,K(1))+RR(-9.5,12,19,15,6,'url(#shd)')+P('M-3.6 12.4 l3.6 4 l3.6 -4z','#e9e3d8',K(.5))
-  +R(-9.2,23.2,18.4,2.4,'#1d1612')+RR(-1.7,22.8,3.4,3.2,.6,'#f2c14e',K(.4));
- if(pose!=='whistle')s+=LN('M-3.4 13 q2.6 6.4 5.4 6.4','#d64545',.8)+RR(1.8,18.2,4.6,2.6,1,'#dfe3ea',K(.5))+C(6.4,19.5,1.3,'#dfe3ea',K(.5));
- s+=RR(-2.5,10,5,4,1.5,skin)+E(-6.8,7.6,1.6,2.2,skin,K(.7))+C(0,6.5,7.4,skin,K(1))
-  +E(-.6,7.8,1,1.3,'#2b2b2b')+E(3.8,7.8,1,1.3,'#2b2b2b')+LN('M-2.8 4.9 l3.2 1.4 M6.2 4.9 l-3.2 1.4',OL,1.1)
-  +E(2.4,9.3,1.4,1.1,'#d99a6a')+P('M1.6 10.1 q-2.4 -1 -4.6 1.4 q2.8 .7 4.6 -.4 q1.8 1.1 4.6 .4 q-2.2 -2.4 -4.6 -1.4z','#4a2e1c',K(.4));
- // mũ: chóp, vành sẫm, huy hiệu vàng, lưỡi trai chĩa về phía trước. Chóp thấp (đỉnh y-1, vừa trùm đầu): cả người cao
- // chưa tới 40, lọt dải sàn dưới tường (biển tên cây nước đáy 182, tiêu đề khối đầu 222) và kênh giữa hai hàng khối
- s+=P('M-7.8 4.8 Q-8.6 -1 0 -1 Q8.6 -1 7.8 4.8Z','#2a3040',K(.9))+R(-7.6,2.6,15.2,2.2,'#1a1d26')+C(.6,.6,1.5,'#f2c14e',K(.4))
-  +P('M6.6 3.8 q5.4 -.4 8.4 1.6 q-4 1.4 -8.4 .6z','#1a1d26',K(.7));
- // tay phải và roi: vẽ sau đầu để tay giơ cao, tay đưa lên miệng vẫn thấy
- if(pose==='raise')s+=RR(7.5,3,5,12,2.5,coat,K(.9))+C(10,3,2.3,skin,K(.7))+LN('M10 2.6 l-2 -6',grip,2.4)+LN('M8 -3.4 q-6 -8 -14 -4 q-6 3 -4 10',lash,1.1);
- else if(pose==='crack')s+='<g'+ROT(-115,10,15)+'>'+RR(7.5,14,5,12,2.5,coat,K(.9))+'</g>'+C(20,10.4,2.3,skin,K(.7))+LN('M20 10.4 l5.4 -2.5',grip,2.4)
-  +LN('M25.4 7.9 C33 5 25 -4 31 -8 S'+(FM_TIP_DX-1)+' '+(FM_TIP_DY+2)+' '+FM_TIP_DX+' '+FM_TIP_DY,lash,1.1);
- else if(pose==='whistle')s+=coil(9,24)+'<g'+ROT(125,10,15)+'>'+RR(7.5,14,5,9,2.5,coat,K(.9))+'</g>'+C(3.4,10.4,2.3,skin,K(.7))
-  +RR(4.4,9.2,5,2.6,1,'#dfe3ea',K(.5))+C(9.6,10.5,1.4,'#dfe3ea',K(.5))+LN('M12.4 6.8 q1.8 2 0 4 M14.6 5.2 q3 3.4 0 6.8','#ffffff',.9);
- else s+=RR(7.5,14,5,12,2.5,coat,K(.9))+C(10,26,2.3,skin,K(.7))+LN('M10.6 24.6 l5.4 4.4',grip,2.4)+coil(16,29);
+ // thân, chân, tay trái, đầu (kê-pi, ria mép, lông mày nghiêm) là sprite điểm ảnh (02-people.js); mũ thấp, đỉnh y-2:
+ // cả người cao chưa tới 40, lọt dải sàn dưới tường (biển tên cây nước đáy 182, tiêu đề khối đầu 222) và kênh giữa hai hàng khối
+ let s=foremanBody(pose);
+ // roi và tiếng còi theo bàn tay phải của sprite (gốc lưới ở x -12): thõng (tay ở x 5..8, y 25..28), giơ cao (y 3..5),
+ // duỗi ngang (x 12..14, y 16..18), đưa còi lên miệng (còi ở x 3..5, y 11..13)
+ if(pose==='raise')s+=LN('M7 3 l-2 -6',grip,2.4)+LN('M5 -3.4 q-6 -8 -14 -4 q-6 3 -4 10',lash,1.1);
+ else if(pose==='crack')s+=LN('M13 16 l5.4 -2.5',grip,2.4)
+  +LN('M18.4 13.5 C26 10.6 25 -4 31 -8 S'+(FM_TIP_DX-1)+' '+(FM_TIP_DY+2)+' '+FM_TIP_DX+' '+FM_TIP_DY,lash,1.1);
+ else if(pose==='whistle')s+=coil(6,24)+LN('M7.4 9.2 q1.8 2 0 4 M9.6 7.6 q3 3.4 0 6.8','#ffffff',.9);
+ else s+=LN('M7 27 l5 4',grip,2.4)+coil(12,31);
  return s;
 }
 const fmIsTarget=s=>!!s&&s.zone==='desk'&&s.pose==='wait'&&s.kind==='wait'&&!s.run&&/^\d+$/.test(s.txt||'');
@@ -199,7 +190,7 @@ function fmDraw(){
  const a=FM.a,walking=a.path.length>0,boss=FM.target&&FM.target.role==='master';
  const pose=walking?'walk':FM.phase==='raise'||FM.phase==='crack'?(boss?'whistle':FM.phase):'stand';
  if(pose!==a.art){a.art=pose;a.g.setAttribute('class',walking?'walker':'');a.g.innerHTML='<g>'+foremanArt(pose==='walk'?'stand':pose)+'</g>'}
- a.g.firstChild.setAttribute('transform','translate('+a.x.toFixed(1)+','+a.y.toFixed(1)+') scale('+a.dir+',1)');
+ a.g.firstChild.setAttribute('transform','translate('+px(a.x)+','+px(a.y)+') scale('+a.dir+',1)');
  const op=FM.phase==='out'?1-FM.phaseT/FM_FADE_MS:a.t/FM_FADE_MS;
  a.g.setAttribute('opacity',Math.max(0,Math.min(1,op)).toFixed(2));
  FM.door.setAttribute('visibility',!FM.doorOpen&&a.y<FM_FLOOR_Y-1?'visible':'hidden')}
