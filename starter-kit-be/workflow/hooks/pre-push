@@ -1,10 +1,11 @@
 #!/usr/bin/env sh
 # workflow-multi-agent: block-push
+# workflow-multi-agent: version 3  (tăng khi đổi logic; install.sh --check so số này để báo hook đã gộp tay bị cũ)
 # Hook git do workflow multi-agent cài (sh workflow/hooks/install.sh).
 # Lớp 1, luôn có: CHẶN MỌI push, trừ khi Đại ca tự đặt OWNER_PUSH=1 cho đúng lệnh push đó
 # (ví dụ: OWNER_PUSH=1 git push -u origin feat/x). AI agent, kể cả Master, không bao giờ được push.
-# Lớp 2: khi DELIVERY=mr (workflow/project.conf), ngay cả Đại ca cũng không push thẳng lên nhánh chính
-# (BASE_BRANCH): code vào nhánh chính phải qua MR/PR. Push nhánh khác (feat/…, fix/…) vẫn đi qua với OWNER_PUSH=1.
+# Lớp 2: khi DELIVERY=mr (workflow/project.conf, hay dòng của repo trong workflow/repos.conf ở nhà chung),
+# ngay cả Đại ca cũng không push thẳng lên nhánh chính (BASE_BRANCH): code vào nhánh chính phải qua MR/PR. Push nhánh khác (feat/…, fix/…) vẫn đi qua với OWNER_PUSH=1.
 # Áp dụng cho mọi người và mọi công cụ AI, vì git tự chạy hook này trước khi push.
 #
 # Hook không thoát sớm khi cho qua, nên gộp được vào đầu một hook pre-push có sẵn: phần phía sau
@@ -19,19 +20,55 @@ if [ "${OWNER_PUSH:-}" != "1" ]; then
   exit 1
 fi
 
-# Thư mục gốc dự án: dòng đầu của "git worktree list" (đúng cả khi push từ một worktree)
-_wf_root=$(git worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')
-[ -n "$_wf_root" ] || _wf_root=$(git rev-parse --show-toplevel 2>/dev/null)
-_wf_conf="$_wf_root/workflow/project.conf"
-_wf_get() { [ -f "$_wf_conf" ] && sed -n "s/^$1=//p" "$_wf_conf" | tail -n 1 | tr -d '\r" '; }
-_wf_base=$(_wf_get BASE_BRANCH)
-_wf_delivery=$(_wf_get DELIVERY)
+# Nhà chung nhiều repo: hooks/install.sh điền hai dòng dưới khi cài vào một repo con (thư mục nhà chung và
+# tên repo trong workflow/repos.conf), vì repo con không có workflow/project.conf. Để trống là chế độ một repo.
+_wf_home=''
+_wf_repo=''
+# Một repo có repo con (UNIT_REPO): hooks/install.sh điền đường dẫn project.conf của repo gốc vào dòng dưới
+# khi cài vào repo con, vì repo con không có workflow/ riêng.
+_wf_conf_path=''
+
+if [ -n "$_wf_home" ]; then
+  _wf_src="$_wf_home/workflow/repos.conf ($_wf_repo)"
+  _wf_row=""
+  [ -f "$_wf_home/workflow/repos.conf" ] &&
+    _wf_row=$(awk -v n="$_wf_repo" '{ sub(/\r$/, "") } $0 !~ /^[[:space:]]*(#|$)/ && $1 == n { print $2, $3; exit }' "$_wf_home/workflow/repos.conf" | tr -d '\r')
+  # Không đọc được cấu hình (nhà chung bị dời, đổi tên, hay repo bị gỡ khỏi repos.conf): chặn hẳn thay vì lặng lẽ
+  # bỏ lớp chặn nhánh chính khi DELIVERY=mr.
+  _wf_base=${_wf_row%% *}
+  _wf_delivery=${_wf_row#* }
+  # Dòng thiếu cột (chỉ có tên, hay thiếu cách giao) cũng là không đọc được: chặn, không đoán
+  case "$_wf_delivery" in merge|mr) ;; *) _wf_base="" ;; esac
+  if [ -z "$_wf_row" ] || [ -z "$_wf_base" ]; then
+    echo "git push bị chặn: hook trỏ tới $_wf_src nhưng không đọc được dòng của repo này (cần: tên nhánh-chính merge|mr tiền-tố)." >&2
+    echo "- Nhà chung bị dời, repo bị gỡ khỏi repos.conf, hay dòng thiếu cột? Sửa repos.conf, rồi Đại ca chạy lại: sh workflow/hooks/install.sh (trong thư mục nhà chung)." >&2
+    exit 1
+  fi
+else
+  # Thư mục gốc dự án: dòng đầu của "git worktree list" (đúng cả khi push từ một worktree)
+  _wf_root=$(git worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')
+  [ -n "$_wf_root" ] || _wf_root=$(git rev-parse --show-toplevel 2>/dev/null)
+  _wf_conf="$_wf_root/workflow/project.conf"
+  _wf_src="workflow/project.conf"
+  if [ -n "$_wf_conf_path" ]; then
+    _wf_conf=$_wf_conf_path
+    _wf_src=$_wf_conf_path
+    # Repo con trỏ về project.conf của repo gốc mà không đọc được (repo gốc bị dời): chặn, không đoán
+    if [ ! -f "$_wf_conf" ]; then
+      echo "git push bị chặn: hook trỏ tới $_wf_conf nhưng không đọc được. Đại ca chạy lại: sh workflow/hooks/install.sh (trong repo gốc)." >&2
+      exit 1
+    fi
+  fi
+  _wf_get() { [ -f "$_wf_conf" ] && sed -n "s/^$1=//p" "$_wf_conf" | tail -n 1 | tr -d '\r" '; }
+  _wf_base=$(_wf_get BASE_BRANCH)
+  _wf_delivery=$(_wf_get DELIVERY)
+fi
 
 if [ "$_wf_delivery" = "mr" ] && [ -n "$_wf_base" ]; then
   # Mỗi dòng stdin: <nhánh máy> <sha máy> <nhánh xa> <sha xa>
   _wf_hit=$(printf '%s\n' "$_wf_refs" | awk -v r="refs/heads/$_wf_base" '$3 == r { print; exit }')
   if [ -n "$_wf_hit" ]; then
-    echo "git push bị chặn: không push thẳng lên '$_wf_base' (workflow/project.conf: DELIVERY=mr)." >&2
+    echo "git push bị chặn: không push thẳng lên '$_wf_base' ($_wf_src: DELIVERY=mr)." >&2
     echo "- Push nhánh tính năng rồi mở MR/PR vào '$_wf_base', ví dụ: OWNER_PUSH=1 git push -u ${1:-origin} feat/<tên>" >&2
     echo "- AI agent: dừng và báo chủ dự án, KHÔNG tìm cách khác (--no-verify, sửa hay xoá hook)." >&2
     exit 1

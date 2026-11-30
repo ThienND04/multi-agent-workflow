@@ -2,6 +2,8 @@
 
 Đọc cùng `master-lane.md` khi `SPEC.md` ghi `mode: sequential`, hoặc `TASK_MODE=sequential` trong `project.conf`.
 
+**Nhà chung nhiều repo:** các bước `switch`, `teardown` "ở thư mục gốc", gỡ và tạo lại `<worktree tích hợp>` dưới đây **không áp dụng**: worktree tích hợp của mỗi repo được giữ suốt tính năng, Đại ca thử trên đó, "Chưa đạt" thì lùi ngay trong đó. Làm theo `master-home.md`, mục 4, "Chế độ tuần tự".
+
 Khi Đại ca muốn kiểm soát chặt: chia tài liệu ban đầu thành các việc nhỏ (có thể vẫn khá to), làm **từng việc một**, review xong và Đại ca duyệt mới sang việc kế. Vẫn là làn đủ (Master, Coder, Tester); chỉ khác các bước sau:
 
 | Bước | Khác làn đủ |

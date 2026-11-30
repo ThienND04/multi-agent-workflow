@@ -8,6 +8,9 @@
 workflow/
   agents.txt              # danh sách agent và cách đánh thức (chủ dự án điền)
   project.conf            # nhánh chính, cách giao tính năng, workflow có lên git không (chủ dự án điền)
+  repos.conf              # chỉ ở nhà chung nhiều repo: repo, nhánh chính, cách giao của từng repo (master-home.md)
+  streams/<luồng>.conf    # chỉ ở nhà chung: nhóm repo cùng nhánh làm việc (bạn viết, Đại ca duyệt)
+  telegram.js             # bot Telegram hai chiều, watch.sh tự bật khi .env có token (AGENTS.md mục 10)
   OWNER-RULES.md          # luật của Đại ca, chép nguyên văn, không sửa (cách áp dụng: AGENTS.md mục 8)
   roles/                  # việc của từng vai: master.md (lõi) và master-*.md (chi tiết), coder.md, reviewer.md, tester.md
   run.sh                  # chạy MỌI lệnh code: sh workflow/run.sh <động từ> <worktree> <unit> [n] (12 động từ: slot, setup, migrate, seed, test, e2e, build, serve, smoke, lint, doctor, teardown)
@@ -56,10 +59,11 @@ Phân vân thì chọn làn nhẹ hơn. Giữa chừng gặp quyết định hà
 | Bước 10c: gom các việc `verified` vào nhánh tích hợp | `master-integration.md` |
 | Bước 11–12: báo cáo, giao hàng, push | `master-delivery.md` |
 | Gọi hoặc đánh thức agent `auto` / `subagent` / `window` / `manual` | `master-agents.md` |
+| **Nhà chung nhiều repo** (có `workflow/repos.conf`): luôn đọc, cùng với file của giai đoạn | `master-home.md` (và `AGENTS.md` mục 9) |
 
 ## 3. Việc của Master
 
-**Đọc `workflow/project.conf` trước tiên.** Trong file này, `<nhánh chính>` là giá trị `BASE_BRANCH` (ví dụ `main`, `develop`): đích của MR và **thước đo phạm vi tính năng, review** (toàn bộ diff `<nhánh chính>...` của nhánh, gồm cả commit có sẵn). `<nhánh làm việc>` là `WORK_BRANCH` (nhánh Đại ca đang code, có thể đã đi trước `<nhánh chính>` vài commit); không có khoá này thì `<nhánh làm việc>` = `<nhánh chính>`. Worktree của Coder, nhánh tích hợp và diff từng việc tính từ `<nhánh làm việc>`; `DELIVERY`, `MR_PREFIX`, `WORKFLOW_IN_GIT` quyết định cách giao hàng và có commit `workflow/` không; `TASK_MODE` (`parallel` mặc định, hoặc `sequential`: `master-sequential.md`) quyết định mở việc cùng lúc hay từng việc một.
+**Đọc `workflow/project.conf` trước tiên** (có `workflow/repos.conf` là nhà chung: nhánh và cách giao lấy theo từng repo, `master-home.md` mục 1). Trong file này, `<nhánh chính>` là giá trị `BASE_BRANCH` (ví dụ `main`, `develop`): đích của MR và **thước đo phạm vi tính năng, review** (toàn bộ diff `<nhánh chính>...` của nhánh, gồm cả commit có sẵn). `<nhánh làm việc>` là `WORK_BRANCH` (nhánh Đại ca đang code, có thể đã đi trước `<nhánh chính>` vài commit); không có khoá này thì `<nhánh làm việc>` = `<nhánh chính>`. Worktree của Coder, nhánh tích hợp và diff từng việc tính từ `<nhánh làm việc>`; `DELIVERY`, `MR_PREFIX`, `WORKFLOW_IN_GIT` quyết định cách giao hàng và có commit `workflow/` không; `TASK_MODE` (`parallel` mặc định, hoặc `sequential`: `master-sequential.md`) quyết định mở việc cùng lúc hay từng việc một.
 
 - **Cho monitor biết bạn đang làm gì**, ở mọi làn, kể cả khi chưa có file nào trong `workflow/`: mỗi khi đổi giai đoạn, ghi đè `workflow/.run/<ID của bạn>.now` một dòng bằng công cụ ghi file (không thay cho `to:`):
   - đang làm: *"Đang làm rõ: thêm cấu hình app (F-003)"*, *"Làn trực tiếp SG-30027, nhánh fix/…"*;

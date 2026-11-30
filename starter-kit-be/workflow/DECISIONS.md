@@ -7,9 +7,11 @@ Chỗ chưa điền ghi `TODO(<TRƯỜNG>)`; chỗ khảo sát chưa rõ ghi `[N
 
 Unit là một phần chạy được riêng của dự án, có `workflow/stack/<unit>.sh` (lệnh) và `<unit>.md` (ghi chú), định dạng ở `workflow/stack/README.md`.
 
-| unit | thư mục | loại | ngôn ngữ/phiên bản | trình gói | file stack | nguồn lệnh | Đại ca duyệt |
-|---|---|---|---|---|---|---|---|
-| TODO(UNIT) | TODO(THƯ_MỤC) | TODO(LOẠI) | TODO(NGÔN_NGỮ) | TODO(TRÌNH_GÓI) | `workflow/stack/TODO(UNIT).sh` | TODO(NGUỒN) | TODO(NGÀY) |
+| unit | repo | thư mục | loại | ngôn ngữ/phiên bản | trình gói | file stack | nguồn lệnh | Đại ca duyệt |
+|---|---|---|---|---|---|---|---|---|
+| TODO(UNIT) | TODO(REPO) | TODO(THƯ_MỤC) | TODO(LOẠI) | TODO(NGÔN_NGỮ) | TODO(TRÌNH_GÓI) | `workflow/stack/TODO(UNIT).sh` | TODO(NGUỒN) | TODO(NGÀY) |
+
+Cột repo: `.` ở chế độ một repo; ở nhà chung nhiều repo là tên repo trong `workflow/repos.conf`, khớp `UNIT_REPO` của file unit (`AGENTS.md` mục 9). `PORT_OFFSET` khác nhau giữa mọi unit (nhà chung: mọi unit của mọi repo), vì các unit của một việc chạy chung một slot.
 
 Loại: `web-service` | `web-frontend` | `cli` | `library` | `worker`, quyết định cách kiểm thật (mục 3). Nguồn lệnh: file đã khảo sát, ngày, SHA ngắn.
 

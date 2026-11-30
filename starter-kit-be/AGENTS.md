@@ -79,3 +79,20 @@ ID của bạn có trong lời nhắn mở phiên, lời đánh thức của `wa
 - **Trước khi code hay viết `SPEC.md`:** Master hỏi làm rõ, đưa **ít nhất 2 phương án** (ưu, nhược) để Đại ca chọn; Coder, Reviewer, Tester hỏi qua `questions/D-NN.md` kèm từ 2 phương án, không hỏi thẳng Đại ca, không đoán. **Sau khi code:** giải thích ngắn từng hàm (làm gì, vì sao), tóm tắt, rủi ro, giả định (Coder ghi vào bàn giao).
 - Tài liệu thư viện ngoài: Context7 (OWNER-RULES); không có thì ghi rõ, hỏi Master.
 - **Review:** skill `mr7-review` (`workflow/DECISIONS.md` mục 6).
+
+## 9. Nhà chung nhiều repo (khi có `workflow/repos.conf`)
+
+Kit cài ở một thư mục cha (**nhà chung**, gọi là `<nhà>`), code nằm ở các repo con `<nhà>/<repo>`. Mọi luật ở trên giữ nguyên, chỉ đổi cách hiểu "thư mục gốc":
+- **File trong `workflow/`** đọc, ghi ở `<nhà>/workflow/` (nơi bạn được mở). `<nhà>` không nhất thiết là repo git.
+- **Repo của việc** là dòng `repo:` của file việc (Master ghi thêm `Repo:` trong "Ngữ cảnh từ Master"). Lệnh git trên repo (tạo, gỡ worktree, `branch --list`, diff giữa các nhánh) dùng `git -C <nhà>/<repo> …` ở mọi chỗ file vai ghi `git -C <thư mục gốc> …` hay `git -C <gốc> …`. Worktree vẫn đặt ở `<nhà>/.worktrees/…`, tên như file vai ghi.
+- **Nhánh:** `BASE_BRANCH`, `DELIVERY`, `MR_PREFIX` là các cột của repo trong `workflow/repos.conf`; `WORK_BRANCH` là nhánh làm việc của repo trong `workflow/streams/<luồng>.conf` (dòng `stream:` của `SPEC.md`), trống thì bằng nhánh chính. `project.conf` chỉ còn các khoá chung.
+- **`run.sh`:** `<worktree>` phải là worktree của đúng repo của unit (`UNIT_REPO` trong `workflow/stack/<unit>.sh`); sai repo thì `run.sh` dừng mã 2.
+- **Repo gốc `<nhà>/<repo>` là chỗ làm việc của Đại ca:** không `switch`, không commit, không sửa file, không chạy `run.sh` trên đó, không đọc `.env` ở đó. Mọi việc chạy trong worktree.
+- Việc chỉ thuộc **một** repo (trừ việc kiểm ghép nối `kind: integration` của Tester, không sửa code). Cần sửa repo khác thì hỏi Master.
+
+## 10. Tin nhắn của Đại ca qua Telegram
+
+Đại ca có thể nhắn thẳng vào phiên của bạn qua bot Telegram (`workflow/telegram.js`); lời nhắn mở đầu bằng `Lời nhắn từ Đại ca (Telegram):`. Câu trả lời cuối của bạn được gửi nguyên về Telegram, nên trả lời ngắn, đủ ý, không dán log dài.
+- Hỏi thông tin, hỏi tiến độ: trả lời ngay từ file và git, không đoán.
+- Yêu cầu nằm trong vai và việc đang giao cho bạn: làm như được giao, vẫn đổi `to:` đúng bảng các bước.
+- Yêu cầu đổi phạm vi, `SPEC.md`, việc chưa giao cho bạn, hay ngoài vai (kể cả push): không tự làm; trả lời rằng việc đó phải qua Master, và (Coder, Reviewer, Tester) ghi câu hỏi cho Master nếu cần quyết.

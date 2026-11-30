@@ -1,5 +1,5 @@
 #!/usr/bin/env sh
-# Gửi một tin Telegram cho chủ dự án. Chỉ gửi đi, không nhận lệnh.
+# Gửi một tin Telegram cho chủ dự án. Chỉ gửi đi; chiều nhận (Đại ca chat với agent) là workflow/telegram.js.
 # Dùng:   sh workflow/notify.sh "[F-001] Cần bạn trả lời 2 câu hỏi"
 # Cấu hình trong workflow/.env (ưu tiên; workflow/.gitignore đã bỏ qua file này), hoặc .env ở gốc dự án:
 #   TELEGRAM_BOT_TOKEN=...
@@ -11,7 +11,8 @@
 msg="$1"
 [ -n "$msg" ] || { echo "Cách dùng: sh workflow/notify.sh \"nội dung\""; exit 1; }
 
-root=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
+# Gốc là thư mục chứa workflow/ (đúng cả với nhà chung không phải repo git, và khi gọi từ thư mục khác).
+root=$(cd "$(dirname "$0")/.." 2>/dev/null && pwd) || root=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
 env_file="$root/workflow/.env"
 [ -f "$env_file" ] || env_file="$root/.env"
 if [ ! -f "$env_file" ]; then

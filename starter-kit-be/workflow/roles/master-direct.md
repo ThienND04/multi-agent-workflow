@@ -2,6 +2,8 @@
 
 Đọc sau `master.md` (lõi) khi chọn làn trực tiếp: bug hay sửa nhỏ, 1–3 file, không cần quyết định hành vi mới. Báo cáo, giao hàng và push theo `master-delivery.md`.
 
+**Nhà chung nhiều repo:** không sửa ở repo gốc, làm trong worktree riêng (`master-home.md` mục 5), các bước còn lại như dưới.
+
 Bạn làm như một phiên code thường, ở thư mục gốc:
 - **trước khi sửa:** làm rõ, đưa Đại ca ít nhất 2 phương án, chờ chọn (mục "Trước khi viết SPEC hay code" ở `master.md` mục 3);
 - `git switch -c <MR_PREFIX><mã-Jira-hoặc-tên-ngắn> <nhánh làm việc>`. **Không bao giờ commit lên `<nhánh chính>` hay `<nhánh làm việc>`**;

@@ -58,6 +58,7 @@ Gọi `<wt>` là đường dẫn **tuyệt đối** của worktree review (`<th�
 1. Tạo worktree riêng từ nhánh của việc (dòng `branch:`), chỉ để đọc:
    ```bash
    git -C <gốc> worktree add --detach <wt> <nhánh>
+   # nhà chung nhiều repo: <gốc> là <nhà>/<repo> của việc, base là nhánh chính của repo trong repos.conf (AGENTS.md mục 9)
    ```
    Đã có từ lần trước thì `git -C <wt> checkout --detach <nhánh>` để lấy bản mới nhất. Master xoá worktree này khi báo cáo.
 2. Kết quả, file lỗi, `status`, `to` **luôn ghi ở thư mục gốc** (`<gốc>/workflow/F-NNN-…/`), không ghi vào bản `workflow/` trong worktree (bản cũ, không ai đọc).

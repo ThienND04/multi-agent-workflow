@@ -26,8 +26,12 @@ for (let i = 0; i < argv.length; i++) {
 }
 
 let ROOT;
-try { ROOT = cp.execSync('git rev-parse --show-toplevel', { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim(); }
-catch { ROOT = process.cwd(); }
+// Nhà chung nhiều repo (workflow/repos.conf cạnh file này): gốc là thư mục cha của workflow/, không cần git.
+if (fs.existsSync(path.join(__dirname, 'repos.conf')) && path.basename(__dirname) === 'workflow') ROOT = path.resolve(__dirname, '..');
+else {
+  try { ROOT = cp.execSync('git rev-parse --show-toplevel', { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim(); }
+  catch { ROOT = process.cwd(); }
+}
 let W = path.join(ROOT, 'workflow');
 let RUNDIR = path.join(W, '.run');
 
@@ -86,6 +90,10 @@ function demoSetup() {
       'tester-01 tester subagent tester', 'tester-02 tester window agy -i', 'tester-03 tester manual Antigravity'].join('\n') + '\n');
     const t = Math.floor(Date.now() / 1000);
     put('.run/watch.beat', (step === 3 ? t - 900 : t) + ' 30 1\n');
+    // Nhà chung nhiều repo: hai luồng việc trên ba repo, để thấy bộ lọc "Xem" ở đầu trang
+    put('repos.conf', 'api develop mr feature/\nweb develop mr feature/\nworker main merge fix/\n');
+    put('streams/auth.conf', 'api feat/otp\nweb feat/otp\n');
+    put('streams/push.conf', 'api\nworker\n');
     // F-100: đã xong (chỉ còn trên bảng trắng)
     put('F-100-dang-nhap/SPEC.md', doc({ id: 'F-100', title: 'Trang đăng nhập mới', lane: 'full', status: 'done', to: 'none', master: 'master-01' }));
     put('F-099-slug/SPEC.md', doc({ id: 'F-099', title: 'Slug cho media', lane: 'quick', status: 'delivered', to: 'none', master: 'master-02' }, '## Việc treo\n- chờ feat/media-slug: cập nhật tài liệu API\n'));
@@ -93,7 +101,7 @@ function demoSetup() {
     put('.run/tester-03.hist', '2026-11-21T07:40 2026-11-21T08:05 F-100 T-02 verified\n');
     // F-101: đang làm; coder-01 Master gọi, coder-02 có việc chờ, coder-03 (auto) đang chạy, tester-01 có việc kiểm
     const f1 = 'F-101-otp';
-    put(f1 + '/SPEC.md', doc({ id: 'F-101', title: 'Đăng nhập bằng mã OTP', lane: 'full', status: 'in_dev', to: 'none', master: 'master-01' }));
+    put(f1 + '/SPEC.md', doc({ id: 'F-101', title: 'Đăng nhập bằng mã OTP', lane: 'full', status: 'in_dev', to: 'none', master: 'master-01', stream: 'auth', repos: '[api, web]' }));
     task(f1, 'T-01', 'Gửi mã OTP', 'in_progress', 'coder-01', 'coder-01', 'tester-01');
     task(f1, 'T-02', 'Màn hình nhập mã', 'ready', 'coder-02', 'coder-02', 'tester-01');
     task(f1, 'T-03', 'Giới hạn số lần thử', 'ready', 'coder-03', 'coder-03', 'tester-01');
@@ -112,7 +120,7 @@ function demoSetup() {
     put('.run/master-01.now', 'Đang làm rõ: F-103 xuất báo cáo CSV\n');
     // F-104: coder-02 đang hỏi Master, tester-01 đang kiểm (Master gọi), coder-04 có lỗi phải sửa, coder-09 chưa khai báo
     const f4 = 'F-104-push';
-    put(f4 + '/SPEC.md', doc({ id: 'F-104', title: 'Thông báo đẩy', lane: 'full', status: 'in_dev', to: 'none', master: 'master-02' }));
+    put(f4 + '/SPEC.md', doc({ id: 'F-104', title: 'Thông báo đẩy', lane: 'full', status: 'in_dev', to: 'none', master: 'master-02', stream: 'push', repos: '[api, worker]' }));
     task(f4, 'T-01', 'Đăng ký thiết bị', 'ready', 'coder-09', 'coder-09', 'tester-02');
     task(f4, 'T-02', 'Gửi thông báo', 'in_test', 'tester-01', 'coder-02', 'tester-01');
     task(f4, 'T-03', 'Mẫu nội dung', 'reopened', 'coder-04', 'coder-04', 'tester-02');
@@ -163,6 +171,7 @@ function readFeatures() {
     const add = (rel, m, kind, text) => items.push({
       path: dir + '/' + rel, file: rel, kind, id: m.id || rel, title: m.title || '', status: m.status || '',
       to: m.to || 'none', assignee: m.assignee || '', reviewer: m.reviewer || '', tester: m.tester || '', from: m.from || '',
+      repo: listOf(m.repo).join(', '),
       // Chỉ kèm nội dung khi file đang chờ chủ dự án
       sections: m.to !== 'owner' ? [] : kind === 'spec' ? sections(text, /cách thử|báo cáo/i) : [{ title: 'Nội dung', text: bodyOf(text) }],
     });
@@ -172,8 +181,28 @@ function readFeatures() {
       if (!isDir(sd)) continue;
       for (const n of fs.readdirSync(sd).filter(n => n.endsWith('.md')).sort()) { const t = read(path.join(sd, n)); add(sub + '/' + n, frontmatter(t), sub, t); }
     }
-    return { dir, id: s.id || dir.split('-').slice(0, 2).join('-'), title: s.title || dir, status: s.status || '', to: s.to || 'none', master: s.master || '', lane: s.lane || '', items };
+    // Nhà chung: luồng việc và các repo của tính năng (repos: trong SPEC, thêm repo của từng việc nếu SPEC thiếu)
+    const repos = [...new Set([...listOf(s.repos), ...items.flatMap(it => listOf(it.repo))])];
+    return { dir, id: s.id || dir.split('-').slice(0, 2).join('-'), title: s.title || dir, status: s.status || '', to: s.to || 'none', master: s.master || '', lane: s.lane || '', stream: s.stream || '', repos, items };
   });
+}
+
+// listOf: "[a, b]" hay "a b" thành mảng tên
+function listOf(v) { return String(v || '').replace(/[[\]"']/g, '').split(/[\s,]+/).filter(Boolean); }
+
+// Nhà chung: repo trong repos.conf và các luồng trong streams/ (null nếu là chế độ một repo)
+function readHome() {
+  const conf = read(path.join(W, 'repos.conf'));
+  if (!conf) return null;
+  const repos = conf.split(/\r?\n/).map(l => l.trim()).filter(l => l && !l.startsWith('#'))
+    .map(l => { const p = l.split(/\s+/); return { name: p[0], base: p[1] || '', delivery: p[2] || '', prefix: p[3] || '' }; });
+  const sd = path.join(W, 'streams');
+  const streams = isDir(sd) ? fs.readdirSync(sd).filter(n => n.endsWith('.conf')).sort().map(n => ({
+    name: n.slice(0, -5),
+    repos: read(path.join(sd, n)).split(/\r?\n/).map(l => l.trim()).filter(l => l && !l.startsWith('#'))
+      .map(l => { const p = l.split(/\s+/); return { repo: p[0], branch: p[1] || '' }; }),
+  })) : [];
+  return { repos, streams };
 }
 
 // Master ghi .run/<ID>.now một dòng: đang làm gì, hoặc "Chờ bạn: …". Rỗng là phiên rảnh hay đã xong.
@@ -281,7 +310,7 @@ function state() {
   }
   return {
     project: DEMO ? 'XEM THỬ (dữ liệu giả)' : path.basename(ROOT), now: new Date().toISOString(),
-    hasWorkflow: isDir(W), agents, features, owner, unknown: [...unknown], masters, watch: readWatch(),
+    hasWorkflow: isDir(W), agents, features, owner, unknown: [...unknown], masters, watch: readWatch(), home: readHome(),
     // Do watch.sh ghi mỗi lần quét (việc không ai cầm, status/to lệch, thiếu Nguồn:, chờ quá lâu)
     anomalies: read(path.join(W, '.run', 'lint.txt')).split(/\r?\n/).filter(Boolean).map(s => s.replace(/`/g, '')),
   };
@@ -643,6 +672,9 @@ td:last-child{white-space:nowrap}
 .rowAct{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:6px}
 .msgStatus{font-size:13px;margin:6px 0 0;font-weight:600}
 .msgStatus.err{color:var(--bad)}.msgStatus.ok{color:var(--run)}
+.scopeSel{display:flex;align-items:center;gap:6px;font-size:13px;margin-top:6px}
+.scopeSel select{font:inherit;padding:2px 4px}
+.repoTag{display:inline-block;margin-left:6px;padding:0 5px;border:1px solid currentColor;border-radius:3px;font-size:11px;opacity:.8}
 @media (max-width:600px){
  #detail{left:8px;right:8px;bottom:8px;width:auto;max-height:45vh}
  .banner{font-size:16px}.banner.owner{font-size:17px}.banner .small{font-size:13px}
@@ -650,7 +682,8 @@ td:last-child{white-space:nowrap}
 </style></head>
 <body><main>
 <header class="pix"><h1 id="proj">VĂN PHÒNG AGENT</h1>
-<div class="badges"><span class="badge" id="bFeat"></span><span class="badge" id="bRun"></span><span class="badge" id="bNeed"></span><span class="badge" id="bWatch"></span><span class="badge" id="bConn">…</span></div></header>
+<div class="badges"><span class="badge" id="bFeat"></span><span class="badge" id="bRun"></span><span class="badge" id="bNeed"></span><span class="badge" id="bWatch"></span><span class="badge" id="bConn">…</span></div>
+<label class="scopeSel" id="scopeBox" hidden>Xem<select id="fScope" aria-label="Lọc theo luồng việc hoặc repo"></select></label></header>
 <section class="pix banner" id="banner" hidden></section>
 <section class="pix need" id="needBox"><h2>Cần bạn</h2><div id="need"></div></section>
 <section class="pix scene" aria-label="Văn phòng: mỗi tính năng một dãy bàn">
@@ -1179,7 +1212,9 @@ function build(){
  // Master có .now mà không cầm tính năng nào đang mở vẫn là đang làm việc: ngồi ở một khối gọn riêng, không đứng ở cây nước.
  // Chỉ ghi "Làm trực tiếp" khi dòng .now nói vậy (làn trực tiếp: Master tự sửa 1-3 file, không có file trong workflow/).
  // Còn lại là "Phiên chat": chờ xác nhận làn, watch.sh dừng, tính năng đã giao chờ MR… không phải đang sửa việc nhỏ
- S.agents.filter(a=>a.role==='master'&&a.now&&!members.has(a.id)).forEach(a=>blocks.push({
+ // Đang lọc theo luồng hay repo: Master cầm tính năng bị ẩn không phải "rảnh", nên không dựng khối phiên chat cho họ
+ const hiddenBusy=new Set((S._all||[]).filter(f=>!S.features.includes(f)&&f.status!=='done'&&f.status!=='delivered').flatMap(f=>f.members||[]));
+ S.agents.filter(a=>a.role==='master'&&a.now&&!members.has(a.id)&&!hiddenBusy.has(a.id)).forEach(a=>blocks.push({
   f:{dir:'',id:'',title:'',items:[],direct:true},color:DIRECT_COLOR,master:a.id,others:[],rows:1,h:HEAD+ROW_H+6,
   title:(/làn trực tiếp/i.test(a.now)?'Làm trực tiếp':'Phiên chat')+' · '+a.id,status:directNow(a.now),warn:a.nowWait,compact:true}));
  const busy=new Set(blocks.flatMap(b=>[b.master,...b.others]));
@@ -2463,12 +2498,41 @@ function renderFiles(){
  S.features.forEach(f=>{const d=el('details');const k='feat:'+f.dir;
   d.open=OPEN.get(k)===true; // giữ nguyên khung bạn đang mở
   d.addEventListener('toggle',()=>OPEN.set(k,d.open));
-  const sm=el('summary');const sq=el('span','sq');sq.style.background=FEAT_COLOR.get(f.dir);sm.append(sq,f.id+' · '+f.title+' · '+stOf(f)+' ('+f.items.length+' file)');d.append(sm);
-  const t=el('table');f.items.forEach(it=>{const tr=el('tr');const td=el('td');td.append(el('code',null,it.file));tr.append(td,el('td',null,it.title),el('td',null,stOf(it)),el('td',null,'→ '+(it.to==='owner'?'bạn':it.to==='none'?'không ai':it.to)));t.append(tr)});d.append(t);files.append(d)});
+  const sm=el('summary');const sq=el('span','sq');sq.style.background=FEAT_COLOR.get(f.dir);sm.append(sq,f.id+' · '+f.title+' · '+stOf(f)+' ('+f.items.length+' file)'+homeNote(f));d.append(sm);
+  const t=el('table');f.items.forEach(it=>{const tr=el('tr');const td=el('td');td.append(el('code',null,it.file));if(it.repo)td.append(el('span','repoTag',it.repo));tr.append(td,el('td',null,it.title),el('td',null,stOf(it)),el('td',null,'→ '+(it.to==='owner'?'bạn':it.to==='none'?'không ai':it.to)));t.append(tr)});d.append(t);files.append(d)});
  if(!S.features.length)files.append(el('p','muted','Chưa có.'));
 }
+// ---------- Nhà chung nhiều repo: lọc văn phòng theo luồng việc hoặc repo ----------
+// Giá trị bộ lọc: '' (tất cả), 's:<luồng>', 'r:<repo>'. Nhớ trong trình duyệt (chỉ là tiện ích, mất cũng không sao).
+// ?scope=s:<luồng> hay ?scope=r:<repo> trên URL (đánh dấu trang cho từng luồng) thắng giá trị đã nhớ.
+let SCOPE=(()=>{const q=new URLSearchParams(location.search).get('scope');if(q!=null)return q;try{return localStorage.getItem('monitor.scope')||''}catch{return ''}})();
+const homeNote=f=>(f.stream?' · luồng '+f.stream:'')+(f.repos&&f.repos.length?' · repo '+f.repos.join(', '):'');
+function scopeOk(f){
+ if(!SCOPE)return true;
+ if(SCOPE.startsWith('s:'))return f.stream===SCOPE.slice(2);
+ return (f.repos||[]).includes(SCOPE.slice(2));
+}
+function renderScope(){
+ const box=$('#scopeBox'),sel=$('#fScope'),h=S.home;
+ box.hidden=!h;
+ if(!h){SCOPE='';return}
+ const opts=[['','Tất cả tính năng']].concat((h.streams||[]).map(s=>['s:'+s.name,'Luồng '+s.name+' ('+s.repos.map(r=>r.repo).join(', ')+')']),(h.repos||[]).map(r=>['r:'+r.name,'Repo '+r.name+' ('+r.base+', '+r.delivery+')']));
+ if(!opts.some(o=>o[0]===SCOPE))SCOPE='';
+ const k=JSON.stringify(opts);
+ if(sel.dataset.k!==k){sel.dataset.k=k;sel.replaceChildren(...opts.map(([v,t])=>{const o=el('option',null,t);o.value=v;return o}))}
+ sel.value=SCOPE;
+}
+function applyScope(){
+ if(!S._all)S._all=S.features;
+ S.features=S._all.filter(scopeOk);
+}
+document.addEventListener('change',e=>{
+ if(e.target&&e.target.id==='fScope'){SCOPE=e.target.value;try{localStorage.setItem('monitor.scope',SCOPE)}catch{}KEY_FILES='';KEY_NEED='';render()}
+});
 function render(){
- $('#proj').textContent='VĂN PHÒNG AGENT · '+S.project;
+ renderScope();
+ applyScope();
+ $('#proj').textContent='VĂN PHÒNG AGENT · '+S.project+(SCOPE?' · '+$('#fScope').selectedOptions[0].textContent:'');
  paintFeatures();
  renderBadges();
  banner();
@@ -2634,7 +2698,7 @@ function buildSessionBox(a){
  if(sess&&Array.isArray(sess.history)&&sess.history.length){
   const sel=el('select');
   sess.history.forEach(h=>{
-   const opt=el('option',null,h.sessionId.slice(0,8)+'… ('+(h.turnCount||0)+' lượt'+(h.lastTask?', '+h.lastTask:'')+')');
+   const opt=el('option',null,h.sessionId.slice(0,8)+'… ('+(h.repo?'repo '+h.repo+', ':'')+(h.turnCount||0)+' lượt'+(h.lastTask?', '+h.lastTask:'')+')');
    opt.value=h.sessionId;if(sess.sessionId===h.sessionId)opt.selected=true;sel.append(opt);
   });
   const bUse=el('button','btn','Dùng phiên này');bUse.type='button';bUse.disabled=a.running;

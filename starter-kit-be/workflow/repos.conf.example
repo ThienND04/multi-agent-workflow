@@ -1,0 +1,15 @@
+# Mẫu workflow/repos.conf cho NHÀ CHUNG nhiều repo (README.md của kit, mục "Nhà chung nhiều repo").
+# Có file workflow/repos.conf (không phải file .example này) là chế độ nhà chung: gốc là thư mục chứa workflow/,
+# không cần là repo git; code nằm ở các repo con. `sh install-kit.sh <thư mục cha> --home` tự tạo file này.
+#
+# Đại ca điền; agent chỉ đọc. Mỗi dòng một repo, các cột cách nhau bằng khoảng trắng:
+#   tên            thư mục con của nhà chung (cũng là tên dùng ở UNIT_REPO, `repo:` trong việc, streams/)
+#   nhánh chính    đích của MR, thước đo phạm vi và review (thay BASE_BRANCH của project.conf)
+#   giao hàng      merge (Master gộp ở máy, Đại ca tự push) | mr (Đại ca push nhánh tích hợp rồi mở MR)
+#   tiền tố nhánh  nhánh tích hợp <tiền tố><tên-ngắn>, nhánh việc <tiền tố><tên-ngắn>-tNN
+# Nhánh làm việc (nhánh Đại ca đang code, thay WORK_BRANCH) khai theo luồng việc ở workflow/streams/<luồng>.conf.
+# Thêm repo thì chạy lại: sh workflow/hooks/install.sh (cài hook chặn push vào repo mới).
+#
+# tên                   nhánh chính   giao hàng   tiền tố nhánh
+# api-service           develop       mr          feature/
+# import-worker         develop       mr          feature/

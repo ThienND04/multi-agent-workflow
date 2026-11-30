@@ -14,6 +14,8 @@ mode: sequential       # sequential | parallel (master-sequential.md); không gh
 status: draft          # draft | review | in_dev | acceptance | done
 to: owner
 master: master-01
+stream: import         # chỉ ở nhà chung nhiều repo: luồng việc (workflow/streams/<luồng>.conf)
+repos: [api, worker]   # chỉ ở nhà chung: các repo tính năng chạm (master-home.md mục 3)
 ---
 ```
 
@@ -28,6 +30,7 @@ to: coder-01
 assignee: coder-01     # người làm việc này
 reviewer: reviewer-01  # tuỳ chọn: người đọc code việc này. Không có dòng này thì bỏ qua in_review, Tester tự đọc diff
 tester: tester-01      # người kiểm tra việc này (làn nhanh: chính bạn)
+repo: api              # chỉ ở nhà chung: đúng một repo (việc kiểm ghép nối kind: integration được [a, b])
 branch:
 depends_on: []
 blocked_by: []         # câu hỏi hoặc việc đang chờ, ví dụ [D-02] hoặc [T-01]
