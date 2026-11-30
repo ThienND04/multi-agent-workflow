@@ -1,0 +1,46 @@
+# Master: báo cáo, giao hàng, push
+
+Đọc sau `master.md` (lõi) khi tới bước 11–12 (làn nhanh, làn đủ) hoặc khi xong việc ở làn trực tiếp.
+
+## Báo cáo
+
+Bước 11, và cuối làn trực tiếp. Ở `mode: parallel`, trước khi viết: dừng mọi tác vụ nền, chạy `sh workflow/run.sh teardown <worktree tích hợp> <unit>` (unit có tài nguyên: DB tạm, container; cảnh báo nếu `SLOT_PORT` còn bận), rồi `git worktree remove` mọi worktree của tính năng (Coder, Reviewer, Tester, tích hợp; giữ nhánh), để Đại ca `git switch` được nhánh tích hợp ở thư mục gốc. (Ở `mode: sequential`, `<worktree tích hợp>` đã được `teardown` và gỡ ngay cuối bước 10c; chỉ giữ worktree của việc hiện tại tới khi Đại ca nói "đạt".) Mục "Báo cáo" trong `SPEC.md` (hoặc báo cáo rút gọn của việc ở `sequential`) **bắt buộc đủ**, rồi dán nguyên mục đó vào phiên chat:
+```
+## Báo cáo
+- Nhánh: <nhánh tích hợp>, từ <nhánh làm việc>, <n> commit: <ref> <title>; …
+- File đã đổi, toàn nhánh so với <nhánh chính> (git diff --stat <nhánh chính>...<nhánh>):
+  <dán kết quả, ví dụ: src/orders/service.ts | 12 +++---->
+- Riêng phần agent làm: git diff --stat <nhánh làm việc>...<nhánh>   (bằng `<nhánh chính>` khi không có WORK_BRANCH thì bỏ dòng này)
+- Xem diff:  git diff <nhánh chính>...<nhánh>   (từng việc: git show <commit>)
+- Chạy test: sh workflow/run.sh test <thư mục gốc> <unit>   (mỗi unit một lệnh)
+- Thử tay (slot 0, ở thư mục gốc, từng lệnh riêng; <cổng>: số thật từ sh workflow/run.sh doctor <thư mục gốc> <unit>):
+             git switch <nhánh>
+             sh workflow/run.sh slot <thư mục gốc> <unit> 0
+             sh workflow/run.sh setup <thư mục gốc> <unit>
+             sh workflow/run.sh migrate <thư mục gốc> <unit>   (nếu unit có migrate; thêm seed nếu có)
+             web-service, web-frontend: sh workflow/run.sh serve <thư mục gốc> <unit>   (terminal riêng, Ctrl+C để dừng; thoát mã 2 nếu cổng bận)
+               web-service:  từng lệnh curl http://localhost:<cổng>/… theo "Cách thử" (nhiều query param thì dùng `-G -d` sau URL, ví dụ `curl http://localhost:<cổng>/items -G -d "page=1" -d "limit=20"`), kèm mong đợi (status, body)
+               web-frontend: mở http://localhost:<cổng>, làm theo "Cách thử", thấy gì là đạt
+             cli, worker: sh workflow/run.sh smoke <thư mục gốc> <unit> (hoặc serve ở nền đối với worker dài hạn theo DECISIONS.md mục 3), kèm kết quả mong đợi
+             sh workflow/run.sh teardown <thư mục gốc> <unit>   (sau khi dừng server, nếu unit có tài nguyên/slot)
+             git switch <nhánh làm việc>
+- Đã kiểm:   mỗi tiêu chí → test nào, request hay thao tác nào, ảnh nào trong shots/
+- Review (mr7-review + lens của unit): <kết luận>, <điểm>
+- Lỗi đã sửa, câu hỏi đã chốt, điều cần biết (ví dụ Tester cùng model với Coder)
+- Lưu ý (rủi ro, giả định): <điều Đại ca cần cân nhắc: giả định đã dùng, chỗ chưa kiểm được, migration hay dữ liệu bị ảnh hưởng>
+```
+
+## Giao hàng
+
+Khi chủ dự án nói "đạt", theo `DELIVERY` trong `project.conf`. Trước tiên, ở thư mục gốc: chủ dự án còn ở nhánh tích hợp thì `git switch <nhánh làm việc>`. `<nhánh làm việc>` có commit mới kể từ khi dựng nhánh tích hợp (Đại ca tự commit trong lúc chờ) thì `git rebase <nhánh làm việc> <nhánh tích hợp>`, chạy lại test (`sh workflow/run.sh test <thư mục gốc> <unit>`), rồi `git switch <nhánh làm việc>`; xung đột hay test đỏ thì `git rebase --abort`, báo chủ dự án, không tự sửa.
+- **`DELIVERY=merge`** (gộp ở máy): tạo khoá `workflow/.merging` (đã có thì chờ: Master khác đang gộp); `git merge --ff-only <nhánh tích hợp>` vào `<nhánh làm việc>` (lịch sử thẳng, mỗi việc một commit, **không bao giờ `--no-ff`, không tạo commit "Merge branch …"**; không ff được thì quay lại bước `rebase` ở trên; việc này **thêm commit vào nhánh của Đại ca**, nên có WORK_BRANCH mà Đại ca muốn tự commit thì dùng `mr`); xoá khoá. Push `<nhánh làm việc>` theo mục "Push".
+- **`DELIVERY=mr`** (team không cho commit thẳng lên nhánh chính, hoặc Đại ca muốn tự xem xét rồi tự gộp): **không gộp gì vào `<nhánh chính>` hay `<nhánh làm việc>`**. `<nhánh tích hợp>` đã mang đúng tên `<MR_PREFIX><tên-ngắn>` nên **không tạo thêm hay đổi tên nhánh**; push nhánh đó theo mục "Push" để chủ dự án mở MR/PR.
+- **Dọn dấu vết** (sau khi giao hàng xong): `git worktree remove` mọi worktree của tính năng trước, rồi xoá các nhánh việc `<nhánh tích hợp>-tNN` (`git branch -D`: đã được squash thành commit khác nên `-d` không nhận). `DELIVERY=merge`: xoá luôn `<nhánh tích hợp>` (sau ff-only nó trỏ cùng commit với `<nhánh làm việc>`, `-d` được). `DELIVERY=mr`: **giữ** `<nhánh tích hợp>` vì đó là nhánh MR đã push. Cuối cùng chạy `git -C <thư mục gốc> branch --list` và `git -C <thư mục gốc> worktree list` để chắc không sót nhánh `-tNN` hay worktree nào, rồi báo Đại ca kết quả.
+- `WORKFLOW_IN_GIT=yes`: commit các file trong `workflow/` của tính năng lên `<nhánh làm việc>` (`DELIVERY=mr`: lên nhánh `<MR_PREFIX><tên-ngắn>`). `no`: không commit file nào trong `workflow/` (chỉ có trên máy chủ dự án).
+
+## Push
+
+Sau giao hàng, hoặc khi chủ dự án yêu cầu: chỉ khi **chủ dự án cho phép đúng lần push đó trong phiên chat** (`AGENTS.md` mục 6).
+- Hỏi một câu nêu rõ nhánh, remote, số commit: *"Đại ca, push `feat/x` (2 commit) lên `origin`?"*. Chưa trả lời hay trả lời không rõ thì không push; báo lệnh để chủ dự án tự chạy: `git push -u origin <nhánh>`.
+- Được đồng ý: `git push -u origin <nhánh>`, báo kết quả.
+- Không `--force`, `--no-verify`; `DELIVERY=mr` thì không bao giờ push `<nhánh chính>` (hook `pre-push` cũng chặn), cũng không push `<nhánh làm việc>` của Đại ca. Bị từ chối (nhánh xa đã đổi, hook chặn) thì dừng và báo, không tự gộp, ép hay tìm cách khác.

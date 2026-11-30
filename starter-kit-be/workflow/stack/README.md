@@ -113,7 +113,7 @@ Không chép lại OWNER-RULES hay `DECISIONS.md`: chỉ tham chiếu. Coder, Te
 
 Kit hiện có sẵn mẫu cho **Node.js (Express, npm hoặc pnpm), NestJS (pnpm + MongoDB hoặc PostgreSQL + Prisma), Go**. Stack khác: Master tự khảo sát và viết file unit theo cùng định dạng (mục 1, 2, giữ bất biến mục 4), kit chưa có mẫu.
 
-Thứ tự nguồn sự thật (chi tiết ở `workflow/roles/master.md`): tài liệu dự án (AGENTS.md, CONTRIBUTING, README) → CI → runner sẵn có (Makefile, justfile, Taskfile, scripts trong manifest) → manifest và lockfile (bảng dưới) → file phiên bản (`.nvmrc`, `.node-version`, `go.mod`…) → `.devcontainer`, compose. Lệnh đã có trong CI hay runner thì dùng lại lệnh đó, bảng này chỉ để đoán khi chưa có.
+Thứ tự nguồn sự thật (chi tiết ở `workflow/roles/master-first-run.md`): tài liệu dự án (AGENTS.md, CONTRIBUTING, README) → CI → runner sẵn có (Makefile, justfile, Taskfile, scripts trong manifest) → manifest và lockfile (bảng dưới) → file phiên bản (`.nvmrc`, `.node-version`, `go.mod`…) → `.devcontainer`, compose. Lệnh đã có trong CI hay runner thì dùng lại lệnh đó, bảng này chỉ để đoán khi chưa có.
 
 | File nhận diện | Hệ sinh thái, trình gói | Mẫu gần nhất | Ghi chú |
 |---|---|---|---|

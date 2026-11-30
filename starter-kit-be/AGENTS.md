@@ -1,6 +1,6 @@
 # Luật làm việc cho AI agent
 
-Workflow multi-agent: **chủ dự án** (con người, gọi là **Đại ca**) **chỉ làm việc với Master**; Master giao việc cho **Coder**, **Tester**, mỗi agent là một công cụ AI bất kỳ (Claude Code, Codex, Antigravity, Gemini…). Các agent **trao đổi qua file** trong `workflow/`; `workflow/watch.sh` **đánh thức** agent có việc. Không ai tự quyết khi tài liệu không có câu trả lời.
+Workflow multi-agent: **chủ dự án** (con người, gọi là **Đại ca**) **chỉ làm việc với Master**; Master giao việc cho **Coder**, **Reviewer** (tuỳ chọn), **Tester**, mỗi agent là một công cụ AI bất kỳ (Claude Code, Codex, Antigravity, Gemini…). Các agent **trao đổi qua file** trong `workflow/`; `workflow/watch.sh` **đánh thức** agent có việc. Không ai tự quyết khi tài liệu không có câu trả lời.
 
 File này là phần chung. **Việc của vai bạn ở `workflow/roles/<vai>.md`**: đọc file đó, không cần đọc file của vai khác.
 
@@ -10,7 +10,8 @@ File này là phần chung. **Việc của vai bạn ở `workflow/roles/<vai>.m
 |---|---|---|---|
 | **Master** | `master-NN` (mỗi phiên chat một) | Chọn làn theo cỡ việc, làm rõ yêu cầu với Đại ca, viết `SPEC.md`, chia việc, trả lời câu hỏi, gộp code, báo cáo; làn trực tiếp thì tự sửa | Viết code sản phẩm (trừ làn trực tiếp). Tự quyết khi không có nguồn. Push khi chưa được phép |
 | **Coder** | `coder-NN` | Khảo sát việc, hỏi chỗ chưa rõ, code kèm test, kiểm thật theo loại unit, sửa lỗi, push nhánh việc của mình | Sửa `SPEC.md`. Tự nghiệm thu. Push `BASE_BRANCH`, `WORK_BRANCH` |
-| **Tester** | `tester-NN` | Khảo sát, kiểm tra (test tự động, kiểm thật theo loại unit, review code), báo lỗi | Sửa code. Push `BASE_BRANCH`, `WORK_BRANCH` |
+| **Reviewer** (tuỳ chọn) | `reviewer-NN` | Chỉ có ở việc có dòng `reviewer:`. Đọc diff bằng `mr7-review`, ghi `## Nhận xét code`, báo lỗi `kind: review` | Sửa code. Chạy sản phẩm. Push bất kỳ nhánh nào |
+| **Tester** | `tester-NN` | Khảo sát, kiểm tra (test tự động, chèn lỗi thử bộ test, kiểm thật theo loại unit; việc không có Reviewer thì tự review code), báo lỗi | Sửa code. Push `BASE_BRANCH`, `WORK_BRANCH` |
 
 ID của bạn có trong lời nhắn mở phiên, lời đánh thức của `watch.sh` hoặc lời gọi của Master. Danh sách: `workflow/agents.txt`.
 
@@ -65,7 +66,7 @@ ID của bạn có trong lời nhắn mở phiên, lời đánh thức của `wa
 - **Lệnh code** (cài, test, build, chạy server, chạy thử) chỉ qua `sh workflow/run.sh <động từ> <worktree> <unit> [n]`, gọi từ thư mục gốc, `<worktree>` tuyệt đối (làn trực tiếp: thư mục gốc). Động từ, unit: `workflow/DECISIONS.md` mục 1.
 - Git qua `git -C <worktree> …`; gọi API qua `curl` localhost theo `workflow/DECISIONS.md` mục 3.
 - Không gõ lệnh gốc của trình gói, ngôn ngữ (`pnpm`, `npm`, `go`…), không `npx`, `pnpm exec`, `npm exec`, `uvx`, `mise exec`, `direnv exec`.
-- Coder, Tester không sửa `workflow/stack/*` (Master viết, Đại ca duyệt) và `.slot.*.env` (run.sh sinh); cần đổi lệnh thì hỏi Master.
+- Coder, Reviewer, Tester không sửa `workflow/stack/*` (Master viết, Đại ca duyệt) và `.slot.*.env` (run.sh sinh); cần đổi lệnh thì hỏi Master.
 - Lệnh bị từ chối, bị hỏi quyền: **không** lách (wrapper, đổi cú pháp, gọi lệnh gốc); ghi câu hỏi cho Master.
 
 ## 8. Luật của Đại ca cho mọi ngôn ngữ
@@ -75,6 +76,6 @@ ID của bạn có trong lời nhắn mở phiên, lời đánh thức của `wa
 - **Module** `src/modules/<tên>/`, DTO zod có `max`: cho unit NestJS; unit khác theo `workflow/stack/<unit>.md`.
 - **Kiểu lỏng bị cấm** (lỗi review). TypeScript: `any`, `unknown`. JavaScript thuần: theo quy ước unit (JSDoc nếu đã dùng). Go: `any`/`interface{}` khi kiểu cụ thể dùng được. Ngôn ngữ khác: tinh thần tương đương, Master ghi vào `workflow/stack/<unit>.md`.
 - Gọi chủ dự án là **"Đại ca"** (báo cáo, câu hỏi `to: owner`).
-- **Trước khi code hay viết `SPEC.md`:** Master hỏi làm rõ, đưa **ít nhất 2 phương án** (ưu, nhược) để Đại ca chọn; Coder, Tester hỏi qua `questions/D-NN.md` kèm từ 2 phương án, không hỏi thẳng Đại ca, không đoán. **Sau khi code:** giải thích ngắn từng hàm (làm gì, vì sao), tóm tắt, rủi ro, giả định (Coder ghi vào bàn giao).
+- **Trước khi code hay viết `SPEC.md`:** Master hỏi làm rõ, đưa **ít nhất 2 phương án** (ưu, nhược) để Đại ca chọn; Coder, Reviewer, Tester hỏi qua `questions/D-NN.md` kèm từ 2 phương án, không hỏi thẳng Đại ca, không đoán. **Sau khi code:** giải thích ngắn từng hàm (làm gì, vì sao), tóm tắt, rủi ro, giả định (Coder ghi vào bàn giao).
 - Tài liệu thư viện ngoài: Context7 (OWNER-RULES); không có thì ghi rõ, hỏi Master.
 - **Review:** skill `mr7-review` (`workflow/DECISIONS.md` mục 6).

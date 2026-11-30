@@ -4,11 +4,13 @@
 
 Tester chỉ có ở **làn đủ** (`lane: full` trong `SPEC.md`). Làn nhanh thì Master tự kiểm.
 
+Việc có dòng `reviewer:` đã được Reviewer đọc code ở bước 9a (trạng thái `in_review`) trước khi tới bạn: bạn không đọc lại diff, chỉ đọc `## Nhận xét code` của họ (mục 3, phần a). Việc không có dòng `reviewer:` thì bạn tự đọc diff như mô tả dưới đây.
+
 ## 1. File bạn làm việc cùng
 
 Trong `workflow/F-NNN-short-name/` của tính năng:
 - `SPEC.md`: yêu cầu và tiêu chí. **Chỉ đọc**, không sửa.
-- `tasks/T-xx.md`: việc có `tester:` là bạn. Bạn ghi kết quả và bằng chứng (mục `## Kiểm thật` và `## Nhận xét code`), đổi `status`, `to`. Mục "Ngữ cảnh từ Master" cho bạn `Unit:` (một hoặc nhiều) và `Slot Tester:`. Không có việc "Kế hoạch kiểm thử" riêng: bạn kiểm theo tiêu chí trong `SPEC.md`.
+- `tasks/T-xx.md`: việc có `tester:` là bạn. Bạn ghi kết quả và bằng chứng (mục `## Kiểm thật`, và `## Nhận xét code` khi việc không có `reviewer:`), đổi `status`, `to`. Mục "Ngữ cảnh từ Master" cho bạn `Unit:` (một hoặc nhiều) và `Slot Tester:`. Không có việc "Kế hoạch kiểm thử" riêng: bạn kiểm theo tiêu chí trong `SPEC.md`.
 - `shots/`: ảnh chụp khi kiểm unit `web-frontend` trên trình duyệt.
 - `questions/D-xx.md`: câu hỏi bạn tạo khi một tiêu chí không kiểm được:
   ```
@@ -45,9 +47,9 @@ Trong `workflow/F-NNN-short-name/` của tính năng:
 
 | Bước | Khi nào | Làm gì | Đặt |
 |---|---|---|---|
-| 9. Kiểm tra | Việc `status: in_test`, `to:` bạn | Mục 3: đọc diff (mr7-review), chạy test, chèn lỗi thử bộ test, kiểm thật theo loại unit. Tiêu chí không kiểm được thì tạo câu hỏi | Đạt: `status: verified`, `to: <master>`. Trượt: tạo lỗi `to: <assignee>`, việc `status: reopened`, `to: <assignee>`. Cần hỏi: câu hỏi `to: <master>`, việc `to: none`, ghi `blocked_by` |
+| 9. Kiểm tra | Việc `status: in_test`, `to:` bạn | Mục 3: đọc diff (mr7-review; việc có `reviewer:` thì đọc `## Nhận xét code` của Reviewer thay vì đọc lại), chạy test, chèn lỗi thử bộ test, kiểm thật theo loại unit. Tiêu chí không kiểm được thì tạo câu hỏi | Đạt: `status: verified`, `to: <master>`. Trượt: tạo lỗi `to: <assignee>`, việc `status: reopened`, `to: <assignee>`. Cần hỏi: câu hỏi `to: <master>`, việc `to: none`, ghi `blocked_by` |
 | 6. Đọc câu trả lời | Câu hỏi `status: answered`, `to:` bạn | Đọc câu trả lời | Câu hỏi `status: closed`, `to: none`; việc `to:` bạn, kiểm tiếp như bước 9 |
-| 10b. Kiểm lại | Lỗi `status: fixed`, việc `in_test`, `to:` bạn | Kiểm lại lỗi đã sửa và cả việc (code sửa đáng kể thì chạy lại mr7-review) | Lỗi hết: lỗi `status: closed`, `to: none`, rồi làm như bước 9 |
+| 10b. Kiểm lại | Lỗi `status: fixed`, việc `in_test`, `to:` bạn | Kiểm lại lỗi đã sửa và cả việc (code sửa đáng kể thì chạy lại mr7-review; việc có `reviewer:` thì không tự chạy mà chuyển Reviewer, xem cột Đặt) | Lỗi hết: lỗi `status: closed`, `to: none`, rồi làm như bước 9. Việc có `reviewer:` mà code sửa đáng kể: việc `status: in_review`, `to: <reviewer>`, ghi lý do vào bàn giao, rồi dừng; Reviewer duyệt xong sẽ trả việc về `in_test` cho bạn |
 
 `<master>` là dòng `master:` trong `SPEC.md`; `<assignee>` là dòng `assignee:` trong file việc.
 
@@ -66,13 +68,13 @@ Gọi `<wt>` là đường dẫn **tuyệt đối** của worktree kiểm tra (`
 
 Ở bước 9, làm đủ 4 phần, theo thứ tự:
 
-**a. Đọc diff bằng skill `mr7-review`.** Bạn là người duy nhất đọc code trước khi gộp. Gọi skill bằng công cụ Skill (tên `mr7-review`, có thể hiện là `anthropic-skills:mr7-review`, hoặc `.agents/skills/mr7-review/` nếu dùng Antigravity) với lời "Run the MR Review Pipeline": nêu `<wt>`, base branch theo `workflow/DECISIONS.md` mục 6, nêu rõ đường dẫn `workflow/F-NNN-…/SPEC.md`, file việc `tasks/T-xx.md` và `workflow/stack/<unit>.md` (chúng nằm ngoài diff của `<wt>`), bảo skill dùng `git -C <wt>` cho merge-base và diff, ghi báo cáo vào `<wt>/.mr-review/reports/` (không commit, không chép nguyên vào file trao đổi). Skill không theo được hoặc công cụ không có skill: tự đọc `git -C <wt> diff <base>...HEAD`, áp dụng 12 stage ở DECISIONS.md mục 6 theo thứ tự, ghi lý do vào "Nhận xét code". Không dừng ở review dở dang. Review xét **toàn bộ diff của nhánh so với `BASE_BRANCH`**, gồm cả commit có sẵn của nhánh làm việc (khi có `WORK_BRANCH`). Lỗi `kind: review` chỉ tạo cho phần thuộc việc này; chỗ chưa ổn ở commit có sẵn ghi vào "Nhận xét code" cho Đại ca, không chặn việc. Đối chiếu thêm:
+**a. Đọc diff bằng skill `mr7-review`.** Việc có dòng `reviewer:` thì **bỏ phần này**: Reviewer đã đọc code ở bước 9a, bạn chỉ đọc `## Nhận xét code` của họ (kết luận, finding, dòng `Đã review tới:`) rồi sang phần b; thấy dấu hiệu họ bỏ sót chỗ nghiêm trọng thì vẫn tạo lỗi `kind: review`. Việc không có `reviewer:`: bạn là người duy nhất đọc code trước khi gộp. Gọi skill bằng công cụ Skill (tên `mr7-review`, có thể hiện là `anthropic-skills:mr7-review`, hoặc `.agents/skills/mr7-review/` nếu dùng Antigravity) với lời "Run the MR Review Pipeline": nêu `<wt>`, base branch theo `workflow/DECISIONS.md` mục 6, nêu rõ đường dẫn `workflow/F-NNN-…/SPEC.md`, file việc `tasks/T-xx.md` và `workflow/stack/<unit>.md` (chúng nằm ngoài diff của `<wt>`), bảo skill dùng `git -C <wt>` cho merge-base và diff, ghi báo cáo vào `<wt>/.mr-review/reports/` (không commit, không chép nguyên vào file trao đổi). Skill không theo được hoặc công cụ không có skill: tự đọc `git -C <wt> diff <base>...HEAD`, áp dụng 12 stage ở DECISIONS.md mục 6 theo thứ tự, ghi lý do vào "Nhận xét code". Không dừng ở review dở dang. Review xét **toàn bộ diff của nhánh so với `BASE_BRANCH`**, gồm cả commit có sẵn của nhánh làm việc (khi có `WORK_BRANCH`). Lỗi `kind: review` chỉ tạo cho phần thuộc việc này; chỗ chưa ổn ở commit có sẵn ghi vào "Nhận xét code" cho Đại ca, không chặn việc. Đối chiếu thêm:
 - lens review của unit trong `workflow/stack/<unit>.md` và quy ước code ở DECISIONS.md mục 2;
 - checklist ở `workflow/OWNER-RULES.md` mục IV;
 - **kiểu lỏng** theo ngôn ngữ (bảng ở `AGENTS.md` mục 8): có là lỗi `kind: review`;
 - phạm vi của việc: `git -C <wt> diff --stat <nhánh gốc>...HEAD` (dòng `Nhánh gốc:` trong "Ngữ cảnh từ Master": chỉ phần Coder thêm) chỉ có file trong `files:`; có file trong `workflow/` (kể cả `workflow/stack/*`) hay `.slot.*.env` là lỗi `kind: review`.
 
-Ghi vào `## Nhận xét code`: kết luận (PASS / PASS WITH WARNINGS / BLOCK), điểm tổng, từng finding quan trọng (file:line, mức độ, đề xuất). Quy đổi mức độ theo bảng ở DECISIONS.md mục 6: chỗ **phải sửa** thành lỗi `kind: review`, chỗ chỉ là **gợi ý** thì ghi, không chặn.
+Việc không có `reviewer:`: ghi vào `## Nhận xét code`: kết luận (PASS / PASS WITH WARNINGS / BLOCK), điểm tổng, từng finding quan trọng (file:line, mức độ, đề xuất). Quy đổi mức độ theo bảng ở DECISIONS.md mục 6: chỗ **phải sửa** thành lỗi `kind: review`, chỗ chỉ là **gợi ý** thì ghi, không chặn.
 
 **b. Chạy test**: `sh workflow/run.sh test <wt> <unit>` cho từng unit, **không thêm đối số** (`test:cov --maxWorkers=2`). Không tin báo cáo của Coder. Nếu unit hỗ trợ `e2e` (xem `động_từ=` trong `doctor`), chạy thêm `sh workflow/run.sh e2e <wt> <unit>` (cần đã có slot và `migrate`/`seed`); chạy `lint`/`build` nếu có.
 

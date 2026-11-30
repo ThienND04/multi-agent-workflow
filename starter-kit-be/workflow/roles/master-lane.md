@@ -1,0 +1,40 @@
+# Master: các bước của làn đủ và làn nhanh
+
+Đọc sau `master.md` (lõi) khi đã chọn làn nhanh hoặc làn đủ. Làn trực tiếp không có bảng này (`master-direct.md`).
+
+## Làn đủ (`lane: full`)
+
+| Bước | Ai | Làm gì | Đặt |
+|---|---|---|---|
+| 1. Viết tài liệu | Master | Tạo `SPEC.md` ngay khi chọn làn (`status: draft`, `to: none`), cùng chủ dự án làm rõ, viết `SPEC.md` và các việc | Xong: `SPEC.md` `status: draft`, `to: owner` |
+| 2. Duyệt | Chủ dự án | Nói "duyệt" với Master | Master đặt `SPEC.md` `status: review`, `to: none`; mỗi việc `status: review`, `to: <assignee>` |
+| 3. Khảo sát | Coder | Đọc `SPEC.md` và việc của mình | Rõ: việc `status: reviewed`, `to: <master>`. Chưa rõ: tạo câu hỏi `to: <master>`, việc `to: none`, ghi `blocked_by` |
+| 4. Trả lời | Master | Có nguồn: trả lời, sửa `SPEC.md` nếu cần. **Không có nguồn hoặc không chắc: hỏi chủ dự án** | Câu hỏi `status: answered`, `to: <người hỏi>`. Cần chủ dự án: câu hỏi `to: owner` |
+| 5. Chủ dự án trả lời | Chủ dự án, qua Master | Chủ dự án nói với Master trong phiên chat. Master ghi câu trả lời vào file | Câu hỏi `status: answered`, `to: <người hỏi>` |
+| 6. Đọc câu trả lời | Người hỏi | Đọc, khảo sát lại phần liên quan | Câu hỏi `status: closed`, `to: none`; việc như bước 3 |
+| 7. Mở cho làm | Master | Mọi việc `reviewed`, không còn câu hỏi mở | `SPEC.md` `status: in_dev`; mỗi việc `status: ready`, `to: <assignee>` |
+| 8. Code | Coder | Code trong worktree riêng, test xanh (`run.sh test`), **Kiểm thật** theo loại unit (ghi vào việc), commit | Việc có `reviewer:`: `status: in_review`, `to: <reviewer>`. Không có: `status: in_test`, `to: <tester>` |
+| 9a. Review (chỉ việc có `reviewer:`) | Reviewer | Đọc diff bằng `mr7-review` và lens của unit, ghi `## Nhận xét code` (kèm `Đã review tới: <SHA>`), không chạy sản phẩm | Đạt: `status: in_test`, `to: <tester>`. Có chỗ phải sửa: tạo lỗi `kind: review` `to: <assignee>`, việc `status: reopened`, `to: <assignee>` |
+| 9. Kiểm tra | Tester | Việc có `reviewer:` thì đọc `## Nhận xét code` của Reviewer, không đọc lại diff; việc không có thì đọc diff bằng `mr7-review` và lens của unit. Rồi chạy test, chèn lỗi thử bộ test, tự **Kiểm thật** lại ở slot Tester, gồm ca biên | Đạt: `status: verified`, `to: <master>`. Trượt: tạo lỗi `to: <assignee>`, việc `status: reopened`, `to: <assignee>` |
+| 10. Sửa lỗi | Coder | Viết test tái hiện, sửa | Lỗi `status: fixed`, `to:` người báo lỗi (dòng `from:`); việc `to:` cùng người đó, `status: in_review` nếu là Reviewer, `in_test` nếu là Tester |
+| 10b. Kiểm lại | Reviewer, Tester | Reviewer: chỉ review phần code mới từ `Đã review tới:`, kiểm lỗi `kind: review` đã sửa. Tester: kiểm lại lỗi đã sửa và cả việc: chạy test, Kiểm thật lại; code sửa đáng kể mà việc có `reviewer:` thì chuyển việc về `in_review` cho Reviewer, không có thì tự `mr7-review` | Lỗi hết: lỗi `status: closed`, `to: none`, rồi làm như bước 9a (Reviewer) hoặc 9 (Tester) |
+| 10c. Tích hợp | Master | Mọi việc `verified`: dựng nhánh tích hợp, mỗi việc một commit, chạy toàn bộ test (`master-integration.md`) | Xanh: sang bước 11. Xung đột hay đỏ: việc gây ra `status: reopened`, `to: <assignee>` |
+| 11. Báo cáo | Master | Xoá các worktree của tính năng (giữ nhánh), viết mục "Báo cáo" **theo mẫu** (`master-delivery.md`, "Báo cáo"), dán nguyên mục đó vào phiên chat | Mỗi việc `to: none`; `SPEC.md` `status: acceptance`, `to: owner` |
+| 12. Nghiệm thu | Chủ dự án | Tự thử **ở thư mục gốc** sau `git switch <nhánh tích hợp>`, nói "đạt" với Master | Master giao hàng theo `DELIVERY` (`master-delivery.md`, "Giao hàng"), đặt `SPEC.md` `status: done`, `to: none`. Push: chủ dự án tự push, hoặc cho phép Master push (`master-delivery.md`, "Push") |
+
+Giữa chừng phát sinh câu hỏi thì quay lại bước 3–6.
+
+Chạy từng việc một (`mode: sequential`) thì đọc thêm `master-sequential.md`: nó đổi bước 1, 7, 10c, 11, 12.
+
+## Làn nhanh (`lane: quick`)
+
+Như làn đủ, nhưng bỏ bước 2–7 (duyệt, khảo sát) và không có Tester: **bạn là người kiểm**.
+
+| Bước | Ai | Làm gì | Đặt |
+|---|---|---|---|
+| 1. Viết | Master | `SPEC.md` ngắn (dưới 30 dòng): nguồn (Jira), "Phương án đã chọn" (1-2 dòng), mỗi bug vài tiêu chí **kiểm được** theo loại unit, mục "Cách thử". Mỗi bug một việc, `ref:` là mã Jira, `tester:` là ID của bạn, ghi mục "Ngữ cảnh từ Master" (`Unit:`, và `Slot:` nếu cần) | `SPEC.md` `status: in_dev`, `to: none`; mỗi việc `status: ready`, `to: <assignee>` |
+| 8. Code | Coder | Như làn đủ: test xanh, Kiểm thật, ghi bằng chứng | Việc có `reviewer:`: `status: in_review`, `to: <reviewer>` (Reviewer đạt thì trả về `in_test`, `to: <bạn>`). Không có: `status: in_test`, `to: <bạn>` |
+| 9. Kiểm | Master | Việc có `reviewer:` thì đọc `## Nhận xét code` của Reviewer thay vì tự chạy `mr7-review`. Việc không có: `mr7-review` và lens của unit trong worktree của việc (DECISIONS.md mục 6; nêu đường dẫn tuyệt đối, `SPEC.md`, file việc và `workflow/stack/<unit>.md`, bảo skill dùng `git -C <worktree>`; tóm tắt vào "Nhận xét code"), `sh workflow/run.sh test <worktree việc> <unit>` (thiếu `node_modules` thì chạy `setup` trước; unit có `e2e` thì chạy thêm `e2e` sau khi có slot), đối chiếu checklist `tester.md` mục 3, xem mục "Kiểm thật" của Coder (ảnh trong `shots/` nếu có). Cần thì tự kiểm thật bằng slot 0: `sh workflow/run.sh slot <worktree việc> <unit> 0`, `setup` / `migrate` / `seed` (nếu cần), rồi `serve` (nền; dừng mã `2` nếu `SLOT_PORT` bận) hay `smoke`, dừng nền xong `teardown` | Đạt: `status: verified`, `to: none`. Chưa đạt: ghi lý do vào "Ghi chú bàn giao" của việc (hoặc tạo lỗi `kind: review`), việc `status: reopened`, `to: <assignee>` |
+| 10c–12 | | Như làn đủ | |
+
+Coder vẫn hỏi được (câu hỏi `to: <bạn>`, bước 4–6). Câu hỏi cần chủ dự án thì hỏi ngay trong phiên chat.

@@ -9,6 +9,7 @@ const cp = require('node:child_process');
 const crypto = require('node:crypto');
 
 const http = require('node:http');
+const vm = require('node:vm');
 const net = require('node:net');
 
 const KIT_DIR = path.resolve(__dirname, '..');
@@ -94,10 +95,36 @@ setTimeout(() => {
 }, sleepMs);
 `;
 
+  const mockOpencode = `#!/usr/bin/env node
+const fs = require('fs');
+const crypto = require('crypto');
+const args = process.argv.slice(2);
+const logFile = process.env.MOCK_CALL_LOG;
+
+function argVal(flag) {
+  const idx = args.indexOf(flag);
+  if (idx !== -1 && idx + 1 < args.length) return args[idx + 1];
+  const pref = args.find(a => a.startsWith(flag + '='));
+  return pref ? pref.slice(flag.length + 1) : null;
+}
+
+const resumeId = argVal('--session') || argVal('-s');
+const sessionId = resumeId || ('ses_' + crypto.randomUUID().slice(0, 8));
+fs.appendFileSync(logFile, JSON.stringify({ tool: 'opencode', args, sessionId, resumed: Boolean(resumeId) }) + '\\n');
+
+// Định dạng thật của \`opencode run --format json\`: { type, timestamp, sessionID, part }.
+const emit = (type, part) => console.log(JSON.stringify({ type, timestamp: Date.now(), sessionID: sessionId, part }));
+emit('step_start', { type: 'step-start' });
+emit('text', { type: 'text', text: 'opencode ok ' + sessionId });
+emit('step_finish', { type: 'step-finish', reason: 'stop', cost: 0.01 });
+`;
+
   const claudeBin = path.join(binDir, 'claude');
   const agyBin = path.join(binDir, 'agy');
+  const opencodeBin = path.join(binDir, 'opencode');
   fs.writeFileSync(claudeBin, mockClaude, { mode: 0o755 });
   fs.writeFileSync(agyBin, mockAgy, { mode: 0o755 });
+  fs.writeFileSync(opencodeBin, mockOpencode, { mode: 0o755 });
 
   // Tạo sẵn một file task mẫu trong workflow/.
   const featDir = path.join(repoDir, 'workflow', 'F-001-demo');
@@ -157,6 +184,33 @@ test('claude: tạo session mới khi chưa có, tự resume session cũ ở l�
   assert.equal(calls[1].resumed, true);
   assert.equal(calls[1].sessionId, out1.sessionId);
   assert.equal(calls[2].resumed, false);
+});
+
+test('cờ do agent.js tự quản: loại -c/--continue với mọi tool, --effort chỉ lấy một lần từ lệnh chạy', t => {
+  const { repoDir, callLog, env } = createTempProject(t);
+  const agentsPath = path.join(repoDir, 'workflow', 'agents.txt');
+  const agentsText = fs.readFileSync(agentsPath, 'utf8')
+    .replace(/^coder-01 .*$/m, 'coder-01 coder auto claude --permission-mode acceptEdits --continue -c --effort low --model sonnet')
+    .replace(/^tester-01 .*$/m, 'tester-01 tester auto agy --mode accept-edits --continue --effort low');
+  fs.writeFileSync(agentsPath, agentsText, 'utf8');
+  fs.writeFileSync(
+    path.join(repoDir, 'workflow', 'F-001-demo', 'tasks', 'T-01.md'),
+    '---\nid: T-01\ntitle: Kiem thu\nstatus: in_test\nto: tester-01\nassignee: coder-01\ntester: tester-01\n---\n',
+    'utf8'
+  );
+
+  const claudeRun = run('sh', ['workflow/agent.sh', 'run', 'coder-01', '--msg', 'x', '--effort', 'high', '--json'], { cwd: repoDir, env });
+  assert.equal(claudeRun.status, 0, claudeRun.stderr);
+  const agyRun = run('sh', ['workflow/agent.sh', 'run', 'tester-01', '--effort', 'high', '--json'], { cwd: repoDir, env });
+  assert.equal(agyRun.status, 0, agyRun.stderr);
+
+  for (const call of readCalls(callLog)) {
+    assert.ok(!call.args.includes('--continue') && !call.args.includes('-c'), `${call.tool} không được nhận --continue/-c: ${call.args.join(' ')}`);
+    const effortFlags = call.args.filter(a => a === '--effort');
+    assert.equal(effortFlags.length, 1, `${call.tool} phải có đúng một --effort`);
+    assert.equal(call.args[call.args.indexOf('--effort') + 1], 'high');
+  }
+  assert.equal(readCalls(callLog).length, 2);
 });
 
 test('agy: bắt conversation_id từ stream-json, resume đúng ID và lệnh `new <id>` ép tạo mới', t => {
@@ -268,6 +322,77 @@ test('watch.sh --once đánh thức agent auto qua agent.js và dùng lại sess
   assert.equal(calls[1].convId, sid1);
 });
 
+test('reviewer: lint hiểu in_review và dòng reviewer:, watch.sh --once đánh thức reviewer-01 đúng vai', t => {
+  const { repoDir, callLog, env } = createTempProject(t);
+  const taskPath = path.join(repoDir, 'workflow', 'F-001-demo', 'tasks', 'T-01.md');
+  const writeTask = (status, to, reviewerLine) => fs.writeFileSync(
+    taskPath,
+    `---\nid: T-01\ntitle: Review\nstatus: ${status}\nto: ${to}\nassignee: coder-01\n${reviewerLine}tester: tester-01\n---\n`,
+    'utf8'
+  );
+  const lint = () => run('sh', ['workflow/watch.sh', '--lint'], { cwd: repoDir, env }).stdout;
+
+  // SPEC.md mẫu đang `in_dev`, nên lint kiểm việc như bình thường.
+  writeTask('in_review', 'reviewer-01', 'reviewer: reviewer-01\n');
+  assert.doesNotMatch(lint(), /T-01/, 'việc in_review đúng người thì không có cảnh báo');
+
+  writeTask('in_review', 'tester-01', 'reviewer: reviewer-01\n');
+  assert.match(lint(), /status: in_review nhưng to: tester-01 \(lẽ ra là reviewer-01\)/);
+
+  writeTask('in_review', 'reviewer-01', '');
+  assert.match(lint(), /status: in_review nhưng việc không có dòng reviewer:/);
+
+  writeTask('in_review', 'reviewer-01', 'reviewer: reviewer-09\n');
+  assert.match(lint(), /reviewer: reviewer-09 không có trong agents\.txt/);
+
+  writeTask('in_review', 'none', 'reviewer: reviewer-01\n');
+  assert.match(lint(), /không ai cầm \(status: in_review/);
+
+  // Đánh thức thật: việc in_review to: reviewer-01 phải gọi đúng tool, kèm file vai reviewer.md.
+  writeTask('in_review', 'reviewer-01', 'reviewer: reviewer-01\n');
+  const tick = run('sh', ['workflow/watch.sh', '--once'], { cwd: repoDir, env });
+  assert.equal(tick.status, 0, tick.stderr);
+  const waited = run('sh', ['workflow/agent.sh', 'wait', 'reviewer-01'], { cwd: repoDir, env });
+  assert.equal(waited.status, 0, waited.stderr);
+  const calls = readCalls(callLog);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].tool, 'claude');
+  assert.ok(calls[0].args.some(a => a.includes('workflow/roles/reviewer.md') && a.includes('reviewer-01')), 'lời nhắn phải trỏ tới roles/reviewer.md');
+});
+
+test('luồng có Reviewer: ready → in_review → in_test → reopened đánh thức đúng agent, lint không báo lỗi', t => {
+  const { repoDir, callLog, env } = createTempProject(t);
+  const taskPath = path.join(repoDir, 'workflow', 'F-001-demo', 'tasks', 'T-01.md');
+  const setTask = (status, to) => fs.writeFileSync(
+    taskPath,
+    `---\nid: T-01\ntitle: Luong\nstatus: ${status}\nto: ${to}\nassignee: coder-01\nreviewer: reviewer-01\ntester: tester-02\n---\n`,
+    'utf8'
+  );
+  const lintOutput = () => run('sh', ['workflow/watch.sh', '--lint'], { cwd: repoDir, env }).stdout;
+  const agentOfCall = call => call.args.join(' ').match(/(?:ID của bạn|ID): ([a-z0-9-]+)/)[1];
+
+  const steps = [
+    { status: 'ready', to: 'coder-01' },
+    { status: 'in_review', to: 'reviewer-01' },
+    { status: 'in_test', to: 'tester-02' },
+    { status: 'reopened', to: 'coder-01' },
+  ];
+  steps.forEach(({ status, to }, index) => {
+    setTask(status, to);
+    assert.doesNotMatch(lintOutput(), /T-01/, `lint phải sạch ở ${status}/${to}`);
+    const tick = run('sh', ['workflow/watch.sh', '--once'], { cwd: repoDir, env });
+    assert.equal(tick.status, 0, tick.stderr);
+    const waited = run('sh', ['workflow/agent.sh', 'wait', to], { cwd: repoDir, env });
+    assert.equal(waited.status, 0, waited.stderr);
+    const calls = readCalls(callLog);
+    assert.equal(calls.length, index + 1, `sau ${status} phải có đúng ${index + 1} lần gọi`);
+    assert.equal(agentOfCall(calls[index]), to, `${status} phải đánh thức ${to}`);
+  });
+
+  // Coder được đánh thức lần hai thì dùng lại phiên cũ (resume), không mở phiên mới.
+  assert.equal(readCalls(callLog)[3].resumed, true);
+});
+
 test('chạy từ bên trong worktree vẫn trỏ đúng về repo chính', t => {
   const { repoDir, env } = createTempProject(t);
   const wtDir = path.join(repoDir, '.worktrees', 'test-wt');
@@ -341,6 +466,32 @@ test('update-kit.sh ghi đè core, merge settings.json và giữ nguyên cấu h
   const mergedSettings = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
   assert.ok(mergedSettings.permissions.allow.includes('Bash(custom-keep:*)'));
   assert.ok(mergedSettings.permissions.allow.includes('Bash(sh workflow/agent.sh:*)'));
+});
+
+test('install-kit và update-kit chép đủ file vai và subagent reviewer', t => {
+  const { repoDir, env } = createTempProject(t);
+  const files = ['workflow/roles/reviewer.md', '.claude/agents/reviewer.md'];
+
+  // Cài mới (createTempProject đã chạy install-kit.sh vào repo chưa có .claude).
+  for (const f of files) assert.ok(fs.existsSync(path.join(repoDir, f)), `cài mới phải có ${f}`);
+
+  // Cài vào dự án đã có sẵn .claude/: nhánh chép riêng từng subagent.
+  const base = path.dirname(repoDir);
+  const otherRepo = path.join(base, 'repo-with-claude');
+  assert.equal(run('git', ['init', '-b', 'main', otherRepo]).status, 0);
+  fs.mkdirSync(path.join(otherRepo, '.claude'), { recursive: true });
+  const inst = run('sh', [path.join(KIT_DIR, 'install-kit.sh'), otherRepo], { env });
+  assert.equal(inst.status, 0, inst.stderr || inst.stdout);
+  for (const f of files) assert.ok(fs.existsSync(path.join(otherRepo, f)), `cài vào dự án có .claude phải có ${f}`);
+
+  // Cập nhật: file bị xoá hoặc cũ được khôi phục theo bản của kit.
+  fs.rmSync(path.join(repoDir, '.claude/agents/reviewer.md'));
+  fs.writeFileSync(path.join(repoDir, 'workflow/roles/reviewer.md'), 'outdated\n', 'utf8');
+  const upd = run('sh', [path.join(KIT_DIR, 'update-kit.sh'), repoDir], { env });
+  assert.equal(upd.status, 0, upd.stderr);
+  for (const f of files) {
+    assert.equal(fs.readFileSync(path.join(repoDir, f), 'utf8'), fs.readFileSync(path.join(KIT_DIR, f), 'utf8'), `${f} phải khớp bản kit sau update`);
+  }
 });
 
 function freePort() {
@@ -443,4 +594,153 @@ test('monitor.js UI API: thêm agent, đánh thức, tạo phiên mới, đổi 
   const del = await httpReq(port, 'POST', '/api/agents/delete', { id: 'coder-03' }, { 'X-UI-Token': uiToken });
   assert.equal(del.status, 200, del.body);
   assert.ok(!JSON.parse(del.body).state.agents.some(a => a.id === 'coder-03'));
+});
+
+async function startMonitor(t, repoDir, env, extraArgs = []) {
+  const port = await freePort();
+  const mon = cp.spawn('node', [path.join(repoDir, 'workflow', 'monitor.js'), '--port', String(port), ...extraArgs], {
+    cwd: repoDir,
+    env,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  t.after(() => { try { mon.kill('SIGTERM'); } catch {} });
+  let html = '';
+  for (let i = 0; i < 30; i++) {
+    try {
+      const r = await httpReq(port, 'GET', '/');
+      if (r.status === 200) { html = r.body; break; }
+    } catch {}
+    await new Promise(r => setTimeout(r, 100));
+  }
+  assert.ok(html, 'monitor phải trả trang chủ');
+  return { port, html };
+}
+
+function assertBrowserScriptsCompile(html) {
+  const scripts = [...html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].map(m => m[1]).filter(s => s.trim());
+  assert.ok(scripts.length > 0, 'trang phải có script');
+  for (const code of scripts) assert.doesNotThrow(() => new vm.Script(code), 'script trình duyệt phải biên dịch được');
+}
+
+test('monitor.js: vai reviewer (form, API, trạng thái in_review) và script trình duyệt biên dịch được', async t => {
+  const { repoDir, env } = createTempProject(t);
+  fs.writeFileSync(
+    path.join(repoDir, 'workflow', 'F-001-demo', 'tasks', 'T-01.md'),
+    '---\nid: T-01\ntitle: Review\nstatus: in_review\nto: reviewer-01\nassignee: coder-01\nreviewer: reviewer-01\ntester: tester-02\n---\n',
+    'utf8'
+  );
+  const { port, html } = await startMonitor(t, repoDir, env);
+  assertBrowserScriptsCompile(html);
+  assert.ok(html.includes('<option value="reviewer">reviewer</option>'), 'form thêm agent phải có vai reviewer');
+  assert.ok(html.includes("in_review:'đang review code'"), 'bảng nhãn trạng thái phải có in_review');
+  const uiToken = html.match(/const UI_TOKEN='([0-9a-f]+)'/)[1];
+
+  const state = JSON.parse((await httpReq(port, 'GET', '/api/state')).body);
+  const feature = state.features.find(f => f.id === 'F-001');
+  const item = feature.items.find(i => i.id === 'T-01');
+  assert.equal(item.reviewer, 'reviewer-01', 'state phải mang theo trường reviewer');
+  assert.ok(feature.members.includes('reviewer-01'), 'reviewer là thành viên của tính năng');
+  const reviewer = state.agents.find(a => a.id === 'reviewer-01');
+  assert.equal(reviewer.role, 'reviewer');
+  assert.ok(reviewer.pending.some(p => p.endsWith('tasks/T-01.md')), 'việc in_review phải hiện là việc chờ reviewer-01');
+  assert.ok(!state.unknown.includes('reviewer-01'), 'reviewer-01 đã khai trong agents.txt');
+
+  const add = await httpReq(port, 'POST', '/api/agents', { id: 'reviewer-02', role: 'reviewer', mode: 'auto', tool: 'claude', model: 'opus' }, { 'X-UI-Token': uiToken });
+  assert.equal(add.status, 200, add.body);
+  const added = JSON.parse(add.body).state.agents.find(a => a.id === 'reviewer-02');
+  assert.ok(added, 'reviewer-02 phải có trong state');
+  assert.equal(added.role, 'reviewer');
+  assert.equal(added.cliTool, 'claude', JSON.stringify(added));
+  assert.match(fs.readFileSync(path.join(repoDir, 'workflow', 'agents.txt'), 'utf8'), /^reviewer-02\s+reviewer\s+auto\s+claude .*--model opus/m);
+
+  const bad = await httpReq(port, 'POST', '/api/agents', { id: 'qa-01', role: 'qa', mode: 'auto', tool: 'claude' }, { 'X-UI-Token': uiToken });
+  assert.equal(bad.status, 400, 'vai không có trong danh sách phải bị từ chối');
+});
+
+test('monitor.js --demo: có reviewer-01 và việc in_review, script biên dịch được', async t => {
+  const { repoDir, env } = createTempProject(t);
+  const { port, html } = await startMonitor(t, repoDir, env, ['--demo']);
+  assertBrowserScriptsCompile(html);
+  const state = JSON.parse((await httpReq(port, 'GET', '/api/state')).body);
+  assert.ok(state.agents.some(a => a.id === 'reviewer-01' && a.role === 'reviewer'));
+  const item = state.features.flatMap(f => f.items).find(i => i.status === 'in_review');
+  assert.ok(item, 'dữ liệu xem thử phải có một việc in_review');
+  assert.equal(item.reviewer, 'reviewer-01');
+});
+
+test('opencode: tạo coder/tester qua monitor API, resume đúng --session và watch.sh --once đánh thức được', async t => {
+  const { repoDir, callLog, env } = createTempProject(t);
+  const port = await freePort();
+  const mon = cp.spawn('node', [path.join(repoDir, 'workflow', 'monitor.js'), '--port', String(port)], {
+    cwd: repoDir,
+    env,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  t.after(() => {
+    try { mon.kill('SIGTERM'); } catch {}
+  });
+
+  let html = '';
+  for (let i = 0; i < 30; i++) {
+    try {
+      const r = await httpReq(port, 'GET', '/');
+      if (r.status === 200) { html = r.body; break; }
+    } catch {}
+    await new Promise(r => setTimeout(r, 100));
+  }
+  assert.ok(html.includes('<option value="opencode">opencode</option>'), 'UI phải có option opencode');
+  const uiToken = html.match(/const UI_TOKEN='([0-9a-f]+)'/)[1];
+
+  // Tạo coder-03 và tester-03 dùng opencode qua API.
+  const addCoder = await httpReq(port, 'POST', '/api/agents', {
+    id: 'coder-03',
+    role: 'coder',
+    mode: 'auto',
+    tool: 'opencode',
+    model: 'openrouter/deepseek/deepseek-chat',
+  }, { 'X-UI-Token': uiToken });
+  assert.equal(addCoder.status, 200, addCoder.body);
+  assert.ok(JSON.parse(addCoder.body).state.agents.some(a => a.id === 'coder-03' && a.cliTool === 'opencode'));
+
+  const addTester = await httpReq(port, 'POST', '/api/agents', {
+    id: 'tester-03',
+    role: 'tester',
+    mode: 'auto',
+    tool: 'opencode',
+    model: 'openrouter/deepseek/deepseek-r1',
+  }, { 'X-UI-Token': uiToken });
+  assert.equal(addTester.status, 200, addTester.body);
+  assert.ok(JSON.parse(addTester.body).state.agents.some(a => a.id === 'tester-03' && a.cliTool === 'opencode'));
+
+  // Đánh thức lần 1 (tạo session mới).
+  const r1 = run('sh', ['workflow/agent.sh', 'run', 'coder-03', '--msg', 'Làm thử', '--json'], { cwd: repoDir, env });
+  assert.equal(r1.status, 0, r1.stderr);
+  const out1 = JSON.parse(r1.stdout);
+  assert.equal(out1.tool, 'opencode');
+  assert.equal(out1.mode, 'new');
+  assert.ok(out1.sessionId && out1.sessionId.startsWith('ses_'));
+
+  // Đánh thức lần 2 qua watch.sh --once cho tester-03 (đổi task sang to: tester-03) và resume coder-03.
+  const r2 = run('sh', ['workflow/agent.sh', 'run', 'coder-03', '--msg', 'Làm tiếp', '--json'], { cwd: repoDir, env });
+  assert.equal(r2.status, 0, r2.stderr);
+  const out2 = JSON.parse(r2.stdout);
+  assert.equal(out2.mode, 'resumed');
+  assert.equal(out2.sessionId, out1.sessionId);
+
+  const taskPath = path.join(repoDir, 'workflow', 'F-001-demo', 'tasks', 'T-01.md');
+  fs.writeFileSync(taskPath, '---\nid: T-01\ntitle: Kiem thu\nstatus: in_test\nto: tester-03\nassignee: coder-03\ntester: tester-03\n---\n', 'utf8');
+  const wOnce = run('sh', ['workflow/watch.sh', '--once'], { cwd: repoDir, env });
+  assert.equal(wOnce.status, 0, wOnce.stderr || wOnce.stdout);
+  const waitTester = run('sh', ['workflow/agent.sh', 'wait', 'tester-03'], { cwd: repoDir, env });
+  assert.equal(waitTester.status, 0, waitTester.stderr);
+
+  const calls = readCalls(callLog).filter(c => c.tool === 'opencode');
+  assert.equal(calls.length, 3);
+  assert.equal(calls[0].args[0], 'run');
+  assert.equal(calls[0].resumed, false);
+  assert.equal(calls[1].resumed, true);
+  assert.ok(calls[1].args.includes('--session'));
+  assert.ok(calls[1].args.includes(out1.sessionId));
+  assert.equal(calls[2].resumed, false);
+  assert.ok(calls[2].args.includes('openrouter/deepseek/deepseek-r1'));
 });
