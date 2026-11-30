@@ -182,9 +182,11 @@ Màu da, tóc, quần, giày, phụ kiện nằm trong các mảng `SKIN`, `HAIR
 
 ### 11.4 Ngoại hình theo ID (`look`)
 
-- Cố định theo ID (băm trộn bit `mixH`, mỗi đặc điểm một khoá riêng nên không dính nhau): nam/nữ, kiểu tóc, màu tóc, da (6 tông), quần hay váy, giày, kính, râu, khuyên tai, kẹp tóc, mũ len, kiểu áo.
-- Kiểu tóc nam: `short`, `spiky`, `buzz`, `curly`, `bun`, `bald`, `pixie`. Nữ: `long`, `bob`, `ponytail`, `bun`, `pigtails`, `braid`, `pixie`, `curly`.
-- Trang phục theo vai (`outfitOf`): Coder `hoodie` / `tee` / `flannel`; Master `shirt` / `blazer` có cà vạt và tai nghe; Tester áo blouse trắng dài, áo trong màu tính năng, bút ở túi; Reviewer áo len cổ chữ V và luôn đeo kính; bàn của bạn `blazer`.
+- Cố định theo ID (băm trộn bit `mixH`, mỗi đặc điểm một khoá riêng nên không dính nhau): nam/nữ, **dáng người**, kiểu tóc, màu tóc (người có tuổi tóc bạc), da (6 tông), màu tròng mắt, màu phụ của áo, quần hay váy, giày, kính, râu, khuyên tai, kẹp tóc (nơ), mũ, kiểu áo.
+- **Dáng người** (`BUILDS`, `02-people.js`): `normal`, `slim`, `stocky`, `tall`, `short`, `petite`, `big`, `elder`: thân 8/10/12 ô, đầu và thân dời xuống `dy` hàng (chân ngắn đi tương ứng, đế giày luôn ở hàng 37). Tay, chân, váy, đồ cầm tay sinh theo khung (`frameOf`). Nữ hay ra dáng nhỏ nhắn, mảnh (`BUILD_POOL_F`).
+- **Dữ liệu tách file** (nạp sau `02-people.js`, chỉ dùng lúc vẽ): `02-style-hair.js` có kiểu tóc (`HAIR_FRONT`, `HAIR_M`, `HAIR_F`, nhìn sau `HAIR_BACK_OWN` / `HAIR_BACK_TAIL` / `HAIR_CURTAIN`), mũ (`HATS` với `no:` kiểu tóc không đội được), râu (`BEARDS`, `BEARD_POOL`; râu dài `elder` chỉ cho người có tuổi), kính, khuyên, kẹp. `02-style-wear.js` có trang phục (`WEAR`: `f`, `b`, `white`, `straight`, `long`, `fixed`, `sleeve`, `who`) và `WEAR_BY_ROLE`. Danh sách kiểu xem thẳng trong hai file đó (header ghi hợp đồng dữ liệu).
+- Mặt nữ: mắt 2×3 có mi cong, đốm sáng, tròng màu (`IRIS`), không vẽ mũi, má hồng 2 ô; gọng kính nữ màu hồng đất (gọng đen đè lên mắt to trông như mặt nạ).
+- Thú cưng (`04-pets.js`) dùng cùng bộ máy: lưới chó, mèo, chuột với bảng màu riêng (`DOG_INK`, `CAT_INK`, `MOUSE_INK`), gốc ở giữa chân, mặt quay phải.
 - Ngoại hình viết tay (`OWNER_LOOK`, `FOREMAN_LOOK`) chỉ nêu phần khác mặc định (`fullLook`).
 
 ### 11.5 Thêm kiểu mới

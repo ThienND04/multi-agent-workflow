@@ -107,30 +107,34 @@ const ZZZ=(x,y,s)=>T(x,y,s,'#8a7a6a','z','middle').replace('<text','<text class=
 // Dựng một lần mỗi dáng (drawCrit vẽ lại mỗi khi đổi khung, lưới thì không đổi)
 const petSprite=(key,parts,pal)=>memoSprite('pet|'+key,()=>spriteSvg(parts,pal));
 
-/* --- chó lai: lông vàng, mảng yên nâu trên lưng, tai cụp nâu; mõm, ngực, bàn chân, chóp đuôi kem; vòng cổ đỏ thẻ vàng --- */
-// h H j: nâu của tai và mảng yên (j là vệt sáng trên đỉnh yên); w W: kem; e E: mắt, đốm sáng; n: mũi; k K: lưỡi; r R g: vòng cổ, thẻ
-const DOG_INK={a:'#e4b072',b:'#c98d52',c:'#a26b3a',d:'#7c4c28',w:'#f7e8cc',W:'#dcc39e',h:'#8a5530',H:'#68401f',j:'#a26a3c',
+/* --- chó lông cam kiểu chó Nhật (đặc điểm chung của giống, không chép hình nào): tai dựng nhọn lòng kem, đuôi cong vồng lên
+ lưng; mõm, má, ngực, bàn chân, chóp đuôi kem; vòng cổ đỏ thẻ vàng --- */
+// h H j: lưng (cam sẫm hơn thân một chút, j vệt sáng trên đỉnh lưng); w W: kem; e E: mắt, đốm sáng; n: mũi; k K: lưỡi; r R g: vòng cổ, thẻ
+const DOG_INK={a:'#f2a656',b:'#e07f2e',c:'#b86224',d:'#8a4418',w:'#fbe8c8',W:'#e6c594',h:'#d0722a',H:'#a85a20',j:'#ee9a48',
  e:'#2a1a14',E:'#ffffff',n:'#3a2420',k:'#ee8a98',K:'#c8606e',r:'#d64545',R:'#a83232',g:'#f2c14e'};
-// Đầu nghiêng 12×8: tai cụp phủ sau má, mắt 2×2 có đốm sáng, mõm kem có vạch miệng, mũi ba ô ở chóp
+// Đầu nghiêng 12×10: hai tai dựng nhọn lòng kem (hàng 0-2), mắt 2×2 có đốm sáng, má và mõm kem, mũi ở chóp
 const DOG_HEAD=[
- '...aaaab....',
- '.hjaaabbb...',
- 'hjhHaabbbb..',
- 'hjhHabbeEbnn',
- 'hhhHbbbeewwn',
- 'hhHbbbbwwwwW',
- 'hHHcbbcWWWW.',
- '.HHccwwwW...'];
+ '..a...a.....',
+ '.aab.aab....',
+ '.awbaawbb...',
+ '.abbbbbbbb..',
+ 'aabbbbbbbbb.',
+ 'abbbbbbeEbnn',
+ 'abbbbbbeewwn',
+ 'bbbbbbbwwwwW',
+ 'bcwwbbcWWWW.',
+ '.cwwwwwwW...'];
+const DOG_EAR_ROWS=2; // hai hàng tai nhô trên đỉnh đầu: đầu vẽ cao lên 2 hàng so với chỗ đặt
 // Lớp đè lên đầu (chỉ ô khác '.'): mắt nhắm (ngủ), mắt cười ^ (vui), lưỡi thè (lăn ngửa)
-const DOG_EYE_SHUT=['','','','.......bb','......ddd'];
-const DOG_EYE_JOY=['','','','.......db','......dbd'];
-const DOG_TONGUE=['','','','','','','........k','........kK'];
-const dogHead=(dr,dc,...tops)=>[fpart(DOG_HEAD,dr,'','',dc),...tops.filter(Boolean).map(g=>fpart(g,dr,'','',dc))];
-// Đi (từ hàng 2): đuôi vểnh chóp kem, mảng yên nâu, ngực kem, bụng thon; đùi sau có nét bóng
+const DOG_EYE_SHUT=['','','','','','.......bb','......ddd'];
+const DOG_EYE_JOY=['','','','','','.......db','......dbd'];
+const DOG_TONGUE=['','','','','','','','','........k','........kK'];
+const dogHead=(dr,dc,...tops)=>[fpart(DOG_HEAD,dr-DOG_EAR_ROWS,'','',dc),...tops.filter(Boolean).map(g=>fpart(g,dr-DOG_EAR_ROWS,'','',dc))];
+// Đi (từ hàng 2): đuôi cong vồng chóp kem, lưng cam sẫm, ngực kem, bụng thon; đùi sau có nét bóng
 const DOG_WALK=[
- '.ww',
- 'wwa',
- '.ab',
+ '.aww.',
+ 'ab.ww',
+ 'ab...',
  '.abc',
  '..ab',
  '..abb',

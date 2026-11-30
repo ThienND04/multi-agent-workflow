@@ -25,6 +25,7 @@ const BUILD_POOL_F=['normal','normal','slim','petite','petite','short','tall','e
 const FIG_PX=PX/2, FIG_W=24, FIG_HALF=FIG_W/2; // cỡ một ô của nhân vật; bề rộng lưới người (ô)
 const SELOUT='#140c0a', SELOUT_K=.68; // viền: trộn màu vùng bên trong với gần đen
 const HAT_ODDS=5, BEARD_ODDS=3; // 1/5 người đội mũ, 1/3 nam để râu
+const ELDER_BEARD='elder'; // râu dài chấm ngực: chỉ người có tuổi (dáng grey)
 
 // Băm trộn bit: các đặc điểm (giới, tóc, da…) độc lập nhau dù cùng một ID
 const mixH=x=>{x^=x>>>16;x=Math.imul(x,0x7feb352d);x^=x>>>15;x=Math.imul(x,0x846ca68b);x^=x>>>16;return x>>>0};
@@ -38,7 +39,7 @@ function look(id){
  const build=pick(fem?BUILD_POOL_F:BUILD_POOL,h(15)),grey=BUILDS[build].grey,hats=Object.keys(HATS).filter(k=>!(HATS[k].no||[]).includes(style));
  return{key:id,fem,style,build,hair:grey?pick(GREY_HAIR,h(3)):pick(HAIR,h(3)),skin:pick(SKIN,h(4)),pants:pick(PANTS,h(5)),
   shoe:pick(SHOES,h(6)),acc:pick(ACCENT,h(7)),second:pick(SECOND,h(16)),iris:pick(IRIS,h(19)),skirt:fem&&h(8)%5<2,glasses:h(9)%(grey?2:fem?6:4)===0,
-  beard:fem||h(10)%BEARD_ODDS?'':pick(BEARD_POOL,h(17)),earring:fem&&h(11)%5<2,clip:fem&&!BIG_HAIR.includes(style)&&h(12)%4===0,
+  beard:fem||h(10)%BEARD_ODDS?'':pick(BEARD_POOL.filter(b=>grey||b!==ELDER_BEARD),h(17)),earring:fem&&h(11)%5<2,clip:fem&&!BIG_HAIR.includes(style)&&h(12)%4===0,
   hat:hats.length&&h(13)%HAT_ODDS===0?pick(hats,h(18)):'',variant:h(14)};
 }
 // Ngoại hình viết tay (bàn của bạn, quản đốc) chỉ cần nêu phần khác mặc định
