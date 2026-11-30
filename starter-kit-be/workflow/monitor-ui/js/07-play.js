@@ -43,7 +43,8 @@ const PET_SKIN='#f5cfa6',PET_SLEEVE='#2f6fe0'; // tay của bạn: màu da, màu
 const PET_HAND_H=6,PET_SAY_H=14;
 // Chỗ tay chạm so với chân con vật (mặt quay phải): lưng phía đuôi (ngón tay duỗi về phía đầu, không che mặt), bụng khi chó
 // lăn ngửa; head: đầu chó (người ở cây nước xoa đầu). Tay to nhỏ theo con vật (PET_HAND_SCALE)
-const PET_TOUCH={dog:{sit:[-4,-13],walk:[-3,-13.5],sleep:[-3,-9],roll:[-2,-10],head:[4,-21]},cat:{sit:[-3.5,-10],walk:[-2,-9.5],sleep:[-2.5,-6.5]},mouse:{walk:[-1.5,-4.5]}};
+// (khớp lưới sprite ở 04-pets.js: mép trên lưng; chó, mèo ngồi lưng dựng đứng nên chạm thấp, tay không che mặt)
+const PET_TOUCH={dog:{sit:[-5,-10],walk:[-3,-12],sleep:[-3,-9],roll:[-2,-6],head:[4,-21]},cat:{sit:[-4,-6],walk:[-2,-8.5],sleep:[-2,-8]},mouse:{walk:[-2,-7]}};
 const PET_HAND_SCALE={dog:.85,cat:.7,mouse:.5};
 const PET_LINES={dog:['Gâu!','Gâu gâu! 💕','🥰'],cat:['Rừ rừ…','Rừ rừ… 💕','Rừ rừ… 😻'],mouse:['Chít chít!','Chít chít! 💕','Chít chít! 😊']};
 const PET_PLAIN={dog:'Gâu!',cat:'Meo!',mouse:'Chít!'}; // tắt hoạt hình vui: chỉ kêu như trước
@@ -175,7 +176,9 @@ function moveFree(a,k){
  return !a.free.length}
 
 /* ----- ném bóng cho chó ----- */
-const ballArt=()=>C(0,-2.6,2.6,'#cfe04a',K(.6))+LN('M-1.7 -4.6 q1.6 2 0 4 M1.7 -4.6 q-1.6 2 0 4','#f7fbe0',.6);
+// Quả bóng tennis: sprite điểm ảnh 5×5 như chó mèo (đĩa C() viền K ở cỡ này thành ô vuông đen), tâm ~(0,-2.6), đáy chạm y = 0
+const BALL_GRID=['.awb.','abwbc','bwbbc','bbwbc','.cwc.'],BALL_INK={a:'#e8f47e',b:'#cfe04a',c:'#a4b436',w:'#f7fbe0'};
+const ballArt=()=>'<g transform="translate(-2.5,-5)">'+memoSprite('pet|ball',()=>spriteSvg([fpart(BALL_GRID,0)],BALL_INK))+'</g>';
 function fetchG(){
  if(FETCH.g&&FETCH.g.isConnected)return FETCH.g;
  const g=document.createElementNS(SVGNS,'g');g.innerHTML=E(0,0,2.6,.9,'rgba(0,0,0,.28)')+'<g>'+ballArt()+'</g>';
