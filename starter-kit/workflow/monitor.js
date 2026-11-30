@@ -198,8 +198,11 @@ function readMasters() {
 function readWatch() {
   const b = read(path.join(RUNDIR, 'watch.beat')).trim().split(/\s+/);
   if (b[0]) {
-    const at = Number(b[0]) * 1000, iv = Number(b[1]) || 30;
-    return { state: Date.now() - at < (iv * 3 + 30) * 1000 ? 'running' : 'dead', at };
+    // b[3]: số giây vòng quét trước (watch.sh bản mới). Vòng quét chậm thì nới ngưỡng theo đó, kẻo báo nhầm "đã chết"
+    // trong khi watch.sh vẫn đang quét dở
+    const at = Number(b[0]) * 1000, iv = Number(b[1]) || 30, tick = Number(b[3]) || 0;
+    const limit = Math.max(iv * 3, tick * 2) + 30;
+    return { state: Date.now() - at < limit * 1000 ? 'running' : 'dead', at, tick, slow: tick > iv * 2 };
   }
   const s = read(path.join(RUNDIR, 'watch.stopped')).trim();
   if (s) { const i = s.indexOf(' '); return { state: 'stopped', at: Number(i > 0 ? s.slice(0, i) : s) * 1000, reason: i > 0 ? s.slice(i + 1) : '' }; }
@@ -448,16 +451,16 @@ td:last-child{white-space:nowrap}
 #detail button{float:right;font:inherit;font-size:13px;border:2px solid var(--ink);background:var(--paper);color:var(--fg);cursor:pointer;box-shadow:2px 2px 0 var(--ink)}
 </style></head>
 <body><main>
-<header class="pix"><h1 id="proj">VĂN PHÒNG AGENT</h1><span class="sp"></span>
+<header class="pix" data-key="header"><h1 id="proj">VĂN PHÒNG AGENT</h1><span class="sp"></span>
 <span class="badge" id="bFeat"></span><span class="badge" id="bRun"></span><span class="badge warn" id="bNeed"></span><span class="badge" id="bWatch"></span><span class="badge" id="bConn">…</span><button type="button" class="badge" id="bHelp" aria-expanded="false" aria-controls="help">❔ CHÚ THÍCH</button></header>
-<section class="pix banner" id="banner" hidden tabindex="0" role="button"></section>
-<section class="pix need" id="needBox"><h2>Cần bạn</h2><div id="need"></div></section>
-<section class="pix scene" aria-label="Văn phòng: mỗi tính năng một dãy bàn">
+<section class="pix banner" id="banner" data-key="banner" hidden tabindex="0" role="button"></section>
+<section class="pix need" id="needBox" data-key="needBox"><h2>Cần bạn</h2><div id="need"></div></section>
+<section class="pix scene" data-key="scene" aria-label="Văn phòng: mỗi tính năng một dãy bàn">
 <svg id="office" role="img" aria-label="Văn phòng agent"></svg>
 <svg id="walk" aria-hidden="true"></svg>
 <svg id="pets" aria-hidden="true"></svg>
 </section>
-<section class="pix" id="filesBox"><h2>File của từng tính năng</h2><div id="files"></div></section>
+<section class="pix" id="filesBox" data-key="filesBox"><h2>File của từng tính năng</h2><div id="files"></div></section>
 <p class="muted">Trang chỉ đọc, tự làm mới 3 giây một lần. Bấm vào nhân vật để xem chi tiết. Trả lời và duyệt: nói với Master.</p>
 </main>
 <section class="pix" id="detail" aria-live="polite"></section>
@@ -476,9 +479,19 @@ const stVi=x=>ST[x]||x||'?';
 // Vì sao dãy bàn không có Tester: ghi theo làn của tính năng
 const LANE_NOTE={quick:'làn nhanh: Master tự kiểm, không có Tester'};
 // Nhãn trạng thái của tính năng / file: draft chỉ là "chờ bạn duyệt" khi to: owner; còn lại Master đang làm rõ
-const stOf=o=>o.merged&&o.status==='delivered'?'đã merge, chờ Master dọn':o.status==='draft'&&o.to!=='owner'?'đang làm rõ':stVi(o.status);
+const stOf=o=>o.merged&&o.status==='delivered'?'đã merge, chờ Master dọn':pushPending(o)?'chờ bạn cho push':o.status==='draft'&&o.to!=='owner'?'đang làm rõ':stVi(o.status);
+// Tính năng bạn đã nghiệm thu ("đạt"), Master đang chờ bạn cho push. Quy trình chưa có trạng thái riêng cho bước này
+// nên SPEC vẫn là acceptance tới khi push xong; nhận ra qua đoạn .now của Master phụ trách nói về tính năng đó
+// (vd "…; F-021 chờ cho push")
+function pushPending(f){
+ if(!S||!f||f.status!=='acceptance'||!f.master||!f.dir)return false;
+ const a=S.agents.find(x=>x.id===f.master);if(!a||!a.now||a.nowMerged)return false;
+ if((a.now.match(/F-\d+/g)||[]).indexOf(f.id)<0)return false;
+ const p=nowPart(a,f.dir);return /chờ (bạn )?(cho )?push/i.test(p?p.text:a.now)}
 // Chủ dự án cần làm gì với một file to: owner
 function ownerAction(o){
+ if(o.kind==='spec'&&o.status==='acceptance'){const f=S.features.find(x=>x.id===o.feature);
+  if(pushPending(f))return{act:'Đã nghiệm thu, chờ bạn cho push',how:f.master+' hỏi trong phiên chat: push nhánh nào lên remote nào. Đồng ý thì nói câu này với '+f.master+'; push xong tính năng chuyển sang "đã giao, chờ merge".',say:'đồng ý push'}}
  if(o.kind==='spec'&&o.status==='acceptance')return{act:'Đã làm xong, chờ bạn nghiệm thu',how:'Thử theo hướng dẫn bên dưới. Ổn thì nói với Master câu này; chưa ổn thì nói rõ chỗ chưa đạt.',say:'đạt'};
  if(o.kind==='spec')return{act:'Tài liệu chờ bạn duyệt',how:'Đọc file workflow/'+o.path+'. Ổn thì nói với Master câu này; chưa ổn thì nói chỗ cần sửa.',say:'duyệt'};
  if(o.kind==='questions')return{act:'Câu hỏi chờ bạn trả lời',how:'Master sẽ hỏi bạn trong phiên chat. Nếu Master chưa hỏi, nói với Master câu này.',say:'Xử lý việc đang chờ'};
@@ -885,7 +898,7 @@ function shortOf(a,st,asking){
  if(st.kind==='bad')return 'chưa khai báo';
  if(a&&a.nowMerged&&st.kind==='idle')return 'xong · đã merge';
  if(asking)return 'đang hỏi Master';
- if(a&&a.now&&st.label===a.now)return cut(a.now,26);
+ if(a&&a.now&&(st.fromNow||st.label===a.now))return cut(st.label,26);
  if(st.txt==='!')return 'chờ bạn';
  if(st.kind==='run')return st.label.indexOf('Master đang gọi')===0?'đang làm (Master gọi)':'đang làm';
  if(st.kind==='wait')return 'có '+st.txt+' việc chờ';
@@ -898,6 +911,15 @@ function confetti(cx,y,elapsed){let s='<g class="conf">';const c=['#d64545','#f2
   s+='<rect x="'+x+'" y="'+y+'" width="3" height="5" rx="1" fill="'+c[i%c.length]+'" style="animation-delay:'+d.toFixed(2)+'s"/>'}
  return s+'</g>'}
 /* ---------- trạng thái một agent trong một tính năng ---------- */
+// Phần dòng .now nói về dãy bàn dir. Dòng "Đang làm: F-022 code T-01; F-021 chờ cho push" ở dãy F-021 chỉ còn
+// "F-021 chờ cho push". null khi dòng không chia đoạn, dãy không phải tính năng, hay không đoạn nào có mã của dãy
+// (khi đó dùng cả dòng như cũ). Chờ bạn: đoạn đầu theo cả dòng ("Chờ bạn: …"); đoạn sau thì theo chữ trong đoạn
+function nowPart(a,dir){
+ const code=(String(dir||'').match(/^F-\d+/)||[])[0];if(!code)return null;
+ const parts=a.now.split(/\s*;\s*/).filter(Boolean);if(parts.length<2)return null;
+ const mine=parts.map((t,i)=>({t,i})).filter(p=>(p.t.match(/F-\d+/g)||[]).indexOf(code)>=0);if(!mine.length)return null;
+ const waitWord=/(^|[\s:])chờ (bạn|cho|duyệt|nghiệm thu|push|mr|merge)/i;
+ return{text:mine.map(p=>p.t).join('; '),wait:mine.some(p=>(p.i===0&&a.nowWait)||waitWord.test(p.t))}}
 function stateOf(a,dir){
  if(!a)return{kind:'bad',txt:'?',label:'Chưa khai báo trong agents.txt',on:false};
  const here=a.pending.filter(p=>p.indexOf(dir+'/')===0).length;
@@ -908,8 +930,14 @@ function stateOf(a,dir){
  const runHere=a.running&&inF(a.runIn||[]),what=a.sub||a.job;
  if(runHere)return{kind:'run',txt:'…',label:a.sub?'Master đang gọi ('+a.sub+')':'Đang chạy'+(a.job?' ('+a.job+')':''),on:true};
  if(a.running&&!here)return{kind:'idle',txt:'z',label:'Đang chạy ở '+what,on:false};
- // Dòng .now của Master: có mã F-NNN thì chỉ hiện ở dãy bàn tính năng đó, không có mã thì hiện ở mọi dãy của Master
- if(a.now&&!a.nowMerged&&inF(a.now.match(/F-\d+/g)||[]))return a.nowWait?{kind:'wait',txt:'!',label:a.now,on:true}:{kind:'run',txt:'…',label:a.now,on:true};
+ // Dòng .now của Master: có mã F-NNN thì chỉ hiện ở dãy bàn tính năng đó, không có mã thì hiện ở mọi dãy của Master.
+ // Dòng nói về nhiều tính năng, chia đoạn bằng ";", thì mỗi dãy chỉ hiện các đoạn có mã của dãy đó (nowPart)
+ // Dòng bắt đầu bằng "Rảnh"/"Xong" (cùng luật với masterBusy): Master không làm gì, chỉ ghi lại việc vừa xong. Ngồi "z",
+ // nhãn vẫn là dòng đó; không hiện "…" như đang làm
+ if(a.now&&!a.nowMerged&&!here&&/^\s*(rảnh|xong)\b/i.test(a.now))return{kind:'idle',txt:'z',label:a.now,on:false,fromNow:true};
+ if(a.now&&!a.nowMerged&&inF(a.now.match(/F-\d+/g)||[])){
+  const p=nowPart(a,dir),label=p?p.text:a.now,wait=p?p.wait:a.nowWait;
+  return wait?{kind:'wait',txt:'!',label,on:true,fromNow:true}:{kind:'run',txt:'…',label,on:true,fromNow:true}}
  if(here)return{kind:'wait',txt:String(here),label:MODE_WAIT[a.mode]||'Có việc, cần mở phiên tay',on:true};
  return{kind:'idle',txt:'z',label:'Rảnh',on:false};
 }
@@ -1611,19 +1639,21 @@ function render(){
  {const w=S.watch||{state:'never'},bw=$('#bWatch');
   bw.textContent=w.state==='running'?'WATCH ✓':w.state==='dead'?'WATCH ĐÃ CHẾT':'WATCH TẮT';
   bw.className='badge'+(w.state==='dead'?' off':w.state==='running'?'':' warn');
-  bw.title=w.state==='running'?'watch.sh đang chạy, quét lần cuối '+hm(w.at):'Chạy: sh workflow/watch.sh'}
+  bw.title=w.state==='running'?'watch.sh đang chạy, quét lần cuối '+hm(w.at)+(w.tick?' (vòng quét '+w.tick+' giây)':''):'Chạy: sh workflow/watch.sh';
+  // vòng quét chậm (máy bận, nhiều tính năng): vẫn chạy, chỉ phản hồi chậm hơn chu kỳ
+  if(w.state==='running'&&w.slow){bw.textContent='WATCH CHẬM';bw.className='badge warn'}}
  {const n=S.owner.length+(S.masters||[]).filter(m=>m.waitOwner).length;document.title=(n?'('+n+') Chờ bạn · ':'')+'Văn phòng agent'}
  const anom=S.anomalies||[],paused=S.agents.filter(a=>a.paused);
  $('#needBox').classList.toggle('on',S.owner.length>0||anom.length>0||paused.length>0);
  banner();
- const need=$('#need');need.replaceChildren();
+ const need=document.createElement('div');
  if(anom.length||paused.length){const box=el('div','ask');
   box.append(el('p','act','Bất thường ('+(anom.length+paused.length)+')'),el('p','muted','watch.sh phát hiện. Nói với Master: "Xử lý việc đang chờ", hoặc tự xem file.'));
   paused.forEach(a=>{const p=el('p',null,a.id+' đang tạm dừng vì bị đánh thức quá nhiều lần. Xem log, rồi chạy: ');p.append(el('code',null,'sh workflow/watch.sh --resume '+a.id));box.append(p)});
-  anom.forEach(t=>box.append(el('p',null,'• '+t)));need.append(box)}
+  anom.forEach(t=>box.append(el('p',null,'• '+t)));box.dataset.key='need:anom';need.append(box)}
  if(!S.hasWorkflow)need.append(el('p','muted','Không thấy thư mục workflow/. Hãy chạy monitor tại thư mục dự án.'));
  else if(!S.owner.length){if(!anom.length&&!paused.length)need.append(el('p','muted','Không có gì chờ bạn.'))}
- else S.owner.forEach(o=>{const a=ownerAction(o),box=el('div','ask');
+ else S.owner.forEach(o=>{const a=ownerAction(o),box=el('div','ask');box.dataset.key='need:'+o.path;
   box.append(el('p','act',o.feature+' · '+a.act),el('p',null,o.title||o.file),el('p','muted',a.how));
   if(o.at){const ms=Date.now()-o.at,at=ms>864e5?new Date(o.at).toLocaleString():hm(o.at),w=el('p','muted',ms<60e3?'⏱ Vừa tới lượt bạn ('+at+')':'⏱ Đã chờ bạn '+durLong(ms)+' (từ '+at+')');w.style.color=waitCol(ms);w.style.fontWeight='700';box.append(w)}
   if(a.say){const p=el('p','say');p.append(document.createTextNode('Nói với Master: '),el('code',null,a.say));box.append(p)}
@@ -1632,14 +1662,16 @@ function render(){
    d.addEventListener('toggle',()=>OPEN.set(k,d.open));
    d.append(el('summary',null,x.title),el('pre',null,x.text||'(trống)'));box.append(d)});
   need.append(box)});
+ swapKids($('#need'),need);
  build();
- const files=$('#files');files.replaceChildren();
- S.features.forEach((f,i)=>{const d=el('details');d.dataset.dir=f.dir;const k='feat:'+f.dir;
+ const files=document.createElement('div');
+ S.features.forEach((f,i)=>{const d=el('details');d.dataset.dir=f.dir;d.dataset.key='file:'+f.dir;const k='feat:'+f.dir;
   d.open=OPEN.get(k)===true; // trang làm mới 3 giây một lần: giữ nguyên khung bạn đang mở
   d.addEventListener('toggle',()=>OPEN.set(k,d.open));
   const sm=el('summary');const sq=el('span','sq');sq.style.background=COLORS[i%COLORS.length];sm.append(sq,f.id+' · '+f.title+' · '+stOf(f)+' ('+f.items.length+' file)');d.append(sm);
   const t=el('table');f.items.forEach(it=>{const tr=el('tr');const td=el('td');td.append(el('code',null,it.file));tr.append(td,el('td',null,it.title),el('td',null,stOf(it)),el('td',null,'→ '+(it.to==='owner'?'bạn':it.to==='none'?'không ai':it.to)));t.append(tr)});d.append(t);files.append(d)});
  if(!S.features.length)files.append(el('p','muted','Chưa có.'));
+ swapKids($('#files'),files);
  if(openId)showDetail();
 }
 // Một dòng to nói rõ ai đang cầm lượt: chủ dự án (đỏ) hay agent nào (xanh), Master nào đang mở, watch.sh còn chạy không
@@ -1654,28 +1686,34 @@ function masterLine(m){const old=Date.now()-m.at>2*3600e3;
  if(m.merged)return 'MASTER '+m.id+': '+m.text+' → '+m.merged+' đã merge, chờ '+m.id+' dọn (không còn chờ bạn)';
  return 'MASTER '+m.id+': '+m.text+(old?' (không đổi từ '+hm(m.at)+', phiên có thể đã đóng)':' ('+hm(m.at)+')')}
 function banner(){
- const b=$('#banner');b.replaceChildren();b.className='pix banner';
+ const b=document.createElement('section');bannerBuild(b);
+ const r=$('#banner');r.className=b.className;r.hidden=b.hidden;r.onclick=b.onclick;swapKids(r,b);
+}
+// bp: một dòng banner có mốc (data-key) để giữ chỗ cuộn khi banner thêm, bớt dòng
+const bp=(key,cls,txt)=>{const p=el('p',cls,txt);p.dataset.key='ban:'+key;return p};
+function bannerBuild(b){
+ b.className='pix banner';
  const ms=S.masters||[],mw=ms.filter(m=>m.waitOwner),act=S.features.filter(f=>f.status!=='done'&&f.status!=='delivered');
  const wl=watchLine(act.length>0||ms.length>0);
  const turns=[];act.forEach(f=>f.items.forEach(it=>{if(it.to&&it.to!=='none'&&it.to!=='owner')turns.push({f,it})}));
  const run=S.agents.filter(a=>a.running);
  const need=S.owner.length+mw.length;
  if(need){
-  b.classList.add('owner');b.append(el('p',null,'ĐANG CHỜ BẠN ('+need+')'));
-  S.owner.forEach(o=>{const a=ownerAction(o);b.append(el('p','small','▶ '+o.feature+' · '+a.act+(a.say?' → nói với Master: "'+a.say+'"':'')))});
-  mw.forEach(m=>b.append(el('p','small','▶ '+m.id+': '+m.text+' (trả lời trong phiên chat của '+m.id+')')));
-  ms.filter(m=>!m.waitOwner).forEach(m=>b.append(el('p','small',masterLine(m))));
-  if(wl)b.append(el('p','small alert',wl));
+  b.classList.add('owner');b.append(bp('head',null,'ĐANG CHỜ BẠN ('+need+')'));
+  S.owner.forEach(o=>{const a=ownerAction(o);b.append(bp('o:'+o.path,'small','▶ '+o.feature+' · '+a.act+(a.say?' → nói với Master: "'+a.say+'"':'')))});
+  mw.forEach(m=>b.append(bp('m:'+m.id,'small','▶ '+m.id+': '+m.text+' (trả lời trong phiên chat của '+m.id+')')));
+  ms.filter(m=>!m.waitOwner).forEach(m=>b.append(bp('m:'+m.id,'small',masterLine(m))));
+  if(wl)b.append(bp('watch','small alert',wl));
   b.hidden=false;b.onclick=()=>$('#needBox').scrollIntoView({behavior:MOTION_OK?'smooth':'auto',block:'start'});return}
  if(!turns.length&&!run.length&&!ms.length&&!wl){b.hidden=true;return}
  b.classList.add('flow');
- b.append(el('p',null,run.length?'ĐANG CHẠY: '+run.map(a=>a.id+(a.sub?' ('+a.sub+', Master gọi)':'')).join(' · '):ms.length?'MASTER ĐANG LÀM':'KHÔNG AI ĐANG CHẠY'));
- ms.forEach(m=>b.append(el('p','small',masterLine(m))));
+ b.append(bp('head',null,run.length?'ĐANG CHẠY: '+run.map(a=>a.id+(a.sub?' ('+a.sub+', Master gọi)':'')).join(' · '):ms.length?'MASTER ĐANG LÀM':'KHÔNG AI ĐANG CHẠY'));
+ ms.forEach(m=>b.append(bp('m:'+m.id,'small',masterLine(m))));
  const by={};turns.forEach(x=>{(by[x.it.to]=by[x.it.to]||[]).push(x.f.id+' '+x.it.file)});
  Object.keys(by).forEach(id=>{const a=S.agents.find(z=>z.id===id);
   const how=!a?'không có trong agents.txt, không ai đánh thức được':a.running?'đang làm':a.mode==='subagent'?'chờ Master gọi':(MODE_WAIT[a.mode]||'chờ đánh thức').toLowerCase();
-  b.append(el('p','small','Lượt của '+id+' ('+how+'): '+by[id].join(', ')))});
- if(wl)b.append(el('p','small alert',wl));
+  b.append(bp('t:'+id,'small','Lượt của '+id+' ('+how+'): '+by[id].join(', ')))});
+ if(wl)b.append(bp('watch','small alert',wl));
  b.hidden=false;b.onclick=null;
 }
 // Master: đang làm gì (dòng .now), các tính năng mình phụ trách (tiến độ từng việc, câu hỏi và lỗi còn mở,
@@ -1725,22 +1763,46 @@ function showDetailBody(){
  if(a.lastLog)d.append(el('p','muted',a.lastLog.name+(a.lastLog.mtime?' · '+new Date(a.lastLog.mtime).toLocaleString():'')),el('pre',null,a.lastLog.tail||'(trống)'));
  else d.append(el('p','muted','Chưa có log (agent subagent hoặc đánh thức tay, hoặc chưa được đánh thức lần nào).'));
 }
-// Giữ nguyên chỗ đang xem khi trang vẽ lại (3 giây một lần) mà các khối phía trên cao lên hay thấp đi
-// (việc mới chờ bạn, dòng thông báo đổi, văn phòng đổi chiều cao): lấy khối đang nằm ở mép trên màn hình làm mốc,
-// vẽ xong thì cuộn bù đúng phần mốc bị đẩy. Đang ở đầu trang thì để yên. Cơ chế giữ chỗ tự động của trình duyệt
-// tắt đi (overflow-anchor) để không bù hai lần.
-function keepScroll(fn){
- let anc=null,top=0;
- if(window.scrollY>0)for(const e of document.querySelectorAll('main > header, main > #needBox, main > .scene, main > #filesBox')){
-  const r=e.getBoundingClientRect();if(r.height>0&&r.bottom>0){anc=e;top=r.top;break}}
- fn();
- if(anc){const d=anc.getBoundingClientRect().top-top;if(Math.abs(d)>.5)window.scrollBy(0,d)}}
+// Giữ nguyên chỗ đang xem khi trang vẽ lại (3 giây một lần) mà các phần khác cao lên hay thấp đi (việc mới chờ bạn,
+// dòng banner thêm bớt, văn phòng đổi chiều cao). Mốc là các phần tử có data-key: từng dòng banner, từng việc trong
+// "Cần bạn", từng tính năng trong danh sách file, khối văn phòng. Thứ tự ưu tiên:
+//   1. khối lá (không chứa mốc con nào) chiếm nhiều chỗ nhất trên màn hình: thứ bạn nhiều khả năng đang nhìn.
+//      Không lấy theo mép trên: mép trên hay nằm trong khối "Cần bạn" rất cao, trong khi bạn nhìn văn phòng bên dưới;
+//   2. khối lá chứa đường giữa màn hình;
+//   3. dự phòng: vài phần tử đầu tiên nằm trọn trong màn hình (khi mốc trên biến mất, ví dụ việc vừa xong).
+// Vẽ xong, tìm lại mốc đầu tiên còn tồn tại và cuộn bù đúng phần nó bị dịch. Khi có thứ chen vào giữa hai khối
+// đang cùng hiện thì một trong hai phải dịch: giữ khối lớn hơn trên màn hình.
+// Đang ở đầu trang thì để yên. Cơ chế giữ chỗ tự động của trình duyệt tắt đi (overflow-anchor) để không bù hai lần.
+function scrollAnchors(){
+ const vh=window.innerHeight,mid=vh/2,all=[...document.querySelectorAll('main [data-key]')],out=[];
+ const vis=all.map(e=>({e,r:e.getBoundingClientRect()})).filter(x=>x.r.height>0&&x.r.bottom>0&&x.r.top<vh);
+ const leaf=vis.filter(x=>!vis.some(y=>y!==x&&x.e.contains(y.e)));
+ const seen=new Set(),add=x=>{if(x&&!seen.has(x.e.dataset.key)){seen.add(x.e.dataset.key);out.push({k:x.e.dataset.key,top:x.r.top})}};
+ add(leaf.slice().sort((p,q)=>(Math.min(q.r.bottom,vh)-Math.max(q.r.top,0))-(Math.min(p.r.bottom,vh)-Math.max(p.r.top,0)))[0]);
+ add(leaf.find(x=>x.r.top<=mid&&x.r.bottom>mid));
+ for(const x of vis){if(out.length>=8)break;if(x.r.top>=0)add(x)}
+ return out}
+function restoreAnchors(list){
+ for(const a of list){const e=document.querySelector('main [data-key="'+CSS.escape(a.k)+'"]');if(!e)continue;
+  const r=e.getBoundingClientRect();if(r.height<=0)continue;const d=r.top-a.top;if(Math.abs(d)>.5)window.scrollBy(0,d);return true}
+ return false}
+function keepScroll(fn){const list=window.scrollY>0?scrollAnchors():[];fn();if(list.length)restoreAnchors(list)}
+// swapKids: chỉ thay nội dung khi bản mới khác bản đang hiện. Phần lớn các lần làm mới 3 giây không đổi gì: không
+// dựng lại thì không nháy, không giật, và giữ được chữ đang chọn, khung đang mở
+function swapKids(target,fresh){if(target.innerHTML!==fresh.innerHTML)target.replaceChildren(...fresh.childNodes)}
+// Giữ chỗ cuộn qua lần tải lại trang (monitor.js vừa đổi): ghi chỗ đang xem trước khi tải lại, vẽ xong lần đầu thì
+// cuộn về đó. Trình duyệt không tự khôi phục (trang còn ngắn lúc chưa có dữ liệu nên hay bị kéo về đầu)
+if('scrollRestoration' in history)history.scrollRestoration='manual';
+const SCROLL_KEY='monitor-scroll';
+function saveScroll(){try{sessionStorage.setItem(SCROLL_KEY,JSON.stringify({y:window.scrollY,a:window.scrollY>0?scrollAnchors():[]}))}catch{}}
+let SCROLL_BACK=(()=>{try{const s=sessionStorage.getItem(SCROLL_KEY);sessionStorage.removeItem(SCROLL_KEY);return s?JSON.parse(s):null}catch{return null}})();
+function scrollBackOnce(){const s=SCROLL_BACK;SCROLL_BACK=null;if(!s||!(s.y>0))return;window.scrollTo(0,s.y);if(s.a&&s.a.length)restoreAnchors(s.a)}
 let PAGE_V0='';
 async function poll(){
  try{const r=await fetch('/api/state',{cache:'no-store'}),st=await r.json();
   // monitor vừa được nạp bản mới (giao diện khác bản đang mở): tải lại trang để dùng giao diện mới
-  if(st.v){if(!PAGE_V0)PAGE_V0=st.v;else if(st.v!==PAGE_V0){location.reload();return}}
-  S=st;const c=$('#bConn');c.textContent='CẬP NHẬT '+new Date().toLocaleTimeString();c.className='badge';keepScroll(render)}
+  if(st.v){if(!PAGE_V0)PAGE_V0=st.v;else if(st.v!==PAGE_V0){saveScroll();location.reload();return}}
+  S=st;const c=$('#bConn');c.textContent='CẬP NHẬT '+new Date().toLocaleTimeString();c.className='badge';keepScroll(render);if(SCROLL_BACK)scrollBackOnce()}
  catch(e){const c=$('#bConn');c.textContent='MẤT KẾT NỐI';c.className='badge off'}
 }
 poll();setInterval(poll,3000);

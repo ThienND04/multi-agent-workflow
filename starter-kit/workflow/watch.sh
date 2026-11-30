@@ -134,7 +134,35 @@ owner_lines() {
 }
 
 # Liệt kê mọi file trao đổi: <to>|<status>|<đường dẫn tương đối>|<tiêu đề>
+# Một lệnh awk đọc phần đầu của mọi file (cùng quy tắc với fm), thay vì 3 lệnh fm mỗi file: trên Git Bash/Windows
+# mỗi lần mở tiến trình mất vài chục ms, mấy trăm file là thêm hàng chục giây cho một vòng quét
 scan() {
+  set --
+  for f in "$W"/F-*/SPEC.md "$W"/F-*/tasks/*.md "$W"/F-*/questions/*.md "$W"/F-*/bugs/*.md; do
+    [ -f "$f" ] && set -- "$@" "$f"
+  done
+  [ $# -gt 0 ] || return 0
+  awk -v pre="$W/" '
+    function val(s, k,   v) {
+      v = substr(s, length(k)+2); sub(/[ \t]#([ \t].*)?$/, "", v); gsub(/^[ \t]+|[ \t\r]+$/, "", v)
+      if (length(v) >= 2 && (v ~ /^".*"$/ || v ~ /^\047.*\047$/)) v = substr(v, 2, length(v) - 2)
+      return v
+    }
+    function out(   p) {
+      if (cur == "") return
+      p = cur; if (index(p, pre) == 1) p = substr(p, length(pre) + 1)
+      print (to == "" ? "none" : to) "|" st "|" p "|" ti
+    }
+    FNR == 1 { out(); cur = FILENAME; to = st = ti = ""; c = 0; gt = gs = gi = 0; if ($0 !~ /^---/) nextfile }
+    /^---/ { c++; if (c == 2) nextfile; next }
+    c == 1 && !gt && index($0, "to:") == 1 { to = val($0, "to"); gt = 1 }
+    c == 1 && !gs && index($0, "status:") == 1 { st = val($0, "status"); gs = 1 }
+    c == 1 && !gi && index($0, "title:") == 1 { ti = val($0, "title"); gi = 1 }
+    END { out() }' "$@"
+}
+
+# Bản cũ của scan (3 lệnh fm mỗi file), giữ để so khi sửa scan
+scan_slow() {
   for f in "$W"/F-*/SPEC.md "$W"/F-*/tasks/*.md "$W"/F-*/questions/*.md "$W"/F-*/bugs/*.md; do
     [ -f "$f" ] || continue
     to=$(fm "$f" to); st=$(fm "$f" status); ti=$(fm "$f" title)
@@ -195,6 +223,17 @@ is_merged() {
   done
 }
 
+# is_merged_c <nhánh>: như is_merged, nhưng nhớ kết quả trong .run/ismerged.cache cho tới khi tick xoá file
+# (merged_scan và lint cùng hỏi những nhánh đó; mỗi lần hỏi là năm, sáu lệnh git)
+is_merged_c() {
+  r=$(awk -v b="$1" '$1 == b { print $2; exit }' "$RUN/ismerged.cache" 2>/dev/null)
+  if [ -z "$r" ]; then
+    r=$(is_merged "$1"); [ -n "$r" ] || r=none
+    echo "$1 $r" >> "$RUN/ismerged.cache"
+  fi
+  [ "$r" = none ] || echo "$r"
+}
+
 # branches_in <văn bản>: các tên nhánh có thật (ở máy hay nhánh xa) xuất hiện trong văn bản, mỗi dòng một tên
 branches_in() {
   printf '%s\n' "$1" | grep -oE '[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)+' | sort -u | while read -r b; do
@@ -212,13 +251,13 @@ merged_scan() {
     s="$fd/SPEC.md"; [ -f "$s" ] || continue
     [ "$(fm "$s" status)" = delivered ] || continue
     b=$(fm "$s" delivery); [ -n "$b" ] || continue
-    [ "$(is_merged "$b")" = yes ] && echo "spec $(fm "$s" id) $b $(fm "$s" master)"
+    [ "$(is_merged_c "$b")" = yes ] && echo "spec $(fm "$s" id) $b $(fm "$s" master)"
   done
   for nf in "$RUN"/*.now; do
     [ -f "$nf" ] || continue
     id=$(basename "$nf" .now); txt=$(head -n 1 "$nf" | tr -d '\r'); [ -n "$txt" ] || continue
     branches_in "$txt" | while read -r b; do
-      [ "$(is_merged "$b")" = yes ] && echo "now $id $b"
+      [ "$(is_merged_c "$b")" = yes ] && echo "now $id $b"
     done
   done
 }
@@ -235,18 +274,21 @@ lint() {
     fd=${fd%/}
     sst=""; fmaster=""
     [ -f "$fd/SPEC.md" ] && { sst=$(fm "$fd/SPEC.md" status); fmaster=$(fm "$fd/SPEC.md" master); }
+    # Tính năng đã xong: không còn gì để kiểm. Bỏ qua cả thư mục (phần lớn thư mục là tính năng cũ, mỗi file
+    # mấy lệnh fm, làm mỗi vòng quét chậm thêm hàng chục giây trên Windows)
+    [ "$sst" = done ] && continue
     if [ -f "$fd/SPEC.md" ]; then
       # Tính năng đã giao: nhánh giao hàng đã merge thì Master đặt done và dọn
       if [ "$sst" = delivered ]; then
         b=$(fm "$fd/SPEC.md" delivery)
         if [ -z "$b" ]; then echo "\`$(basename "$fd")/SPEC.md\`: delivered mà chưa có dòng delivery: <nhánh giao hàng>, không dò được MR đã merge chưa"
-        elif [ "$(is_merged "$b")" = yes ]; then echo "\`$(basename "$fd")/SPEC.md\`: $b đã merge vào $base: ${fmaster:-Master} đặt status: done và dọn worktree, nhánh"
+        elif [ "$(is_merged_c "$b")" = yes ]; then echo "\`$(basename "$fd")/SPEC.md\`: $b đã merge vào $base: ${fmaster:-Master} đặt status: done và dọn worktree, nhánh"
         fi
       fi
       # Việc treo: "- chờ <nhánh>: <việc>" trong mục "## Việc treo" của SPEC.md; nhánh đã vào nhánh chính thì tới lúc làm
       awk '/^## +Việc treo/ { f = 1; next } /^## / { f = 0 } f && /^[-*] *chờ +[^ :]+ *:/' "$fd/SPEC.md" | while IFS= read -r line; do
         b=$(printf '%s' "$line" | sed 's/^[-*] *chờ *\([^ :]*\) *:.*/\1/')
-        if [ "$(is_merged "$b")" = yes ]; then
+        if [ "$(is_merged_c "$b")" = yes ]; then
           echo "\`$(basename "$fd")/SPEC.md\`: việc treo tới lúc làm, $b đã vào $base: $(printf '%s' "$line" | sed 's/^[-*] *//' | tr -d '\r')"
         fi
       done
@@ -316,7 +358,7 @@ lint() {
     case "$masters" in
       *" $id "*)
         branches_in "$txt" | while read -r b; do
-          [ "$(is_merged "$b")" = yes ] && echo "\`.run/$id.now\`: nói về $b, nhánh này đã merge vào $base: dòng trạng thái đã cũ, $id dọn và cập nhật"
+          [ "$(is_merged_c "$b")" = yes ] && echo "\`.run/$id.now\`: nói về $b, nhánh này đã merge vào $base: dòng trạng thái đã cũ, $id dọn và cập nhật"
         done ;;
       *) echo "\`.run/$id.now\`: chỉ Master ghi .now ($id không phải Master trong agents.txt); việc đang chờ ghi vào file việc và to:" ;;
     esac
@@ -358,7 +400,8 @@ make_prompt() {
 to_clipboard() {
   if command -v clip.exe >/dev/null 2>&1 && command -v iconv >/dev/null 2>&1; then
     # clip.exe chỉ hiểu đúng tiếng Việt khi nhận UTF-16LE
-    iconv -f UTF-8 -t UTF-16LE | clip.exe
+    # clip.exe in "ERROR: Access is denied." khi ứng dụng khác đang giữ clipboard: ẩn đi, nơi gọi báo câu dễ hiểu
+    iconv -f UTF-8 -t UTF-16LE | clip.exe 2>/dev/null
   elif command -v pbcopy >/dev/null 2>&1; then pbcopy
   elif command -v wl-copy >/dev/null 2>&1; then wl-copy
   elif command -v xclip >/dev/null 2>&1; then xclip -selection clipboard
@@ -480,8 +523,23 @@ write_status() { # write_status <kết quả scan>
   fi
 }
 
+# lint_sig: dấu của mọi thứ merged_scan và lint đọc (nội dung file trao đổi, .now, .hist, agents.txt, các nhánh git).
+# Một lệnh cat và một lệnh git, rẻ hơn nhiều so với chạy lại hai bước đó mỗi 30 giây. Lấy theo nội dung chứ không theo
+# giờ sửa: chạy được cả trên macOS (ls --time-style chỉ có ở bản GNU), và không bỏ sót hai lần sửa trong cùng một giây
+LAST_LINT=0; LAST_LINT_SIG=""; LINT_EVERY=300
+lint_sig() {
+  {
+    for f in "$W"/F-*/*.md "$W"/F-*/*/*.md "$RUN"/*.now "$RUN"/*.hist "$AGENTS" "$W/project.conf"; do
+      [ -f "$f" ] && printf '%s\n' "$f"
+    done
+    cat "$W"/F-*/*.md "$W"/F-*/*/*.md "$RUN"/*.now "$RUN"/*.hist "$AGENTS" "$W/project.conf" 2>/dev/null
+    git -C "$ROOT" for-each-ref --format='%(refname) %(objectname)' refs/heads refs/remotes/origin 2>/dev/null
+  } | cksum
+}
+
 tick() {
   data=$(scan)
+  beat
   # Agent trong agents.txt
   grep -v '^[[:space:]]*#' "$AGENTS" | grep -v '^[[:space:]]*$' | while read -r id role mode cmd; do
     # subagent: Master tự gọi trong phiên chat của nó, watch.sh không đánh thức và không báo
@@ -519,7 +577,7 @@ tick() {
       window) echo "$files" > "$RUN/$id.list"; open_window "$id" "$role" "$cmd" "$files" ;;
       *)
         make_prompt "$id" "$role" "$files" > "$RUN/$id.prompt"
-        if to_clipboard < "$RUN/$id.prompt"; then where="đã chép vào clipboard, mở công cụ rồi dán"; else where="xem workflow/.run/$id.prompt"; fi
+        if to_clipboard < "$RUN/$id.prompt"; then where="đã chép vào clipboard, mở công cụ rồi dán"; else where="không chép được vào clipboard (ứng dụng khác đang giữ hoặc máy đang khoá), lời nhắn ở workflow/.run/$id.prompt"; fi
         notify "Có việc cho $id ($role): $(echo $files). Lời nhắn $where." ;;
     esac
   done
@@ -535,10 +593,20 @@ $(owner_lines "$(echo "$data" | awk -F'|' '$1=="owner"')" | tr -d '`')"
   else
     rm -f "$RUN/owner.sig"
   fi
-  # Nhánh đã merge (cho monitor: dòng "Chờ bạn" cũ thành "đã merge, chờ Master dọn")
-  merged_scan > "$RUN/merged.tmp" 2>/dev/null && mv "$RUN/merged.tmp" "$RUN/merged.txt"
-  # Trạng thái bất thường: ghi cho STATUS.md và monitor, báo khi danh sách thay đổi
-  lint > "$RUN/lint.txt"
+  beat
+  # Nhánh đã merge và trạng thái bất thường: hai bước nặng nhất (nhiều lệnh git, fm). Chỉ chạy lại khi file trao đổi,
+  # dòng .now hay nhánh git có thay đổi, hoặc đã quá LINT_EVERY giây (lint có kiểm "chờ quá STALE giờ", theo đồng hồ)
+  sig=$(lint_sig); now=$(date +%s)
+  if [ "$sig" != "$LAST_LINT_SIG" ] || [ $((now - LAST_LINT)) -ge "$LINT_EVERY" ] || [ ! -f "$RUN/lint.txt" ]; then
+    LAST_LINT_SIG=$sig; LAST_LINT=$now
+    rm -f "$RUN/ismerged.cache"
+    # Nhánh đã merge (cho monitor: dòng "Chờ bạn" cũ thành "đã merge, chờ Master dọn")
+    merged_scan > "$RUN/merged.tmp" 2>/dev/null && mv "$RUN/merged.tmp" "$RUN/merged.txt"
+    beat
+    # Trạng thái bất thường: ghi cho STATUS.md và monitor, báo khi danh sách thay đổi
+    lint > "$RUN/lint.tmp" && mv "$RUN/lint.tmp" "$RUN/lint.txt"
+    beat
+  fi
   if [ -s "$RUN/lint.txt" ]; then
     s=$(cksum < "$RUN/lint.txt" | awk '{print $1}')
     if [ ! -f "$RUN/lint.sig" ] || [ "$s" != "$(cat "$RUN/lint.sig")" ]; then
@@ -616,7 +684,11 @@ monitor_check() {
   monitor_up || { say "Monitor đã dừng, mở lại."; monitor_start; }
 }
 
-beat() { echo "$(date +%s) $INTERVAL $$" > "$RUN/watch.beat"; }
+# beat: nhịp tim "<giây> <chu kỳ> <pid> <số giây vòng quét trước>". Ghi cả giữa các bước của tick (vòng quét có thể
+# lâu hơn ngưỡng 3 chu kỳ của monitor); số giây vòng trước để monitor nới ngưỡng thay vì báo nhầm "đã dừng".
+# Chỉ vòng lặp chính ghi (IN_LOOP), để --once / --lint không giả làm watch.sh đang chạy.
+TICK_SECS=0; IN_LOOP=0
+beat() { [ "$IN_LOOP" = 1 ] || return 0; echo "$(date +%s) $INTERVAL $$ $TICK_SECS" > "$RUN/watch.beat"; }
 
 # fetch_if_due: cứ FETCH phút thì `git fetch --prune origin` một lần (có remote origin), để dò MR đã merge.
 # Chỉ watch.sh fetch theo lịch; Master dùng ref nó lấy về. Lỗi thì chỉ báo một dòng, không dừng.
@@ -694,12 +766,16 @@ trap 'STOP_REASON="Ctrl+C"; exit 130' INT
 trap 'STOP_REASON="lệnh --stop"; exit 143' TERM
 trap 'STOP_REASON="terminal bị đóng"; KEEP_MON=1; exit 129' HUP
 SRC_SIG=$(cksum < "$W/watch.sh")
+IN_LOOP=1
 beat
 say "Bắt đầu theo dõi $W, quét mỗi $INTERVAL giây. Dừng: Ctrl+C, hoặc sh workflow/watch.sh --stop ở terminal khác."
 monitor_start
 while true; do
+  t0=$(date +%s)
   fetch_if_due
+  beat
   tick
+  TICK_SECS=$(( $(date +%s) - t0 ))
   beat
   monitor_check
   # watch.sh vừa được cập nhật (ví dụ chép bộ khởi đầu mới): nạp lại bản mới, nếu file đã chép xong và đúng cú pháp
