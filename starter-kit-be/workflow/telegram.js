@@ -320,7 +320,7 @@ function createBot(cfg, api) {
     const ok = parsed.exitCode === 0;
     const sid = parsed.sessionId ? parsed.sessionId.slice(0, 8) : '-';
     const how = parsed.mode === 'resumed' ? 'phiên cũ' : 'phiên mới';
-    const repo = parsed.repo ? ` · repo ${parsed.repo}` : '';
+    const repo = parsed.repo && parsed.repo !== '*' ? ` · repo ${parsed.repo}` : '';
     const waiting = parsed.stillWaiting && parsed.stillWaiting.length ? `\n⚠ Còn file chờ ${id}: ${parsed.stillWaiting.join(', ')}` : '';
     const head = `${ok ? '✅' : '❌'} ${id} · ${how} ${sid}${repo} · ${formatDuration(elapsedMs)}${ok ? '' : ` · mã ${parsed.exitCode}`}`;
     const body = parsed.response || (ok ? '(không có nội dung trả lời)' : `Xem log: ${parsed.logPath}`);

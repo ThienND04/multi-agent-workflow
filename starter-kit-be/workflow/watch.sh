@@ -306,7 +306,7 @@ lint_slots() {
 }
 
 # repo_names: các tên repo trong repos.conf, mỗi dòng một tên
-repo_names() { awk '$0 !~ /^[[:space:]]*(#|$)/ { print $1 }' "$REPOS"; }
+repo_names() { awk '{ sub(/\r$/, "") } $0 !~ /^[[:space:]]*(#|$)/ { print $1 }' "$REPOS"; }
 
 # list_values <giá trị kiểu [a, b] hoặc a b>: mỗi phần tử một dòng
 list_values() { printf '%s\n' "$1" | tr -d "[]\"'" | tr ', ' '\n\n' | awk 'NF'; }
@@ -315,7 +315,7 @@ list_values() { printf '%s\n' "$1" | tr -d "[]\"'" | tr ', ' '\n\n' | awk 'NF'; 
 lint_home() {
   names=" $(repo_names | tr '\n' ' ')"
   [ "$names" != " " ] || echo "\`workflow/repos.conf\`: chưa có repo nào"
-  awk '$0 !~ /^[[:space:]]*(#|$)/ && (NF < 4 || ($3 != "merge" && $3 != "mr")) {
+  awk '{ sub(/\r$/, "") } $0 !~ /^[[:space:]]*(#|$)/ && (NF < 4 || ($3 != "merge" && $3 != "mr")) {
     printf "`workflow/repos.conf`: dòng của %s phải đủ 4 cột: tên, nhánh chính, merge|mr, tiền tố nhánh (hook sẽ chặn mọi push của repo này)\n", $1 }' "$REPOS"
   for n in $names; do
     _lh_top=$(git -C "$ROOT/$n" rev-parse --show-toplevel 2>/dev/null)
@@ -332,7 +332,7 @@ lint_home() {
   done
   for s in "$W"/streams/*.conf; do
     [ -f "$s" ] || continue
-    awk '$0 !~ /^[[:space:]]*(#|$)/ { print $1 }' "$s" | while read -r r; do
+    awk '{ sub(/\r$/, "") } $0 !~ /^[[:space:]]*(#|$)/ { print $1 }' "$s" | while read -r r; do
       case "$names " in *" $r "*) ;; *) echo "\`${s#$W/}\`: repo $r không có trong repos.conf" ;; esac
     done
   done

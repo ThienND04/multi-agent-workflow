@@ -47,8 +47,11 @@ while [ $# -gt 0 ]; do
       ;;
     --repo)
       [ $# -ge 2 ] || fail "--repo thiếu tên repo. $usage_msg"
-      case "$2" in ''|-*|/*|*..*|*' '*) fail "tên repo không hợp lệ: $2" ;; esac
-      HOME_REPOS="$HOME_REPOS $2"
+      # Bỏ dấu / cuối (tab tự điền tên thư mục); repos.conf chỉ nhận thư mục con trực tiếp của nhà chung
+      want=$2
+      while [ "${want%/}" != "$want" ]; do want=${want%/}; done
+      case "$want" in ''|-*|*/*|*..*|*' '*|*[*?[]*) fail "tên repo không hợp lệ: $2 (chỉ tên thư mục con trực tiếp)" ;; esac
+      HOME_REPOS="$HOME_REPOS $want"
       shift
       ;;
     -*)
@@ -66,15 +69,16 @@ done
 [ -d "$TARGET" ] || fail "không có thư mục $TARGET"
 [ "$DRY_RUN" = 0 ] || [ "$UPDATE" = 1 ] || fail "--dry-run chỉ dùng cùng --update. $usage_msg"
 
-TARGET=$(cd "$TARGET" && pwd)
-[ "$KIT" != "$TARGET" ] || fail "thư mục dự án trùng thư mục kit"
+# Đường dẫn thật (bỏ symlink, ví dụ /tmp của macOS là /private/tmp): git trả đường dẫn thật, so mới khớp
+TARGET=$(cd "$TARGET" && pwd -P)
+[ "$(cd "$KIT" && pwd -P)" != "$TARGET" ] || fail "thư mục dự án trùng thư mục kit"
 [ "$HOME_INSTALL" = 0 ] || [ "$UPDATE" = 0 ] || fail "--home chỉ dùng khi cài mới; --update tự nhận ra nhà chung"
 [ "$HOME_INSTALL" = 0 ] || [ "$LOCAL" = 0 ] || fail "--home không đi cùng --local (nhà chung vốn nằm ngoài các repo)"
 [ -z "$HOME_REPOS" ] || [ "$HOME_INSTALL" = 1 ] || fail "--repo chỉ dùng cùng --home"
 # Kiểm --repo trước khi chép gì, để gõ sai tên không để lại một nhà chung cài dở (không cài lại được)
 for want in $HOME_REPOS; do
-  top=$(git -C "$TARGET/$want" rev-parse --show-toplevel 2>/dev/null) && top=$(cd "$top" && pwd) &&
-    [ "$top" = "$(cd "$TARGET/$want" && pwd)" ] || fail "--repo $want: $TARGET/$want không phải thư mục gốc của một repo git"
+  top=$(git -C "$TARGET/$want" rev-parse --show-toplevel 2>/dev/null) && top=$(cd "$top" && pwd -P) &&
+    [ "$top" = "$(cd "$TARGET/$want" && pwd -P)" ] || fail "--repo $want: $TARGET/$want không phải thư mục gốc của một repo git"
 done
 
 # Nhà chung: cài mới bằng --home, hoặc cập nhật một nơi đã có workflow/repos.conf. Không cần là repo git.
@@ -90,7 +94,7 @@ if [ "$IS_HOME" = 0 ]; then
 fi
 
 # home_repos: tên các repo đang bật trong repos.conf của nhà chung
-home_repos() { awk '$0 !~ /^[[:space:]]*(#|$)/ { print $1 }' "$TARGET/workflow/repos.conf" 2>/dev/null; }
+home_repos() { awk '{ sub(/\r$/, "") } $0 !~ /^[[:space:]]*(#|$)/ { print $1 }' "$TARGET/workflow/repos.conf" 2>/dev/null; }
 
 # exclude_in_repo <repo>: file máy cục bộ mà agent sinh trong worktree của repo con (slot, báo cáo review)
 # không bao giờ được commit; ghi vào .git/info/exclude của repo đó (không đụng .gitignore của team).

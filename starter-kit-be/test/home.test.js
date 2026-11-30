@@ -762,7 +762,8 @@ test('husky trong worktree: run.sh chép hook chặn push vào worktree, push t�
   git(base, 'init', '-q', '--bare', bare);
   git(worker, 'remote', 'add', 'origin', bare);
   const wt = addWorktree(home, 'worker', 'F-002-T-01', 'feature/h-t01');
-  huskyStubs(wt); // husky tự sinh .husky/_ trong worktree khi cài gói
+  // Worktree mới: KHÔNG có .husky/_ (husky chưa chạy ở đây, bị .gitignore) — run.sh phải tự dựng
+  assert.equal(fs.existsSync(path.join(wt, '.husky', '_')), false);
   const before = run('git', ['-C', wt, 'push', 'origin', 'feature/h-t01'], { env });
   assert.equal(before.status, 0, 'chưa chạy run.sh: worktree chưa có hook (lỗ đã biết, ghi ở README)');
   const r = run('sh', [path.join(wf, 'run.sh'), 'test', wt, 'worker'], { cwd: home });
@@ -789,4 +790,100 @@ test('install-kit --home: --repo sai thì dừng trước khi chép gì', t => {
   assert.notEqual(r.status, 0);
   assert.equal(fs.existsSync(path.join(base, 'workflow')), false, 'không để lại nhà chung cài dở');
   assert.equal(run('sh', [path.join(KIT_DIR, 'install-kit.sh'), base, '--home', '--repo', 'api']).status, 0);
+});
+
+// ---------- Hồi quy sau review vòng 3 ----------
+
+test('install-kit --home: đường dẫn qua symlink và --repo có dấu / cuối vẫn bật đúng repo', t => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'ag-home-sym-'));
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  makeRepo(path.join(base, 'real', 'h', 'api'));
+  fs.symlinkSync(path.join(base, 'real'), path.join(base, 'link'));
+  const r = run('sh', [path.join(KIT_DIR, 'install-kit.sh'), path.join(base, 'link', 'h'), '--home', '--repo', 'api/']);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(fs.readFileSync(path.join(base, 'real', 'h', 'workflow', 'repos.conf'), 'utf8'), /^api\s+develop\s+mr/m);
+  assert.notEqual(run('sh', [path.join(KIT_DIR, 'install-kit.sh'), path.join(base, 'x'), '--home', '--repo', 'a/b']).status, 0);
+});
+
+test('hooks/install.sh: thư mục hook tương đối do team theo dõi (.githooks) thì hook kit bị bỏ qua cục bộ, không thành file lạ', t => {
+  const { home, wf } = createHome(t);
+  const web = path.join(home, 'web');
+  makeRepo(web);
+  fs.mkdirSync(path.join(web, '.githooks'));
+  fs.writeFileSync(path.join(web, '.githooks', 'pre-commit'), '#!/bin/sh\n', { mode: 0o755 });
+  git(web, 'add', '.githooks/pre-commit');
+  git(web, 'commit', '-q', '-m', 'hooks');
+  git(web, 'config', 'core.hooksPath', '.githooks');
+  fs.appendFileSync(path.join(wf, 'repos.conf'), 'web develop mr feature/\n');
+  assert.equal(run('sh', [path.join(wf, 'hooks', 'install.sh')], { cwd: home }).status, 0);
+  assert.ok(fs.existsSync(path.join(web, '.githooks', 'pre-push')));
+  assert.equal(git(web, 'status', '--porcelain'), '', 'hook kit không hiện thành file lạ');
+});
+
+test('watch.sh --lint: file luồng lưu kiểu Windows (CRLF) không báo lỗi sai', t => {
+  const { home, wf } = createHome(t);
+  writeUnit(wf, 'api', 'api');
+  writeUnit(wf, 'worker', 'worker');
+  fs.writeFileSync(path.join(wf, 'streams', 'push.conf'), 'api\r\nworker  fix/x\r\n');
+  fs.writeFileSync(path.join(wf, 'repos.conf'), fs.readFileSync(path.join(wf, 'repos.conf'), 'utf8').replace(/\n/g, '\r\n'));
+  assert.equal(run('sh', [path.join(wf, 'hooks', 'install.sh')], { cwd: home }).status, 0);
+  const r = run('sh', [path.join(wf, 'watch.sh'), '--lint'], { cwd: home });
+  assert.equal(r.status, 0, r.stdout);
+});
+
+test('một repo có UNIT_REPO trỏ repo con (bố cục bản thử): hook cũng cài vào repo con, --check báo khi thiếu', t => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'ag-proto-'));
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const root = path.join(base, 'docs');
+  makeRepo(root);
+  assert.equal(run('sh', [path.join(KIT_DIR, 'install-kit.sh'), root]).status, 0);
+  const sub = path.join(root, 'api');
+  makeRepo(sub);
+  fs.writeFileSync(path.join(root, 'workflow', 'stack', 'api.sh'), 'UNIT_REPO=api   # repo con\nstack_test() { :; }\n');
+  assert.equal(run('sh', [path.join(root, 'workflow', 'hooks', 'install.sh'), '--check'], { cwd: root }).status, 1);
+  assert.equal(run('sh', [path.join(root, 'workflow', 'hooks', 'install.sh')], { cwd: root }).status, 0);
+  assert.ok(fs.readFileSync(path.join(sub, '.git', 'hooks', 'pre-push'), 'utf8').includes('workflow-multi-agent: block-push'));
+  assert.equal(run('sh', [path.join(root, 'workflow', 'hooks', 'install.sh'), '--check'], { cwd: root }).status, 0);
+});
+
+test('agent.js nhà chung: việc chờ ở hai repo thì mỗi lượt một repo, đúng phiên của repo đó; wake --new báo phiên mới', t => {
+  const { wf, home, env, base, callLog } = createHome(t);
+  const agentSh = path.join(wf, 'agent.sh');
+  const task = (f, id, repo, to) => [`${f}/tasks/${id}.md`, `---\nid: ${id}\ntitle: x\nstatus: ready\nto: ${to}\nassignee: coder-01\ntester: tester-01\nrepo: ${repo}\n---\n`];
+  const runCoder = () => JSON.parse(run('sh', [agentSh, 'run', 'coder-01', '--json'], { cwd: home, env }).stdout);
+  writeFeature(wf, Object.fromEntries([task('F-001-a', 'T-01', 'api', 'coder-01')]));
+  const a1 = runCoder();
+  writeFeature(wf, Object.fromEntries([task('F-001-a', 'T-01', 'api', 'none'), task('F-002-b', 'T-01', 'worker', 'coder-01')]));
+  const w1 = runCoder();
+  // cả hai việc cùng chờ coder-01
+  writeFeature(wf, Object.fromEntries([task('F-001-a', 'T-01', 'api', 'coder-01'), task('F-002-b', 'T-01', 'worker', 'coder-01')]));
+  const t3 = runCoder();
+  assert.equal(t3.repo, 'api', 'lượt này chỉ một repo');
+  assert.equal(t3.sessionId, a1.sessionId, 'đúng phiên của api');
+  assert.match(readCalls(callLog)[2].prompt, /F-001-a\/tasks\/T-01\.md/);
+  assert.doesNotMatch(readCalls(callLog)[2].prompt, /F-002-b/, 'việc của worker để lượt sau');
+  writeFeature(wf, Object.fromEntries([task('F-001-a', 'T-01', 'api', 'none')]));
+  const t4 = runCoder();
+  assert.equal(t4.repo, 'worker');
+  assert.equal(t4.sessionId, w1.sessionId);
+
+  // lời nhắn không kèm việc: ô phiên riêng, không lấy phiên repo gần nhất
+  writeFeature(wf, Object.fromEntries([task('F-002-b', 'T-01', 'worker', 'none')]));
+  const m = JSON.parse(run('sh', [agentSh, 'run', 'coder-01', '--msg', 'hoi nhanh', '--json'], { cwd: home, env }).stdout);
+  assert.equal(m.mode, 'new');
+  assert.ok(![a1.sessionId, w1.sessionId].includes(m.sessionId));
+
+  // wake --new với agent tự sinh session (opencode): báo phiên mới, không phải phiên cũ của repo
+  fs.writeFileSync(path.join(base, 'bin', 'opencode'), `#!/usr/bin/env node
+const a = process.argv.slice(2); const i = a.indexOf('--session');
+const s = i >= 0 ? a[i + 1] : 'ses_' + Math.random().toString(16).slice(2, 10);
+setTimeout(() => { console.log(JSON.stringify({ type: 'text', sessionID: s, part: { text: 'ok' } }));
+console.log(JSON.stringify({ type: 'step_finish', sessionID: s, part: { cost: 0 } })); }, 300);
+`, { mode: 0o755 });
+  const agentsFile = path.join(wf, 'agents.txt');
+  fs.writeFileSync(agentsFile, fs.readFileSync(agentsFile, 'utf8').replace(/^coder-02\s.*$/m, 'coder-02 coder auto opencode --model x'));
+  const first = JSON.parse(run('sh', [agentSh, 'run', 'coder-02', '--msg', 'x', '--repo', 'api', '--json'], { cwd: home, env }).stdout);
+  const w = JSON.parse(run('sh', [agentSh, 'wake', 'coder-02', '--new', '--msg', 'y', '--repo', 'api', '--json'], { cwd: home, env }).stdout);
+  assert.notEqual(w.sessionId, first.sessionId, 'wake --new không báo phiên cũ');
+  run('sh', [agentSh, 'wait', 'coder-02', '--timeout', '1'], { cwd: home, env });
 });

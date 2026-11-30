@@ -123,12 +123,15 @@ install_repo() {
     return 1
   fi
   write_hook "$_ir_dst" "$2" "$3" || { echo "Không chép được hook vào $_ir_dst."; return 1; }
-  if [ "$_ir_husky" = 1 ]; then
-    exclude_local "$1" "$_ir_dst"
-    echo "$1 dùng husky: đã cài hook vào $_ir_dst và thêm vào .git/info/exclude (không bao giờ bị commit)."
-  else
-    echo "Đã cài hook chặn push: $_ir_dst"
-  fi
+  # Hook nằm trong cây làm việc (husky, hay core.hooksPath tương đối như .githooks của team): bỏ qua cục bộ,
+  # để không hiện thành file lạ và không bao giờ bị commit
+  _ir_gd=$(git -C "$1" rev-parse --absolute-git-dir 2>/dev/null)
+  case "$_ir_dst" in
+    "$_ir_gd"/*) echo "Đã cài hook chặn push: $_ir_dst" ;;
+    *)
+      exclude_local "$1" "$_ir_dst"
+      echo "$1: đã cài hook vào $_ir_dst (trong cây làm việc) và thêm vào .git/info/exclude (không bao giờ bị commit)." ;;
+  esac
   return 0
 }
 
@@ -140,7 +143,7 @@ if [ -f "$wf_dir/repos.conf" ]; then
   rc=0
   count=0
   # Đọc trước danh sách repo: vòng lặp chạy git, không để git nuốt stdin của read
-  repos=$(awk '$0 !~ /^[[:space:]]*(#|$)/ { print $1 }' "$wf_dir/repos.conf")
+  repos=$(awk '{ sub(/\r$/, "") } $0 !~ /^[[:space:]]*(#|$)/ { print $1 }' "$wf_dir/repos.conf")
   set -f   # tên repo không được bung thành mẫu file
   for name in $repos; do
     count=$((count + 1))
@@ -161,7 +164,21 @@ if [ -f "$wf_dir/repos.conf" ]; then
 fi
 
 root=$(git -C "$wf_dir" rev-parse --show-toplevel 2>/dev/null) || { echo "Không phải repo git. Chạy git init trước."; exit 1; }
-install_repo "$root" "" "" || exit 1
+rc=0
+install_repo "$root" "" "" || rc=1
+# Một repo mà file unit trỏ repo con (UNIT_REPO, bố cục kiểu bản thử trước nhà chung): repo con cũng phải có hook,
+# vì worktree của agent tạo trong repo con. Nên chuyển sang nhà chung (workflow/repos.conf).
+for unit_file in "$wf_dir"/stack/*.sh; do
+  [ -f "$unit_file" ] || continue
+  case "$(basename "$unit_file")" in _*) continue ;; esac
+  sub=$(sed -n 's/^UNIT_REPO=//p' "$unit_file" | tail -n 1 | sed 's/[[:space:]]#.*$//' | tr -d "\"' \r")
+  case "$sub" in ''|.|/*|..|../*|*/..|*/../*) continue ;; esac
+  [ -d "$root/$sub" ] || continue
+  case " ${seen_subs:-} " in *" $sub "*) continue ;; esac
+  seen_subs="${seen_subs:-} $sub"
+  install_repo "$root/$sub" "" "" || rc=1
+done
+[ "$rc" = 0 ] || exit 1
 [ "$mode" = install ] || exit 0
 base=$(sed -n 's/^BASE_BRANCH=//p' "$wf_dir/project.conf" 2>/dev/null | tail -n 1 | tr -d '" ')
 delivery=$(sed -n 's/^DELIVERY=//p' "$wf_dir/project.conf" 2>/dev/null | tail -n 1 | tr -d '" ')

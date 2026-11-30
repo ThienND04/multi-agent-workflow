@@ -70,7 +70,7 @@ resolve_root() {
 
 # repo_listed <tên>: tên có trong cột đầu của workflow/repos.conf không (bỏ dòng trống và chú thích).
 repo_listed() {
-  awk -v n="$1" '$0 !~ /^[[:space:]]*(#|$)/ && $1 == n { found = 1 } END { exit !found }' "$ROOT/workflow/repos.conf"
+  awk -v n="$1" '{ sub(/\r$/, "") } $0 !~ /^[[:space:]]*(#|$)/ && $1 == n { found = 1 } END { exit !found }' "$ROOT/workflow/repos.conf"
 }
 
 list_worktrees() {
@@ -156,10 +156,18 @@ ensure_worktree_hook() {
   _ewh_hp=$(git -C "$REPO_ROOT" config --get core.hooksPath 2>/dev/null) || return 0
   case $_ewh_hp in ''|/*|[A-Za-z]:*) return 0 ;; esac
   _ewh_rel="$_ewh_hp/pre-push"
-  if [ "$(basename "$_ewh_hp")" = "_" ] && [ -f "$REPO_ROOT/$_ewh_hp/h" ]; then _ewh_rel="$(dirname "$_ewh_hp")/pre-push"; fi
+  _ewh_husky=0
+  if [ "$(basename "$_ewh_hp")" = "_" ] && [ -f "$REPO_ROOT/$_ewh_hp/h" ]; then _ewh_rel="$(dirname "$_ewh_hp")/pre-push"; _ewh_husky=1; fi
   _ewh_src="$REPO_ROOT/$_ewh_rel"
   _ewh_dst="$WT/$_ewh_rel"
   grep -qF 'workflow-multi-agent: block-push' "$_ewh_src" 2>/dev/null || return 0
+  # husky v9: git chạy $WT/.husky/_/pre-push (bộ chuyển tiếp husky tự sinh, bị .gitignore "*"), worktree mới chưa
+  # có thư mục đó (chưa cài gói, hay cài với HUSKY=0) thì hook không bao giờ chạy: chép cả bộ chuyển tiếp sang
+  if [ "$_ewh_husky" = 1 ] && [ ! -f "$WT/$_ewh_hp/pre-push" ] && [ -f "$REPO_ROOT/$_ewh_hp/pre-push" ]; then
+    mkdir -p "$WT/$_ewh_hp" && cp -p "$REPO_ROOT/$_ewh_hp"/* "$WT/$_ewh_hp"/ 2>/dev/null &&
+      cp -p "$REPO_ROOT/$_ewh_hp/.gitignore" "$WT/$_ewh_hp/" 2>/dev/null
+    [ -f "$WT/$_ewh_hp/pre-push" ] || log "cảnh_báo=không dựng được $WT/$_ewh_hp (bộ chuyển tiếp của husky)"
+  fi
   cmp -s "$_ewh_src" "$_ewh_dst" && return 0
   # File của team (được git theo dõi) thì không đụng: phần chặn push phải gộp tay ở đó
   if git -C "$WT" ls-files --error-unmatch "$_ewh_rel" >/dev/null 2>&1; then
