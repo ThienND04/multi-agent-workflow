@@ -71,14 +71,34 @@ const cut=(t,n)=>t.length>n?t.slice(0,Math.max(1,n-1))+'…':t;
 // Lối đi thảm đỏ từ AX, rộng AW, chính giữa là bàn của bạn. TOP: dãy bàn đầu tiên. Dưới cùng là góc nghỉ.
 // TOP: dãy bàn đầu tiên; lối chó mèo phía trên nó, q4(TOP-12)=204, nằm dưới hàng biển tên thứ ba ở cây nước (y 162-182),
 // để con vật (lớp #pets nằm trên cảnh) không che tên và không chặn cú bấm vào agent ở cây nước
-const W=720, FLOOR_Y=118, LX=24, BR=640, AX=652, AW=48, OWNER_X=AX+AW/2, COL0=LX+124, STEP=98, PER_ROW=5, ROW_H=130, HEAD=30, TOP=216, GAP=24;
+// W, LX, BR, AX, OWNER_X, PER_ROW đổi theo bề rộng cửa sổ (sceneLayout): cảnh rộng hết màn hình, dãy bàn dài ra thay vì phóng to
+let W=720, LX=24, BR=640, AX=652, OWNER_X=676, PER_ROW=5;
+const FLOOR_Y=118, AW=48, STEP=98, ROW_H=130, HEAD=30, TOP=216, GAP=24;
+// Bề rộng tối thiểu (mọi đồ trên tường bên trái, bảng trắng, bàn của bạn vừa khít ở 720), khoảng từ mép phải cảnh tới lối thảm
+// đỏ, và mép trái thảm các dãy bàn khi không có phòng chờ bên trái
+const W_MIN=720, AX_FROM_RIGHT=68, BR_GAP=12, LX_BASE=24;
+// Mật độ: SCENE_UPX điểm ảnh màn hình mỗi đơn vị cảnh (như cảnh cũ 720 đơn vị ở khung 1200px). Cảnh cao quá màn hình thì
+// thử nhỏ dần theo FIT_SCALES (rộng thêm đơn vị, dãy bàn xếp được nhiều hơn, cảnh thấp lại) nhưng không dưới 0.8: chữ 7 đơn vị
+// còn khoảng 9px. FIT_VIEW: phần chiều cao cửa sổ dành cho cảnh (chừa thanh nút dưới cảnh). SCENE_MIN_PX khớp min-width CSS
+const SCENE_UPX=1200/W_MIN, FIT_SCALES=[1,.9,.8], FIT_VIEW=.92, SCENE_MIN_PX=900;
+// Phòng chờ cột trái (cảnh đủ rộng): người rảnh ngoài sức chứa cây nước, Master rảnh thật ngồi sofa ở đây. WR_X0: mép trái
+// cột (lối dọc chó mèo XL và lối người đi chơi chạy bên trái nó), WR_W: rộng cột; cảnh hẹp hơn WR_MIN_W thì dùng góc nghỉ
+// dưới cùng (chỉ vài chỗ). WR_PITCH: một hàng sofa (bong bóng trên đầu tới hai hàng biển tên so le dưới sofa)
+const WR_X0=36, WR_W=124, WR_MIN_W=W_MIN+WR_W+40, WR_PITCH=100, WR_HEAD_DY=36, WR_SOFA_DX=8, WR_SEAT_DX=[26,70];
 // HOLE_X: lỗ chuột ở chân tường, giữa cửa và bảng trắng, trên lối sát tường (lối này bắt đầu sau cây nước, xem BASE_X0).
 // DOOR_X: mép trái cửa (quản đốc của hoạt hình vui ra vào ở đây)
 const BED_X=200, HOLE_X=360, DOOR_X=298;
 // Khối gọn: tính năng có tối đa COMPACT_SEATS chỗ (Master và 1-2 người: làn nhanh, đang làm rõ, làm trực tiếp) chỉ rộng
-// nửa hàng, hai khối gọn chung một hàng, để vài việc nhỏ không mỗi việc chiếm cả một dãy bàn trống, đẩy dãy khác xuống dưới.
-// HALF_W đủ chỗ cho bàn Master, hai bàn và biển tên của bàn cuối: SEAT_DX + STEP + 72/2 + DESK_LBL_W/2 = 306
-const COMPACT_SEATS=3, MID_GAP=4, HALF_W=(BR-LX-MID_GAP)/2, SEAT_DX=COL0-LX;
+// HALF_W (nửa hàng ở cảnh 720), đứng cạnh khối khác (packRows), để vài việc nhỏ không mỗi việc chiếm cả một dãy bàn trống.
+// HALF_W đủ chỗ cho bàn Master, hai bàn và biển tên của bàn cuối: SEAT_DX + STEP + 72/2 + DESK_LBL_W/2 = 306.
+// SEAT_DX: bàn người đầu tiên cách mép trái khối (sau bàn Master)
+const COMPACT_SEATS=3, MID_GAP=4, HALF_W=306, SEAT_DX=124;
+// Bề rộng thật của khối có n người (không kể Master): bàn cuối ở SEAT_DX+(n-1)*STEP, cộng nửa bàn và nửa biển tên (84).
+// Khối chỉ có Master (hay khối gọn) không hẹp hơn HALF_W: tiêu đề khối còn chỗ cho tên và nhãn trạng thái
+const SEAT_TAIL=84;
+const blockWidth=n=>Math.max(HALF_W,n>0?SEAT_DX+(n-1)*STEP+SEAT_TAIL:0);
+// Số bàn tối đa một hàng của khối khi thảm rộng room
+const seatsPerRow=room=>Math.max(1,Math.floor((room-SEAT_DX-SEAT_TAIL)/STEP)+1);
 // Khối phiên chat (Master không cầm tính năng nào đang mở) không phải tính năng nào: màu trung tính, không lấy màu của bảng màu tính năng
 const DIRECT_COLOR='#6f7f94';
 // Biển tên rộng tối đa bằng khoảng cách tâm hai bàn kề nhau trừ 2, để không đè biển bên cạnh.
@@ -173,17 +193,139 @@ function blockHead(b,x,y,w){
   +RR(lx,y+9,lnw,12,3,'rgba(255,255,255,.16)',' stroke="#ffffff" stroke-width="1"')+T(lx+lnw/2,y+17.6,LANE_FS,'#ffffff',lane.chip)+'</g>';
  return s;
 }
-// Xếp khối thành hàng: khối lớn chiếm cả hàng; khối gọn rộng nửa hàng, khối gọn kế tiếp lấp nửa còn trống của hàng
-// trước (kể cả khi có khối lớn xen giữa), để vài việc nhỏ không mỗi việc một hàng
-function layoutRows(blocks){
- const rows=[];let half=null;
- blocks.forEach(b=>{
-  if(!b.compact){rows.push({h:b.h,cells:[{b,x:LX,w:BR-LX}]});return}
-  if(half){half.cells.push({b,x:LX+HALF_W+MID_GAP,w:HALF_W});half.h=Math.max(half.h,b.h);half=null;return}
-  half={h:b.h,cells:[{b,x:LX,w:HALF_W}]};rows.push(half);
- });
- return rows;
+// Xếp kệ (hàm thuần, test gọi thẳng): items [{w,compact}] theo thứ tự, mỗi khối vào hàng đầu tiên còn đủ chỗ (room: bề rộng
+// thảm, gap: khe giữa hai khối), không thì mở hàng mới; vài việc nhỏ đứng cạnh nhau thay vì mỗi việc một hàng. Phần thừa của
+// hàng chia đều cho các khối trong hàng (thảm liền mạch tới mép phải), trừ hàng chỉ có một khối gọn: giữ bề rộng thật như cũ.
+// Trả về [{cells:[{i,x,w}]}], x tính từ mép trái thảm
+function packRows(items,room,gap){
+ const rows=[];
+ items.forEach((it,i)=>{const w=Math.min(it.w,room);
+  const r=rows.find(q=>q.used+gap+w<=room+1e-6);
+  if(r){r.cells.push({i,x:r.used+gap,w});r.used+=gap+w}else rows.push({used:w,cells:[{i,x:0,w}]})});
+ rows.forEach(r=>{const n=r.cells.length,extra=room-r.used;
+  if(extra<=0||(n===1&&items[r.cells[0].i].compact))return;
+  r.cells.forEach((c,k)=>{c.x+=k*extra/n;c.w+=extra/n})});
+ return rows.map(r=>({cells:r.cells}));
 }
+function layoutRows(blocks){
+ return packRows(blocks.map(b=>({w:b.w,compact:b.compact})),BR-LX,MID_GAP).map(r=>{
+  const cells=r.cells.map(c=>({b:blocks[c.i],x:LX+c.x,w:c.w}));
+  return{h:Math.max(...cells.map(c=>c.b.h)),cells}});
+}
+// Phòng chờ đang ở cột trái (true) hay dùng góc nghỉ dưới cùng (false); sceneLayout đặt lại theo W
+let WR_ON=false;
+// Bố cục theo bề rộng cảnh w (đơn vị): W bội số 4 (lối chó mèo là lưới 4 đơn vị, XR = W-44 phải nằm trên lưới, kẻo lối
+// ngang không nối được lối dọc). Gán lại cả các giá trị phụ thuộc khai ở file sau (04-pets, 05-fun, 06-foreman, 07-play):
+// build() chỉ chạy khi cả script đã nạp xong nên các biến đó đã có
+function sceneLayout(w){
+ W=Math.max(W_MIN,Math.round(w/4)*4);AX=W-AX_FROM_RIGHT;BR=AX-BR_GAP;OWNER_X=AX+AW/2;
+ WR_ON=W>=WR_MIN_W;LX=WR_ON?WR_X0+WR_W+GAP:LX_BASE;PER_ROW=seatsPerRow(BR-LX);
+ XR=OWNER_X;BASE_END=q4(AX-32);XIN=WR_ON?LX-12:XL;
+ // quản đốc đổi hàng ở lối dọc giữa phòng chờ và các dãy bàn (lối mép trái băng qua sofa ở mỗi kênh ngang)
+ FM_AISLE_L=WR_ON?XIN:FUN_AISLE_X;FM_AISLE_R=OWNER_X;FETCH_FROM_X=OWNER_X-10;
+ funLayout(W-W_MIN);
+}
+// Số hàng bàn, chiều cao, bề rộng thật của từng khối theo PER_ROW hiện tại
+function sizeBlocks(blocks){blocks.forEach(b=>{const n=b.others.length;b.rows=Math.max(1,Math.ceil(n/PER_ROW));b.h=HEAD+b.rows*ROW_H+6;b.w=blockWidth(Math.min(n,PER_ROW))})}
+/* ---------- phòng chờ ---------- */
+// Góc nghỉ dưới cùng (cảnh hẹp): người ngồi đúng các chỗ sofa, ghế lười mà người đi chơi vẫn ngồi (FUN_POI)
+const bottomSeats=()=>FUN_POI.sofa.seats.map(x=>({name:'sofa',x})).concat(FUN_POI.beanbag.seats.map(x=>({name:'beanbag',x})));
+const WR_MAX_ROWS=8; // cột phòng chờ tối đa ngần này hàng sofa (16 người), hơn nữa thì ghi tên dưới cảnh
+// Chia người rảnh (free đã xếp ưu tiên: chờ, chạy rồi mới tới rảnh) vào cây nước và phòng chờ (hàm thuần, test gọi thẳng).
+// loungeFirst(a): Master rảnh thật, ngồi phòng chờ trước; người khác đứng cây nước tới coolerMax, thừa thì vào phòng chờ tới
+// loungeCap; phòng chờ hết chỗ mà cây nước còn chỗ thì đứng cây nước; còn lại không có chỗ (#moreAgents ghi tên)
+function seatPlan(free,loungeFirst,coolerMax,loungeCap){
+ let cooler=free.filter(a=>!loungeFirst(a)).slice(0,coolerMax);
+ // Master rảnh thật được chỗ phòng chờ trước người thừa ở cây nước (họ không có chỗ nào khác)
+ const rest0=free.filter(a=>!cooler.includes(a)),rest=rest0.filter(loungeFirst).concat(rest0.filter(a=>!loungeFirst(a)));
+ const lounge=rest.slice(0,loungeCap),left=rest.slice(loungeCap);
+ const spare=Math.max(0,coolerMax-cooler.length);
+ cooler=cooler.concat(left.slice(0,spare));
+ return{cooler,lounge,hidden:left.slice(spare)};
+}
+// Việc của người ngồi phòng chờ, cố định theo ID (hàm thuần): uống nước, đọc sách, xem điện thoại, ngủ gật.
+// Còn việc (file chờ, đang chạy, trạng thái không phải rảnh) thì không bao giờ ngủ gật
+const LOUNGE_ACTS=['cup','book','phone','nap'];
+const loungeActivity=(id,hasWork)=>{const h=hashN('lounge|'+id);return hasWork?LOUNGE_ACTS[h%3]:LOUNGE_ACTS[h%4]};
+// Chỗ ngồi thứ k trong phòng chờ: cột trái thì hàng sofa k/2, chỗ k%2; góc nghỉ dưới cùng thì chỗ thứ k của bottomSeats.
+// y: đỉnh đầu người ngồi (đáy sofa ở y + WR_HEAD_DY, như người đi chơi ngồi sofa: FUN.loungeY = đáy góc nghỉ - 36)
+function loungeSeatAt(k,laneB){
+ if(WR_ON){const r=Math.floor(k/2),c=k%2,y=TOP+22+r*WR_PITCH;
+  return{x:WR_X0+WR_SOFA_DX+WR_SEAT_DX[c],y,seat:{name:'wr',x:WR_X0+WR_SOFA_DX+WR_SEAT_DX[c],y},lblY:y+WR_HEAD_DY+2+c*(LBL_H+1),lblW:2*(WR_SEAT_DX[0]+WR_SOFA_DX-PX)}}
+ const b=bottomSeats()[k],y=laneB-FUN_LOUNGE_DY;
+ // hai chỗ sofa sát nhau (cách 44): biển tên so le hai hàng để mỗi biển đủ rộng
+ return{x:b.x,y,seat:b,lblY:y+WR_HEAD_DY+2+(k===1?LBL_H+1:0),lblW:80};
+}
+// Thảm phòng chờ: màu thảm góc nghỉ (lounge() ở 02-art.js) để hai chỗ nghỉ cùng một kiểu
+const WR_RUG='#7b9ac9';
+// Tường mới khi cảnh rộng ra: từ sau bảng trắng (mép phải 510) tới chỗ lịch đã dời. Lặp các đồ có sẵn theo thứ tự, mỗi món một
+// ô rộng cố định, căn giữa khoảng tường; không đủ chỗ cho món kế thì dừng (tường trống vẫn có giấy dán, không vẽ dở).
+// Không dùng lịch, áp phích: hai món đó đứng ngay sau khoảng tường này, lặp lại cạnh nhau trông như dán nhầm
+const WALL_FILL_X0=516;
+const WALL_KIT=[[104,(x,n,b)=>windowPane(x+12,18,80,46,n,b)],[44,x=>plantBig(x+22,FLOOR_Y)],[64,x=>bookshelf(x+8,28,48,84)],[40,x=>sconce(x+20,30)]];
+function wallFill(x0,x1,noel,blink){
+ const picks=[];let used=0;
+ for(let i=0;;i++){const k=WALL_KIT[i%WALL_KIT.length];if(used+k[0]>x1-x0)break;picks.push(k);used+=k[0]}
+ let x=x0+Math.floor((x1-x0-used)/8)*4,s='';
+ picks.forEach(([w,fn])=>{s+=fn(x,noel,blink);x+=w});
+ return s;
+}
+// Đánh thức người ngủ gật (bấm vào): thức trong WAKE_MS rồi lại gật gù
+const WOKE=new Map(),WAKE_MS=20000;
+// Một người ngồi phòng chờ ở chỗ sp (loungeSeatAt): dáng ngồi nhìn thẳng cầm cốc, sách, điện thoại hay ngủ gật; giữ khung
+// chọn, biển tên, bấm, Tab như mọi nhân vật. FUN.spots vùng 'lounge': không đi chơi, chó không ghé, mèo không nhảy vào chỗ này
+function loungeSitter(a,sp,k){
+ const st=stateOf(a,''),key='lounge/'+a.id,busy=a.pending.length>0||a.running||st.kind!=='idle';
+ const woke=Date.now()-(WOKE.get(a.id)||0)<WAKE_MS;
+ let act=loungeActivity(a.id,busy);if(act==='nap'&&woke)act='cup';
+ const nap=act==='nap';
+ FUN.spots.set(key,{id:a.id,key,zone:'lounge',x:sp.x,y:sp.y,pose:'sit',kind:st.kind,txt:st.txt,dir:'',role:a.role,color:'#8f9bb0',seat:sp.seat,act});
+ let fig=standFront(sp.x,sp.y,look(a.id),a.role,'#8f9bb0',nap?'sit':'sit-'+act);
+ if(act==='cup')fig=fig.replace('class="sip"','class="sip" style="animation-delay:-'+(k*1.3).toFixed(1)+'s"');
+ const zz=nap?ZZZ(sp.x+12,sp.y-2,7)+ZZZ(sp.x+16,sp.y-8,9):'';
+ const short=nap?'ngủ gật':shortOf(a,st,false);
+ return agG(a.id,st.label+(nap?' · đang ngủ gật (bấm để đánh thức)':''),selBox(sp.x-14,sp.y-22,28,sp.lblY+LBL_H+2-(sp.y-22))
+  +'<g class="fig">'+fig+bubble(sp.x,sp.y-18,st.txt,st.kind)+zz+'</g>'+label(sp.x,sp.lblY,a.id,short,st.kind,sp.lblW),key);
+}
+// Bấm (hay Enter) vào người đang ngủ gật ở phòng chờ: giật mình tỉnh dậy (cầm cốc, bong bóng "Hả?"), rồi mở chi tiết như mọi người
+function wakeUp(key){
+ const sp=FUN.spots.get(key);if(!sp||sp.act!=='nap')return;
+ WOKE.set(sp.id,Date.now());funInfoSay(sp.x,sp.y-FUN_TOP_TALK_DY,'😳 Hả? Dậy rồi!',FUN_SAY_MS,true);
+}
+// Mặt bằng sàn: y từng hàng khối, các lối ngang cho chó mèo, lối cuối (laneL), lối trước góc nghỉ (laneB), chiều cao cảnh.
+// Cột phòng chờ cần nhiều hàng sofa hơn chiều cao các dãy bàn thì cảnh dài thêm. nLounge: số người ngồi phòng chờ
+function floorPlan(rowsL,nLounge){
+ const lanes=[q4(TOP-12)];let y=TOP;
+ rowsL.forEach(r=>{r.y=y;lanes.push(q4(y+r.h+GAP/2));y+=r.h+GAP});
+ if(!rowsL.length)lanes.push(q4(TOP+80));
+ let colRows=0,colBottom=0;
+ if(WR_ON){const last=lanes[lanes.length-1];
+  colRows=Math.min(WR_MAX_ROWS,Math.max(1,Math.ceil(nLounge/2),Math.floor((last-TOP)/WR_PITCH)));
+  colBottom=TOP+colRows*WR_PITCH;if(colBottom+8>last)lanes.push(q4(colBottom+12))}
+ const laneL=lanes[lanes.length-1],laneB=laneL+60,bottomSit=!WR_ON&&nLounge>0;
+ // người ngồi góc nghỉ dưới cùng có biển tên dưới sofa: cảnh dài thêm cho biển khỏi bị cắt
+ return{lanes,laneL,laneB,H:laneB+(bottomSit?2*LBL_H+4:14),colRows,colBottom};
+}
+// Ai là "Master rảnh thật": không chạy, không file chờ, dòng .now rỗng hay "Rảnh/Xong"
+const restingMaster=a=>a.role==='master'&&!a.running&&!a.pending.length&&stateOf(a,'').kind==='idle';
+// Dựng thử bố cục ở bề rộng w: khối, hàng, người rảnh, mặt bằng
+function planAt(w,blocks,free){
+ sceneLayout(w);sizeBlocks(blocks);
+ const rowsL=layoutRows(blocks),seat=seatPlan(free,restingMaster,COOLER_MAX,WR_ON?2*WR_MAX_ROWS:bottomSeats().length);
+ return{rowsL,seat,fp:floorPlan(rowsL,seat.lounge.length)};
+}
+// Chọn bề rộng cảnh: theo khung chứa (không nhỏ hơn SCENE_MIN_PX, nhỏ hơn thì vuốt ngang), mật độ SCENE_UPX; cảnh cao hơn
+// màn hình thì thử thu nhỏ theo FIT_SCALES, lấy mức lớn nhất vừa màn hình; không mức nào vừa thì giữ 1 (chữ to, cuộn trang)
+function fitScene(blocks,free){
+ const box=$('.sceneScroll'),cw=(box&&box.clientWidth)||1200,spx=Math.max(cw,SCENE_MIN_PX),vh=window.innerHeight||0;
+ let k=1;
+ for(const s of FIT_SCALES){const p=planAt(spx/(SCENE_UPX*s),blocks,free);if(vh&&p.fp.H*spx/W<=vh*FIT_VIEW){k=s;break}}
+ return planAt(spx/(SCENE_UPX*k),blocks,free);
+}
+// Đổi cỡ cửa sổ: dựng lại khi thôi kéo RESIZE_MS. Bề rộng cảnh đổi thì người đi chơi, quản đốc về chỗ ngay (đường đi cũ theo
+// toạ độ cũ có thể băng qua bàn ở bố cục mới); chó mèo thì setGraph tự đặt lại lên lối mới
+const RESIZE_MS=200;let resizeT=0,LAST_W=0;
+window.addEventListener('resize',()=>{clearTimeout(resizeT);resizeT=setTimeout(()=>{if(S)build()},RESIZE_MS)});
 // Ăn mừng: việc (tasks) và tính năng vừa xong so với lần vẽ trước. Lần vẽ đầu chưa có trạng thái cũ nên không tính (mở trang
 // không ăn mừng việc cũ). Theo dõi mọi tính năng (all, kể cả đang bị bộ lọc ẩn) nhưng chỉ ăn mừng cái đang hiện (shown: tập
 // dir), kẻo đổi bộ lọc là ăn mừng việc xong từ lâu. Trả về feats: tính năng vừa sang done; tasks: [{f,it}] việc vừa sang
@@ -210,8 +352,9 @@ function build(){
  const blocks=S.features.filter(f=>f.status!=='done'&&f.status!=='delivered').map(f=>{
   const ms=f.members.filter(m=>m===f.master);
   const others=f.members.filter(m=>m!==f.master).sort((a,b)=>{const ra=(byId[a]||{}).role||'',rb=(byId[b]||{}).role||'';return ra===rb?a.localeCompare(b):(ra==='coder'?-1:rb==='coder'?1:ra.localeCompare(rb))});
-  const rows=Math.max(1,Math.ceil(others.length/PER_ROW)),master=ms[0]||f.master||'';
-  return{f,color:FEAT_COLOR.get(f.dir)||COLORS[0],master,others,rows,h:HEAD+rows*ROW_H+6,
+  // rows, h, w: sizeBlocks (theo PER_ROW của bề rộng cảnh)
+  const master=ms[0]||f.master||'';
+  return{f,color:FEAT_COLOR.get(f.dir)||COLORS[0],master,others,
    // chỗ Master luôn để dành (bàn người khác bắt đầu sau nó), nên chỉ đếm người khác: tối đa COMPACT_SEATS - 1
    title:f.id+' · '+f.title,status:stOf(f),warn:f.to==='owner',compact:others.length<COMPACT_SEATS};
  });
@@ -223,20 +366,22 @@ function build(){
  // Dòng .now "Rảnh…"/"Xong…" là rảnh thật (masterBusy): đứng ở cây nước
  const hiddenBusy=new Set((S._all||[]).filter(f=>!S.features.includes(f)&&f.status!=='done'&&f.status!=='delivered').flatMap(f=>f.members||[]));
  S.agents.filter(a=>masterBusy(a)&&!members.has(a.id)&&!hiddenBusy.has(a.id)).forEach(a=>blocks.push({
-  f:{dir:'',id:'',title:'',items:[],direct:true},color:DIRECT_COLOR,master:a.id,others:[],rows:1,h:HEAD+ROW_H+6,
+  f:{dir:'',id:'',title:'',items:[],direct:true},color:DIRECT_COLOR,master:a.id,others:[],
   title:(/làn trực tiếp/i.test(a.now)?'Làm trực tiếp':'Phiên chat')+' · '+a.id,status:directNow(a.now),warn:a.nowWait,compact:true}));
  const busy=new Set(blocks.flatMap(b=>[b.master,...b.others]));
  // Cây nước chỉ vẽ COOLER_MAX người: ai đang chạy hay đang chờ được ưu tiên chỗ (sort ổn định, giữ thứ tự agents.txt trong nhóm)
  const freeRank=a=>{const k=stateOf(a,'').kind;return k==='wait'||k==='bad'?0:k==='run'?1:2};
- const free=S.agents.filter(a=>!busy.has(a.id)).sort((a,b)=>freeRank(a)-freeRank(b));
+ const freeAll=S.agents.filter(a=>!busy.has(a.id)).sort((a,b)=>freeRank(a)-freeRank(b));
  const done=S.features.filter(f=>f.status==='done'),delivered=S.features.filter(f=>f.status==='delivered');
- // agent đổi khu (cây nước ↔ bàn) so với lần vẽ trước: ghi mốc để ẩn ở chỗ mới tới khi người đi bộ tới nơi
- if(MOTION_OK)S.agents.forEach(a=>{const q=PREV_PLACE.get(a.id),z=busy.has(a.id)?'desk':'cooler';if(q&&q.zone!==z)ARRIVE.set(a.id,now)});
- // vị trí các dãy bàn, các lối đi ngang (cho thú cưng) và góc nghỉ dưới cùng
- const rowsL=layoutRows(blocks),lanes=[q4(TOP-12)];let y=TOP;
- rowsL.forEach(r=>{r.y=y;lanes.push(q4(y+r.h+GAP/2));y+=r.h+GAP});
- if(!rowsL.length)lanes.push(q4(TOP+80));
- const laneL=lanes[lanes.length-1],laneB=laneL+60,H=laneB+14;
+ // bề rộng cảnh theo cửa sổ, vị trí các dãy bàn, ai đứng cây nước, ai ngồi phòng chờ, các lối đi ngang (cho thú cưng)
+ const plan=fitScene(blocks,freeAll),rowsL=plan.rowsL,free=plan.seat.cooler,loungers=plan.seat.lounge;
+ const {lanes,laneL,laneB,H,colRows,colBottom}=plan.fp;
+ // bề rộng đổi (kéo cửa sổ): người đi chơi, quản đốc về chỗ ngay, đường đi cũ theo toạ độ cũ
+ if(LAST_W&&LAST_W!==W){fmClear();[...FUN.actors].forEach(funRelease)}
+ LAST_W=W;
+ const loungeIds=new Set(loungers.map(a=>a.id)),zoneOfId=id=>busy.has(id)?'desk':loungeIds.has(id)?'lounge':'cooler';
+ // agent đổi khu (cây nước, phòng chờ, bàn) so với lần vẽ trước: ghi mốc để ẩn ở chỗ mới tới khi người đi bộ tới nơi
+ if(MOTION_OK)S.agents.forEach(a=>{const q=PREV_PLACE.get(a.id);if(q&&q.zone!==zoneOfId(a.id))ARRIVE.set(a.id,now)});
  const need=ownerWaits().total;
  const watch=(S.watch||{state:'never'}).state;
  // chỗ của từng agent ở lần vẽ này: để so với lần trước và cho đi bộ
@@ -248,14 +393,20 @@ function build(){
  // mép trên cửa sổ (thay dây cờ bên trái: dây cờ đi ngang đúng chỗ đó), đèn lồng, cây đào trên tường, cây mai ở góc nghỉ
  // (lounge). Đèn nháy, tuyết rơi chỉ khi được chuyển động
  const blink=funMotion(),noel=SEASON==='noel',tet=SEASON==='tet';
- s+=aisle(AX,FLOOR_Y,AW,H-FLOOR_Y)+(noel?fairyLights(64,290,11,4,blink)+fairyLights(514,646,11,3,blink):(tet?'':bunting(64,290,11,4))+bunting(514,646,11,3));
+ // DX: cảnh rộng hơn W_MIN bao nhiêu. Đồ bên phải tường (lịch, áp phích, đèn, cây lớn, dây cờ) dời theo bàn của bạn; khoảng
+ // tường mới giữa bảng trắng và chúng lấp bằng cửa sổ, áp phích, kệ sách, lịch (wallFill)
+ const DX=W-W_MIN,right=inner=>DX?'<g transform="translate('+DX+',0)">'+inner+'</g>':inner;
+ s+=aisle(AX,FLOOR_Y,AW,H-FLOOR_Y)+(noel?fairyLights(64,290,11,4,blink):(tet?'':bunting(64,290,11,4)))
+  +right(noel?fairyLights(514,646,11,3,blink):bunting(514,646,11,3));
  s+=bookshelf(10,28,48,84)+cooler(66)+pantry(102)+sconce(134,30)+windowPane(152,18,80,46,noel,blink)+clock(CLOCK_X,CLOCK_Y,watch==='running')+door(DOOR_X,need>0)
-  +P('M'+(HOLE_X-5)+' 117.5 l0 -4 q5 -7 10 0 l0 4z','#2b1d16')+whiteboard()+calendar(520,20)+poster(560,16)+sconce(604,30)
-  +(noel?pineTree(616,FLOOR_Y,blink):tet?blossomTree(616,FLOOR_Y,'dao'):plantBig(616,FLOOR_Y));
+  +P('M'+(HOLE_X-5)+' 117.5 l0 -4 q5 -7 10 0 l0 4z','#2b1d16')+whiteboard()+wallFill(WALL_FILL_X0,WALL_FILL_X0+DX,noel,blink)
+  +right(calendar(520,20)+poster(560,16)+sconce(604,30)+(noel?pineTree(616,FLOOR_Y,blink):tet?blossomTree(616,FLOOR_Y,'dao'):plantBig(616,FLOOR_Y)));
  // vẽ sau cửa sổ: băng rôn che mép rèm, không bị rèm che chữ
- if(tet)s+=tetBanner(142,238,8)+lantern(244,12)+lantern(358,12)+lantern(554,12);
- s+=lounge(laneB-4);
- if(NIGHT)s+=R(0,0,W,H,'rgba(20,30,70,.18)')+E(134,34,26,20,'url(#glow)')+E(604,34,26,20,'url(#glow)')+E(22,laneB-52,30,26,'url(#glow)');
+ if(tet)s+=tetBanner(142,238,8)+lantern(244,12)+lantern(358,12)+right(lantern(554,12));
+ // phòng chờ cột trái: thảm và một sofa mỗi hàng (kể cả hàng trống: chỗ cho người rảnh sau này)
+ if(WR_ON){s+=rugBlock(WR_X0,TOP,WR_W,colBottom-TOP,WR_RUG);for(let r=0;r<colRows;r++)s+=sofa(WR_X0+WR_SOFA_DX,TOP+22+r*WR_PITCH+WR_HEAD_DY)}
+ s+=lounge(laneB-4,DX);
+ if(NIGHT)s+=R(0,0,W,H,'rgba(20,30,70,.18)')+E(134,34,26,20,'url(#glow)')+E(604+DX,34,26,20,'url(#glow)')+E(22,laneB-52,30,26,'url(#glow)');
  s+='</g>';
  if(need)s+=bubble(323,6,'!'+need,'bad');
  // ---- đồ vật bấm được (07-things.js): ngoài nhóm trang trí aria-hidden để phím Tab, trình đọc màn hình tới được.
@@ -276,6 +427,8 @@ function build(){
   FUN.spots.set(key,{id:a.id,key,zone:'cooler',x:cx,y,pose:'stand',kind:st.kind,txt:st.txt,dir:'',role:a.role,color:'#8f9bb0'});
   s+=agG(a.id,st.label,selBox(cx-13,y-22,26,66)+'<g class="fig">'+standFront(cx,y,look(a.id),a.role,'#8f9bb0','cup').replace('class="sip"','class="sip" style="animation-delay:-'+(k*0.9)+'s"')
    +bubble(cx,y-18,st.txt,st.kind)+'</g>'+label(cx,y+40+(k%COOLER_ROWS)*(LBL_H+1),a.id,shortOf(a,st,false),st.kind,COOLER_ROWS*COOLER_STEP-2),key)});
+ // ---- phòng chờ: người rảnh ngoài sức chứa cây nước, Master rảnh thật ngồi sofa
+ loungers.forEach((a,k)=>{const sp=loungeSeatAt(k,laneB);place.set(a.id,{x:sp.x,y:sp.y,zone:'lounge'});s+=loungeSitter(a,sp,k)});
  // ---- bàn của bạn, lối đi thảm đỏ chạy thẳng xuống
  {const cx=OWNER_X,L=OWNER_LOOK;
   let o=RR(cx-17,46,34,38,4,'#4a3b6b',K(1))+RR(cx-15,48,30,3,1.5,'#6a5a95');
@@ -334,10 +487,13 @@ function build(){
  // Lớp #pets nằm trên cảnh nên con vật không được đi hay ngồi đè lên chỗ bấm được (che chữ, chặn cú bấm): lối sát chân tường
  // chỉ chạy từ sau cây nước (BASE_X0) tới trước lối đi thảm đỏ (BASE_END), một lối dọc nối nó xuống lối trên dãy bàn đầu;
  // lối dọc bên phải bắt đầu dưới biển "BẠN"
- const segs=[[BASE_X0,BASE_Y,BASE_END,BASE_Y],[BASE_X0,BASE_Y,BASE_X0,lanes[0]],[XL,lanes[0],XL,laneB],[XR,SPOT_Y,XR,laneL],[XL,laneB,632,laneB]].concat(lanes.map(v=>[XL,v,XR,v]));
+ // Có phòng chờ cột trái: lối ngang giữa các hàng khối bắt đầu từ lối dọc XIN (giữa phòng chờ và dãy bàn), không băng qua sofa
+ const inCol=v=>WR_ON&&v>lanes[0]&&v<colBottom;
+ const segs=[[BASE_X0,BASE_Y,BASE_END,BASE_Y],[BASE_X0,BASE_Y,BASE_X0,lanes[0]],[XL,lanes[0],XL,laneB],[XR,SPOT_Y,XR,laneL],[XL,laneB,XR-44,laneB]]
+  .concat(WR_ON?[[XIN,lanes[0],XIN,laneL]]:[],lanes.map(v=>[inCol(v)?XIN:XL,v,XR,v]));
  const sig=JSON.stringify(segs);if(sig!==GSIG){GSIG=sig;setGraph(makeGraph(segs),laneB)}
  // bấm hay Enter vào nhân vật: mở bảng chi tiết và đưa tiêu điểm vào đó (trình đọc màn hình đọc tên agent)
- svg.querySelectorAll('.ag').forEach(g=>{const go=()=>{openId=g.dataset.id;openKey=g.dataset.k;KEY_DETAIL='';build();showDetail();$('#detailTitle').focus({preventScroll:true})};g.addEventListener('click',go);g.addEventListener('keydown',onActivate(go))});
+ svg.querySelectorAll('.ag').forEach(g=>{const go=()=>{wakeUp(g.dataset.k);openId=g.dataset.id;openKey=g.dataset.k;KEY_DETAIL='';build();showDetail();$('#detailTitle').focus({preventScroll:true})};g.addEventListener('click',go);g.addEventListener('keydown',onActivate(go))});
  const ow=svg.querySelector('#owner');
  ow.addEventListener('click',toNeed);ow.addEventListener('keydown',onActivate(toNeed));
  if(refocus){const n=refocus.owner?ow:refocus.obj?findObj(svg,refocus.obj,refocus.key):findAg(svg,refocus.key,refocus.id);if(n)n.focus({preventScroll:true})}

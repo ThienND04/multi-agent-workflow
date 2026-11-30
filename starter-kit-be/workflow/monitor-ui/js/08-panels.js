@@ -503,11 +503,11 @@ const HELP_GROUPS=[
   'Bóng mờ "?": ID chưa khai trong agents.txt',
   'Quản đốc cầm roi: có việc mà chưa ai làm (chưa được đánh thức). Thỉnh thoảng quản đốc vào từ cửa, quất roi vào không khí cạnh người đó (với Master thì thổi còi) rồi đi tiếp; tắt hoạt hình vui hay máy giảm chuyển động thì chỉ có cái roi nhỏ cạnh bong bóng số']],
  ['Văn phòng',[
-  'Mỗi tính năng một dãy bàn; dãy nhỏ (Master và 1-2 người) chỉ rộng nửa hàng',
+  'Mỗi tính năng một dãy bàn; văn phòng rộng theo cửa sổ: màn rộng thì một hàng nhiều bàn hơn, dãy nhỏ (Master và 1-2 người) đứng cạnh nhau',
   'Khối xám: Master đang làm trong phiên chat, không cầm tính năng nào đang mở. "Làm trực tiếp" là tự sửa việc nhỏ, không có file trong workflow/; "Phiên chat" là việc khác (chọn làn, chờ MR…)',
   'Cửa mở: có việc chờ bạn',
   'Đồng hồ đứng: watch.sh không chạy; đèn tắt: watch.sh ngừng bất thường',
-  'Cây nước chỉ đủ chỗ vài người: ai không hiện được ghi tên ngay dưới văn phòng',
+  'Cây nước chỉ đủ chỗ vài người: người rảnh còn lại và Master rảnh ngồi sofa ở phòng chờ (cột trái khi màn rộng, góc nghỉ dưới cùng khi màn hẹp), uống nước, đọc sách, xem điện thoại hay ngủ gật "z z" (bấm để đánh thức; ai còn việc thì không ngủ). Hết chỗ nữa thì ghi tên ngay dưới văn phòng',
   'Đồng hồ nhỏ cạnh Master đứng chờ: đã chờ bạn bao lâu (xanh, vàng, đỏ như thẻ "Đã chờ bạn")',
   'Bong bóng giấy trên đầu dãy bàn: người đang chạy việc nói mình làm gì (cả khi tắt hoạt hình vui)',
   'Việc kiểm tra đạt: cả dãy reo, pháo giấy ở chỗ người làm; tính năng xong: pháo hoa (bấm đâu đó để tắt)',
@@ -543,12 +543,12 @@ function setHelpOpen(open,moveFocus){
 $('#bHelp').addEventListener('click',()=>setHelpOpen($('#help').hidden,true));
 $('#helpClose').addEventListener('click',()=>setHelpOpen(false,true));
 
-// Người không có chỗ trong văn phòng lần vẽ này (cây nước chỉ vẽ vài người): ghi tên ngay dưới cảnh, như dòng cuối của chú
-// thích cũ. Lấy theo đúng các nhân vật #office vừa vẽ (data-id), không tính lại cách xếp chỗ của 03-office.js
+// Người không có chỗ trong văn phòng lần vẽ này (cây nước và phòng chờ đều hết chỗ): ghi tên ngay dưới cảnh, như dòng cuối
+// của chú thích cũ. Lấy theo đúng các nhân vật #office vừa vẽ (data-id), không tính lại cách xếp chỗ của 03-office.js
 function renderMore(){
  const shown=new Set([...$('#office').querySelectorAll('.ag[data-id]')].map(g=>g.dataset.id));
  const rest=S.agents.filter(a=>!shown.has(a.id)),p=$('#moreAgents');
- const t=rest.length?'Ở cây nước, không hiện hết: '+rest.map(a=>{const st=stateOf(a,'');return a.id+(st.kind==='idle'?'':' ('+st.label+')')}).join(', '):'';
+ const t=rest.length?'Cây nước, phòng chờ hết chỗ, không hiện: '+rest.map(a=>{const st=stateOf(a,'');return a.id+(st.kind==='idle'?'':' ('+st.label+')')}).join(', '):'';
  if(p.textContent!==t)p.textContent=t;
  p.hidden=!t;
 }
