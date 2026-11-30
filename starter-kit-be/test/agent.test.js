@@ -57,7 +57,7 @@ function argVal(flag) {
 
 const resumeId = argVal('--resume');
 const sessionId = resumeId || argVal('--session-id') || crypto.randomUUID();
-fs.appendFileSync(logFile, JSON.stringify({ tool: 'claude', args, sessionId, resumed: Boolean(resumeId) }) + '\\n');
+fs.appendFileSync(logFile, JSON.stringify({ tool: 'claude', args, sessionId, resumed: Boolean(resumeId), ownerPush: process.env.OWNER_PUSH || null }) + '\\n');
 
 setTimeout(() => {
   console.log(JSON.stringify({ type: 'system', subtype: 'init', session_id: sessionId }));
@@ -391,6 +391,95 @@ test('luồng có Reviewer: ready → in_review → in_test → reopened đánh 
 
   // Coder được đánh thức lần hai thì dùng lại phiên cũ (resume), không mở phiên mới.
   assert.equal(readCalls(callLog)[3].resumed, true);
+});
+
+// Dựng repo thử có remote thật (bare) và hook chặn push đã cài; trả về các đường dẫn và env sạch OWNER_PUSH.
+function createPushSandbox(t) {
+  const { base, repoDir, env } = createTempProject(t);
+  const remoteDir = path.join(base, 'remote.git');
+  assert.equal(run('git', ['init', '--bare', '-b', 'main', remoteDir]).status, 0);
+  assert.equal(run('git', ['-C', repoDir, 'remote', 'add', 'origin', remoteDir]).status, 0);
+  const cleanEnv = { ...env };
+  delete cleanEnv.OWNER_PUSH;
+  const hook = run('sh', ['workflow/hooks/install.sh'], { cwd: repoDir, env: cleanEnv });
+  assert.equal(hook.status, 0, hook.stderr || hook.stdout);
+  const remoteHas = branch => run('git', ['--git-dir', remoteDir, 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}`]).status === 0;
+  return { repoDir, remoteDir, cleanEnv, remoteHas };
+}
+
+test('hook pre-push: chặn mọi push, chỉ OWNER_PUSH=1 của Đại ca mới qua, DELIVERY=mr vẫn chặn nhánh chính', t => {
+  const { repoDir, cleanEnv, remoteHas } = createPushSandbox(t);
+  assert.equal(run('git', ['-C', repoDir, 'switch', '-c', 'feat/x']).status, 0);
+  assert.equal(run('git', ['-C', repoDir, 'commit', '--allow-empty', '-m', 'x']).status, 0);
+
+  // Agent (không có OWNER_PUSH): push nhánh tính năng cũng bị chặn, remote không nhận gì.
+  const blocked = run('git', ['-C', repoDir, 'push', '-u', 'origin', 'feat/x'], { env: cleanEnv });
+  assert.notEqual(blocked.status, 0, 'push không có OWNER_PUSH phải bị chặn');
+  assert.match(blocked.stderr, /chỉ Đại ca được push/);
+  assert.match(blocked.stderr, /KHÔNG đặt OWNER_PUSH/);
+  assert.equal(remoteHas('feat/x'), false);
+
+  // OWNER_PUSH khác 1 cũng không qua.
+  const wrongValue = run('git', ['-C', repoDir, 'push', 'origin', 'feat/x'], { env: { ...cleanEnv, OWNER_PUSH: 'yes' } });
+  assert.notEqual(wrongValue.status, 0, 'OWNER_PUSH khác 1 không được tính');
+
+  // Đại ca tự push: qua.
+  const owner = run('git', ['-C', repoDir, 'push', '-u', 'origin', 'feat/x'], { env: { ...cleanEnv, OWNER_PUSH: '1' } });
+  assert.equal(owner.status, 0, owner.stderr);
+  assert.equal(remoteHas('feat/x'), true);
+
+  // DELIVERY=mr: ngay cả Đại ca cũng không push thẳng lên nhánh chính.
+  const confPath = path.join(repoDir, 'workflow', 'project.conf');
+  fs.writeFileSync(confPath, fs.readFileSync(confPath, 'utf8').replace(/^DELIVERY=.*$/m, 'DELIVERY=mr'), 'utf8');
+  const toBase = run('git', ['-C', repoDir, 'push', 'origin', 'main'], { env: { ...cleanEnv, OWNER_PUSH: '1' } });
+  assert.notEqual(toBase.status, 0, 'DELIVERY=mr phải chặn push thẳng lên nhánh chính');
+  assert.match(toBase.stderr, /DELIVERY=mr/);
+  assert.equal(remoteHas('main'), false);
+});
+
+test('update-kit làm mới hook chặn push cài kiểu thường (.git/hooks) từ bản cũ', t => {
+  const { repoDir, cleanEnv, remoteHas } = createPushSandbox(t);
+  const hookPath = path.join(repoDir, '.git', 'hooks', 'pre-push');
+  // Bản hook cũ: có dấu nhận diện của kit nhưng chưa chặn gì.
+  fs.writeFileSync(hookPath, '#!/usr/bin/env sh\n# workflow-multi-agent: block-push\nexit 0\n', { mode: 0o755 });
+  assert.equal(run('git', ['-C', repoDir, 'push', 'origin', 'main'], { env: cleanEnv }).status, 0, 'hook cũ cho qua (đúng là nguy cơ cần vá)');
+  assert.equal(remoteHas('main'), true);
+
+  const upd = run('sh', [path.join(KIT_DIR, 'update-kit.sh'), repoDir], { env: cleanEnv });
+  assert.equal(upd.status, 0, upd.stderr);
+  assert.match(fs.readFileSync(hookPath, 'utf8'), /OWNER_PUSH/, 'update-kit phải thay hook cũ bằng bản mới');
+
+  assert.equal(run('git', ['-C', repoDir, 'commit', '--allow-empty', '-m', 'y']).status, 0);
+  const blocked = run('git', ['-C', repoDir, 'push', 'origin', 'main'], { env: cleanEnv });
+  assert.notEqual(blocked.status, 0, 'sau update, push phải bị chặn');
+});
+
+test('watch.sh --lint nhắc cài hook chặn push khi chưa cài, hết nhắc khi đã cài', t => {
+  const { repoDir, env } = createTempProject(t);
+  const cleanEnv = { ...env };
+  delete cleanEnv.OWNER_PUSH;
+  const lint = () => run('sh', ['workflow/watch.sh', '--lint'], { cwd: repoDir, env: cleanEnv }).stdout;
+  assert.match(lint(), /hook chặn git push chưa cài/);
+  assert.equal(run('sh', ['workflow/hooks/install.sh'], { cwd: repoDir, env: cleanEnv }).status, 0);
+  assert.doesNotMatch(lint(), /hook chặn git push chưa cài/);
+});
+
+test('agent chạy ngầm không thừa hưởng OWNER_PUSH, kể cả khi shell của Đại ca đã export sẵn', t => {
+  const { repoDir, callLog, env } = createTempProject(t);
+  const ownerEnv = { ...env, OWNER_PUSH: '1' };
+
+  const direct = run('sh', ['workflow/agent.sh', 'run', 'coder-01', '--msg', 'x', '--json'], { cwd: repoDir, env: ownerEnv });
+  assert.equal(direct.status, 0, direct.stderr);
+
+  const taskPath = path.join(repoDir, 'workflow', 'F-001-demo', 'tasks', 'T-01.md');
+  fs.writeFileSync(taskPath, '---\nid: T-01\ntitle: Env\nstatus: reopened\nto: coder-01\nassignee: coder-01\ntester: tester-02\n---\n', 'utf8');
+  const tick = run('sh', ['workflow/watch.sh', '--once'], { cwd: repoDir, env: ownerEnv });
+  assert.equal(tick.status, 0, tick.stderr);
+  assert.equal(run('sh', ['workflow/agent.sh', 'wait', 'coder-01'], { cwd: repoDir, env: ownerEnv }).status, 0);
+
+  const calls = readCalls(callLog);
+  assert.ok(calls.length >= 2, 'phải có cả lần chạy trực tiếp lẫn lần watch.sh đánh thức');
+  for (const call of calls) assert.equal(call.ownerPush, null, 'agent không được thấy OWNER_PUSH');
 });
 
 test('tài liệu thống nhất khoá "Cách review:" với hai giá trị skill và trực tiếp, Master là người quyết', () => {

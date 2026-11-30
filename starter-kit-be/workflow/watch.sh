@@ -34,6 +34,8 @@
 # Một agent chỉ được đánh thức lại khi các file chờ nó THAY ĐỔI, để tránh vòng lặp.
 
 set -u
+# OWNER_PUSH=1 là cách duy nhất để Đại ca lách hook chặn push: agent do watch.sh khởi chạy không bao giờ được thừa hưởng nó
+unset OWNER_PUSH
 ROOT=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
 W="$ROOT/workflow"
 RUN="$W/.run"
@@ -169,6 +171,10 @@ has_open_question() {
 # lint: in các trạng thái bất thường, mỗi dòng một chỗ (không in gì là ổn).
 # Cách chuyền lượt bằng to: hỏng nhất ở chỗ một việc không còn ai cầm; hàm này tìm những chỗ đó.
 lint() {
+  # Hook chặn mọi git push là lớp bảo vệ cho mọi công cụ AI; chưa cài thì Đại ca phải cài (agent không tự cài)
+  if [ -f "$W/hooks/install.sh" ] && ! (cd "$ROOT" && sh workflow/hooks/install.sh --check) >/dev/null 2>&1; then
+    echo "hook chặn git push chưa cài: Đại ca chạy sh workflow/hooks/install.sh (agent không tự cài)"
+  fi
   ids=" owner none $(grep -v '^[[:space:]]*#' "$AGENTS" | awk 'NF {printf "%s ", $1}')"
   for fd in "$W"/F-*/; do
     [ -d "$fd" ] || continue

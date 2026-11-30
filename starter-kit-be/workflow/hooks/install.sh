@@ -1,6 +1,7 @@
 #!/usr/bin/env sh
-# Cài hook pre-push chặn push thẳng lên nhánh chính (BASE_BRANCH) khi DELIVERY=mr, xem workflow/project.conf.
-# Có tác dụng với mọi người và mọi công cụ AI, không riêng Claude Code. Push nhánh khác đi qua bình thường.
+# Cài hook pre-push chặn MỌI git push (chỉ Đại ca lách được bằng OWNER_PUSH=1 cho đúng lệnh push đó), và khi
+# DELIVERY=mr còn chặn cả push thẳng lên nhánh chính (BASE_BRANCH), xem workflow/project.conf.
+# Có tác dụng với mọi người và mọi công cụ AI, không riêng Claude Code.
 # Chạy lại để cập nhật hook đã cài bản cũ.
 #
 # Dùng (ở thư mục dự án, Git Bash trên Windows):
@@ -63,10 +64,10 @@ if [ "$husky" = 1 ]; then
 else
   echo "Đã cài hook chặn push: $dst"
 fi
-base=$(sed -n 's/^BASE_BRANCH=//p' workflow/project.conf 2>/dev/null | tail -n 1 | tr -d '" ')
-delivery=$(sed -n 's/^DELIVERY=//p' workflow/project.conf 2>/dev/null | tail -n 1 | tr -d '" ')
+base=$(sed -n 's/^BASE_BRANCH=//p' workflow/project.conf 2>/dev/null | tail -n 1 | tr -d '" ')
+delivery=$(sed -n 's/^DELIVERY=//p' workflow/project.conf 2>/dev/null | tail -n 1 | tr -d '" ')
+echo "Từ giờ MỌI git push đều bị chặn, kể cả của AI agent và Master. Đại ca tự push ở terminal của mình:"
+echo "  OWNER_PUSH=1 git push -u origin <nhánh>"
 if [ "$delivery" = mr ] && [ -n "$base" ]; then
-  echo "Từ giờ không ai push thẳng được lên $base; push nhánh tính năng rồi mở MR/PR. Nhánh khác push bình thường."
-else
-  echo "Hiện DELIVERY=${delivery:-merge} nên hook chưa chặn gì. Đặt DELIVERY=mr trong workflow/project.conf để chặn push thẳng lên ${base:-nhánh chính}."
+  echo "DELIVERY=mr: ngay cả với OWNER_PUSH=1, không ai push thẳng được lên $base; push nhánh tính năng rồi mở MR/PR."
 fi
