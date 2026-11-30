@@ -1,6 +1,6 @@
 # Quyết định của dự án
 
-Master điền ở lần đầu trong dự án (`workflow/roles/master.md`), chỉ sửa khi Đại ca đồng ý. Coder, Tester đọc, không sửa.
+Master điền ở lần đầu trong dự án (`workflow/roles/master-first-run.md`), chỉ sửa khi Đại ca đồng ý. Coder, Tester đọc, không sửa.
 Chỗ chưa điền ghi `TODO(<TRƯỜNG>)`; chỗ khảo sát chưa rõ ghi `[NEEDS CLARIFICATION]`. Còn một trong hai dấu này thì chưa giao việc code.
 
 ## 1. Unit và lệnh
