@@ -64,6 +64,16 @@ current() {
   grep -qxF "_wf_home='$2'" "$1" && grep -qxF "_wf_repo='$3'" "$1"
 }
 
+# up_to_date <hook>: phần của kit cùng phiên bản với workflow/hooks/pre-push hiện tại (dòng "version N")
+kit_version() { sed -n 's/^# workflow-multi-agent: version \([0-9][0-9]*\).*/\1/p' "$1" | head -n 1; }
+up_to_date() { [ "$(kit_version "$1")" = "$(kit_version "$src")" ]; }
+
+# remerge_hint: phần kit trong hook đã gộp tay là bản cũ (logic chặn mới chưa có): gộp lại
+remerge_hint() {
+  echo "Phần của kit trong hook gộp tay ở $1 là bản cũ (phiên bản $(kit_version "$1"), kit hiện tại $(kit_version "$src"))."
+  echo "Gộp lại: thay phần từ dòng '# workflow-multi-agent: block-push' tới dòng '$kit_end' bằng nội dung mới của $src."
+}
+
 # exclude_local <repo> <đường dẫn tuyệt đối trong repo>: cho git bỏ qua file này chỉ trên máy này
 exclude_local() {
   _el_ex=$(git -C "$1" rev-parse --git-path info/exclude)
@@ -88,8 +98,12 @@ install_repo() {
   _ir_dst=${_ir_t% *}
   _ir_husky=${_ir_t##* }
   if [ "$mode" = check ]; then
-    if current "$_ir_dst" "$2" "$3"; then echo "Hook chặn push: đã cài ($_ir_dst)."; return 0; fi
-    if installed "$_ir_dst" && ! pure "$_ir_dst"; then
+    if current "$_ir_dst" "$2" "$3" && up_to_date "$_ir_dst"; then echo "Hook chặn push: đã cài ($_ir_dst)."; return 0; fi
+    if current "$_ir_dst" "$2" "$3" && ! pure "$_ir_dst"; then
+      remerge_hint "$_ir_dst"
+    elif current "$_ir_dst" "$2" "$3"; then
+      echo "Hook chặn push ở $1 là bản cũ. Chủ dự án chạy lại: sh workflow/hooks/install.sh"
+    elif installed "$_ir_dst" && ! pure "$_ir_dst"; then
       echo "Hook chặn push ở $1 (gộp tay với hook của team) chưa trỏ đúng nhà chung."
       merge_hint "$2" "$3"
     elif installed "$_ir_dst"; then
@@ -101,7 +115,11 @@ install_repo() {
   fi
   # Hook đã gộp tay: không ghi đè; đúng chỗ thì thôi, sai thì chỉ đúng hai dòng cần sửa
   if installed "$_ir_dst" && ! pure "$_ir_dst"; then
-    current "$_ir_dst" "$2" "$3" && return 0
+    if current "$_ir_dst" "$2" "$3"; then
+      up_to_date "$_ir_dst" && return 0
+      remerge_hint "$_ir_dst"
+      return 1
+    fi
     echo "$1: hook pre-push ($_ir_dst) đã gộp tay với hook của team, không ghi đè."
     merge_hint "$2" "$3"
     return 1

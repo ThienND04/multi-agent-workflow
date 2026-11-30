@@ -1007,6 +1007,10 @@ function preparePayload(opts) {
 function sessionForRepo(state, repo) {
   if (!repo || !state) return state;
   if (state.forceNew) return state;
+  // Vừa chuyển từ một repo sang nhà chung (chưa có byRepo nào, nhưng có phiên đang làm dở): lượt đầu dùng tiếp
+  // phiên đó và từ đó gắn nó với repo của lượt này, thay vì bỏ ngữ cảnh đang làm
+  const noRepoYet = !state.byRepo || !Object.keys(state.byRepo).length;
+  if (noRepoYet && state.sessionId && repo !== '*') return state;
   const entry = state.byRepo && state.byRepo[repo];
   return { ...state, sessionId: entry && entry.sessionId ? entry.sessionId : null };
 }

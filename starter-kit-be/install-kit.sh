@@ -297,12 +297,15 @@ if [ "$UPDATE" = 1 ]; then
 
     # Nếu trước đó dự án đã cài git hook của workflow thì làm mới hook luôn.
     hook_path=$(git -C "$TARGET" config --get core.hooksPath 2>/dev/null || true)
-    # install.sh làm việc theo thư mục hiện tại nên chạy trong $TARGET; --check cho biết hook của kit đã cài chưa
-    # (cài kiểu thường, trong .git/hooks, cũng được làm mới, không chỉ core.hooksPath hay husky).
-    if [ "$hook_path" = "workflow/hooks" ] || [ "$hook_path" = ".husky/_" ] || [ -f "$TARGET/.husky/pre-push" ] \
-       || ( cd "$TARGET" && sh workflow/hooks/install.sh --check ) >/dev/null 2>&1; then
+    # install.sh làm việc theo thư mục hiện tại nên chạy trong $TARGET. --refresh làm mới mọi hook của kit đã cài
+    # (kể cả bản cũ, kể cả repo con của UNIT_REPO), không cài vào chỗ chưa có, không đụng hook gộp tay.
+    if [ "$hook_path" = "workflow/hooks" ]; then
       ( cd "$TARGET" && sh workflow/hooks/install.sh ) || echo "cảnh báo: không tự cài lại được hook; chạy tay: sh workflow/hooks/install.sh"
+    else
+      ( cd "$TARGET" && sh workflow/hooks/install.sh --refresh ) >/dev/null || echo "cảnh báo: có hook không làm mới được; chạy tay: sh workflow/hooks/install.sh"
     fi
+    ( cd "$TARGET" && sh workflow/hooks/install.sh --check ) >/dev/null 2>&1 ||
+      echo "nhắc: hook chặn push chưa cài đủ hay cần gộp lại, Đại ca xem: sh workflow/hooks/install.sh --check"
   fi
 
   echo

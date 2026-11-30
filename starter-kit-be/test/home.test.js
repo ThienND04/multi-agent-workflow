@@ -887,3 +887,46 @@ console.log(JSON.stringify({ type: 'step_finish', sessionID: s, part: { cost: 0 
   assert.notEqual(w.sessionId, first.sessionId, 'wake --new không báo phiên cũ');
   run('sh', [agentSh, 'wait', 'coder-02', '--timeout', '1'], { cwd: home, env });
 });
+
+// ---------- Chuyển bản thử sang nhà chung, hook gộp tay bị cũ ----------
+
+test('hook gộp tay với hook của team: phần kit bản cũ thì --check và cài lại báo gộp lại, không ghi đè phần của team', t => {
+  const { home, wf } = createHome(t);
+  assert.equal(run('sh', [path.join(wf, 'hooks', 'install.sh')], { cwd: home }).status, 0);
+  const hook = path.join(home, 'api', '.git', 'hooks', 'pre-push');
+  // Đại ca gộp tay: phần kit (đã điền đúng nhà chung) + phần của team phía sau
+  fs.writeFileSync(hook, fs.readFileSync(hook, 'utf8') + '# --- phần của team ---\necho team-lint\n');
+  assert.equal(run('sh', [path.join(wf, 'hooks', 'install.sh'), '--check'], { cwd: home }).status, 0, 'gộp tay, đúng nhà chung, đúng phiên bản: đạt');
+  // Kit lên phiên bản mới: phần kit trong hook gộp tay thành bản cũ
+  fs.writeFileSync(hook, fs.readFileSync(hook, 'utf8').replace(/version \d+/, 'version 1'));
+  const check = run('sh', [path.join(wf, 'hooks', 'install.sh'), '--check'], { cwd: home });
+  assert.notEqual(check.status, 0);
+  assert.match(check.stdout, /bản cũ \(phiên bản 1/);
+  const inst = run('sh', [path.join(wf, 'hooks', 'install.sh')], { cwd: home });
+  assert.notEqual(inst.status, 0);
+  assert.match(fs.readFileSync(hook, 'utf8'), /echo team-lint/, 'không ghi đè phần của team');
+  // Hook thuần của kit bản cũ: cài lại thì tự làm mới
+  const wh = path.join(home, 'worker', '.husky', 'pre-push');
+  fs.writeFileSync(wh, fs.readFileSync(wh, 'utf8').replace(/version \d+/, 'version 1'));
+  assert.notEqual(run('sh', [path.join(wf, 'hooks', 'install.sh'), '--check'], { cwd: home }).status, 0);
+  run('sh', [path.join(wf, 'hooks', 'install.sh')], { cwd: home });
+  assert.doesNotMatch(fs.readFileSync(wh, 'utf8'), /version 1\b/);
+});
+
+test('chuyển từ một repo sang nhà chung khi coder đang làm dở: lượt đầu dùng tiếp phiên cũ rồi gắn với repo đó', t => {
+  const { wf, home, env, callLog } = createHome(t);
+  const sid = '33333333-3333-3333-3333-333333333333';
+  fs.mkdirSync(path.join(wf, '.run', 'sessions'), { recursive: true });
+  // Phiên của bản cài một repo: có sessionId, chưa có byRepo
+  fs.writeFileSync(path.join(wf, '.run', 'sessions', 'coder-01.json'), JSON.stringify({ id: 'coder-01', tool: 'claude', sessionId: sid, history: [{ sessionId: sid, tool: 'claude' }] }));
+  writeFeature(wf, { 'F-001-a/tasks/T-01.md': '---\nid: T-01\ntitle: x\nstatus: in_progress\nto: coder-01\nassignee: coder-01\ntester: tester-01\nrepo: api\n---\n' });
+  const r = JSON.parse(run('sh', [path.join(wf, 'agent.sh'), 'run', 'coder-01', '--json'], { cwd: home, env }).stdout);
+  assert.equal(r.mode, 'resumed');
+  assert.equal(r.sessionId, sid);
+  assert.equal(readCalls(callLog)[0].sessionId, sid);
+  const saved = JSON.parse(fs.readFileSync(path.join(wf, '.run', 'sessions', 'coder-01.json'), 'utf8'));
+  assert.equal(saved.byRepo.api.sessionId, sid);
+  // repo khác sau đó: phiên mới, không dùng lại phiên của api
+  const w = JSON.parse(run('sh', [path.join(wf, 'agent.sh'), 'run', 'coder-01', '--msg', 'x', '--repo', 'worker', '--json'], { cwd: home, env }).stdout);
+  assert.equal(w.mode, 'new');
+});

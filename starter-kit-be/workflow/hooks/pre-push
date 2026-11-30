@@ -1,5 +1,6 @@
 #!/usr/bin/env sh
 # workflow-multi-agent: block-push
+# workflow-multi-agent: version 2   (tăng khi đổi logic; install.sh --check so số này để báo hook đã gộp tay bị cũ)
 # Hook git do workflow multi-agent cài (sh workflow/hooks/install.sh).
 # Lớp 1, luôn có: CHẶN MỌI push, trừ khi Đại ca tự đặt OWNER_PUSH=1 cho đúng lệnh push đó
 # (ví dụ: OWNER_PUSH=1 git push -u origin feat/x). AI agent, kể cả Master, không bao giờ được push.

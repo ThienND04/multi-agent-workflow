@@ -198,7 +198,7 @@ has_open_question() {
 lint() {
   # Hook chặn mọi git push là lớp bảo vệ cho mọi công cụ AI; chưa cài thì Đại ca phải cài (agent không tự cài)
   if [ -f "$W/hooks/install.sh" ] && ! (cd "$ROOT" && sh workflow/hooks/install.sh --check) >/dev/null 2>&1; then
-    echo "hook chặn git push chưa cài: Đại ca chạy sh workflow/hooks/install.sh (agent không tự cài)"
+    echo "hook chặn git push chưa cài (hay bản cũ, trỏ sai nhà chung): Đại ca chạy sh workflow/hooks/install.sh --check để xem, rồi sh workflow/hooks/install.sh (agent không tự cài)"
   fi
   ids=" owner none $(grep -v '^[[:space:]]*#' "$AGENTS" | awk 'NF {printf "%s ", $1}')"
   for fd in "$W"/F-*/; do
