@@ -148,7 +148,8 @@ test('monitor-ui: thời gian chờ bạn, màu theo mức (PAL), mốc lấy t�
   assert.equal(app.run('ownerSince(items[2])'), 0, 'không biết thì 0 (không hiện thẻ)');
 
   const chip = app.run(`waitChip(Date.now()-25*${MIN_MS})`);
-  assert.match(chip.textContent, /^Đã chờ bạn 25 phút \(từ \d\d:\d\d\)$/);
+  // Chạy sát nửa đêm thì mốc rơi vào hôm trước: có thêm ngày/tháng trước giờ
+  assert.match(chip.textContent, /^Đã chờ bạn 25 phút \(từ (\d\d\/\d\d )?\d\d:\d\d\)$/);
   assert.equal(chip.style['--lv'], app.run('PAL.run'));
   assert.match(app.run('waitChip(Date.now()-5000)').textContent, /^Vừa tới lượt bạn/);
 });
