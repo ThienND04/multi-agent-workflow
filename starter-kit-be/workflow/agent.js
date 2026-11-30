@@ -23,6 +23,9 @@ const WAKE_INIT_POLL_MS = 150;
 const WAKE_INIT_WAIT_MS = 3500;
 const MAX_RESPONSE_PREVIEW_CHARS = 4000;
 const MAX_SESSION_HISTORY = 20;
+// Phiên resume càng dài càng tốn token (mỗi lượt mang theo cả lịch sử cũ). Mọi trạng thái đã nằm trong file
+// nên sau ngần này lượt thì mở phiên mới. Đổi bằng SESSION_MAX_TURNS trong project.conf (0 = không giới hạn).
+const DEFAULT_SESSION_MAX_TURNS = 6;
 
 const ROOT = resolveRoot();
 const WORKFLOW_DIR = path.join(ROOT, 'workflow');
@@ -30,6 +33,7 @@ const RUN_DIR = path.join(WORKFLOW_DIR, '.run');
 const SESSIONS_DIR = path.join(RUN_DIR, 'sessions');
 const LOGS_DIR = path.join(WORKFLOW_DIR, 'logs');
 const AGENTS_FILE = path.join(WORKFLOW_DIR, 'agents.txt');
+const PROJECT_CONF_FILE = path.join(WORKFLOW_DIR, 'project.conf');
 
 function resolveRoot() {
   try {
@@ -847,6 +851,20 @@ function parseActionFlags(argv) {
   return opts;
 }
 
+function readSessionMaxTurns() {
+  const line = readText(PROJECT_CONF_FILE).split(/\r?\n/).find(l => l.startsWith('SESSION_MAX_TURNS='));
+  if (!line) return DEFAULT_SESSION_MAX_TURNS;
+  const n = Number(line.slice('SESSION_MAX_TURNS='.length).trim());
+  return Number.isInteger(n) && n >= 0 ? n : DEFAULT_SESSION_MAX_TURNS;
+}
+
+function hasReachedSessionTurnLimit(sessionState, maxTurns) {
+  if (maxTurns === 0 || !sessionState || !sessionState.sessionId) return false;
+  const history = Array.isArray(sessionState.history) ? sessionState.history : [];
+  const entry = history.find(h => h && h.sessionId === sessionState.sessionId);
+  return Boolean(entry && entry.turnCount >= maxTurns);
+}
+
 function preparePayload(opts) {
   ensureDirs();
   const agent = findAgentOrFail(opts.id);
@@ -870,7 +888,13 @@ function preparePayload(opts) {
   }
 
   const sessionState = loadSession(agent.id);
-  const willResume = Boolean(!opts.newSession && sessionState && !sessionState.forceNew && sessionState.sessionId);
+  const maxTurns = readSessionMaxTurns();
+  const isRotated = !opts.newSession && hasReachedSessionTurnLimit(sessionState, maxTurns);
+  if (isRotated) {
+    console.error(`[${agent.id}] phiên ${sessionState.sessionId} đã đủ ${maxTurns} lượt, mở phiên mới để giữ ngữ cảnh gọn.`);
+  }
+  const invocationOpts = isRotated ? { ...opts, newSession: true } : opts;
+  const willResume = Boolean(!invocationOpts.newSession && sessionState && !sessionState.forceNew && sessionState.sessionId);
   const prompt = buildPrompt({
     id: agent.id,
     role: agent.role,
@@ -879,7 +903,7 @@ function preparePayload(opts) {
     isResume: willResume,
   });
 
-  const invocation = buildToolInvocation(toolCfg, sessionState, prompt, opts);
+  const invocation = buildToolInvocation(toolCfg, sessionState, prompt, invocationOpts);
   const logPath = path.join(LOGS_DIR, `${logTimestampPrefix()}-${agent.id}.log`);
   const jobLabel = jobLabelOf(waitingFiles);
 
