@@ -7,7 +7,7 @@
 #   sh install-kit.sh <thư mục dự án> --update     cập nhật các file core của kit vào dự án đã cài
 #   sh install-kit.sh <thư mục dự án> --update --dry-run   xem trước những gì sẽ được cập nhật
 #
-# Chế độ --update ghi đè file core của kit (agent.js, agent.sh, watch.sh, monitor.js, run.sh, notify.sh,
+# Chế độ --update ghi đè file core của kit (agent.js, agent.sh, watch.sh, monitor.js, run.sh, notify.sh, .env.example,
 # roles/*, hooks/*, stack/README.md, stack/examples/*, .claude/agents/*, skills/mr7-review/*, AGENTS.md),
 # gộp thêm rule mới vào .claude/settings.json (không xoá rule riêng của dự án), và GIỮ NGUYÊN toàn bộ
 # cấu hình/dữ liệu dự án (project.conf, agents.txt, OWNER-RULES.md, DECISIONS.md, stack/<unit>.*, F-*, .run/, logs/, .env).
@@ -173,7 +173,7 @@ if [ "$UPDATE" = 1 ]; then
   [ "$DRY_RUN" = 1 ] && echo "=== XEM TRƯỚC CẬP NHẬT (--dry-run): $TARGET ==="
 
   # 1. File core trong workflow/
-  for f in workflow/agent.js workflow/agent.sh workflow/watch.sh workflow/monitor.js workflow/run.sh workflow/notify.sh workflow/.gitignore workflow/stack/README.md; do
+  for f in workflow/agent.js workflow/agent.sh workflow/watch.sh workflow/monitor.js workflow/run.sh workflow/notify.sh workflow/.gitignore workflow/.env.example workflow/stack/README.md; do
     copy_core "$f"
   done
   copy_core_dir "workflow/roles"
