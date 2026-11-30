@@ -16,6 +16,10 @@
 #   --stale 24       số giờ một file chờ agent mà không đổi thì báo là bất thường. 0 = không kiểm
 #   --port 4300      cổng của trang monitor
 #   --no-monitor     không mở kèm monitor
+#   --no-telegram    không mở kèm bot Telegram hai chiều (workflow/telegram.js)
+#
+# Trần số agent auto chạy cùng lúc: MAX_RUNNING trong workflow/project.conf (0 hay trống = không giới hạn).
+# Đủ trần thì agent có việc chờ lượt quét sau, không bị tính là một lần đánh thức.
 #
 # Chạy liên tục thì watch.sh:
 #   - chỉ cho một bản chạy cùng lúc (ghi .run/watch.pid);
@@ -36,8 +40,12 @@
 set -u
 # OWNER_PUSH=1 là cách duy nhất để Đại ca lách hook chặn push: agent do watch.sh khởi chạy không bao giờ được thừa hưởng nó
 unset OWNER_PUSH
-ROOT=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
+# Nhà chung nhiều repo (workflow/repos.conf ngay tại thư mục hiện tại): gốc là thư mục này, không cần git.
+if [ -f "workflow/repos.conf" ]; then ROOT=$(pwd -P); else ROOT=$(git rev-parse --show-toplevel 2>/dev/null || pwd); fi
 W="$ROOT/workflow"
+REPOS="$W/repos.conf"
+HOME_MODE=0
+[ -f "$REPOS" ] && HOME_MODE=1
 RUN="$W/.run"
 LOGS="$W/logs"
 AGENTS="$W/agents.txt"
@@ -50,6 +58,7 @@ TIMEOUT=60
 STALE=24
 PORT=4300
 NOMON=0
+NOTG=0
 STOP=0
 RESTART=0
 PASS_ARGS=""   # tham số để tự chạy lại (giá trị không có khoảng trắng), bỏ --restart, --stop
@@ -66,6 +75,7 @@ while [ $# -gt 0 ]; do
     --resume) [ -n "${2:-}" ] || { echo "--resume cần ID agent"; exit 1; }; shift; RESUME="$1" ;;
     --port) need_num "$1" "${2:-}"; shift; PORT="$1" ;;
     --no-monitor) NOMON=1 ;;
+    --no-telegram) NOTG=1 ;;
     --stop) STOP=1 ;;
     --restart) RESTART=1 ;;
     *) echo "Tham số không hiểu: $1"; exit 1 ;;
@@ -74,6 +84,12 @@ while [ $# -gt 0 ]; do
 done
 PASS_ARGS="--interval $INTERVAL --max-wakes $MAXWAKES --timeout $TIMEOUT --stale $STALE --port $PORT"
 [ "$NOMON" = 1 ] && PASS_ARGS="$PASS_ARGS --no-monitor"
+[ "$NOTG" = 1 ] && PASS_ARGS="$PASS_ARGS --no-telegram"
+
+# conf_get <khoá>: giá trị cuối của KHOÁ=… trong project.conf (bỏ nháy, khoảng trắng, \r)
+conf_get() { [ -f "$W/project.conf" ] && sed -n "s/^$1=//p" "$W/project.conf" | tail -n 1 | tr -d '\r" '; }
+MAX_RUNNING=$(conf_get MAX_RUNNING)
+case "$MAX_RUNNING" in ''|*[!0-9]*) MAX_RUNNING=0 ;; esac
 
 [ -f "$AGENTS" ] || { echo "Thiếu $AGENTS. Xem README.md."; exit 1; }
 mkdir -p "$RUN" "$LOGS"
@@ -93,6 +109,15 @@ say() { echo "[$(date '+%H:%M:%S')] $*"; }
 
 # running <id>: agent đang chạy thật (tiến trình ghi trong file .pid còn sống)
 running() { [ -f "$RUN/$1.pid" ] && kill -0 "$(cat "$RUN/$1.pid" 2>/dev/null)" 2>/dev/null; }
+
+# running_auto_count: số agent auto đang chạy (để giữ trần MAX_RUNNING)
+running_auto_count() {
+  grep -v '^[[:space:]]*#' "$AGENTS" | awk '$3 == "auto" { print $1 }' | {
+    n=0
+    while read -r a; do running "$a" && n=$((n + 1)); done
+    echo "$n"
+  }
+}
 
 notify() {
   if [ -f "$W/notify.sh" ]; then sh "$W/notify.sh" "$1" >/dev/null 2>&1; fi
@@ -238,6 +263,73 @@ lint() {
       fi
     done
   done
+  lint_slots
+  [ "$HOME_MODE" = 1 ] && lint_home
+  return 0
+}
+
+# Việc đang chạy (chưa xong) mà dùng chung số slot thì tranh cổng và DB tạm của nhau.
+lint_slots() {
+  for f in "$W"/F-*/tasks/*.md; do
+    [ -f "$f" ] || continue
+    case "$(fm "$f" status)" in ready|in_progress|in_review|in_test|reopened) ;; *) continue ;; esac
+    grep -oE 'Slot( Tester)?:[`* ]*[0-9]+' "$f" | grep -oE '[0-9]+$' | sort -u | sed "s#\$# ${f#$W/}#"
+  done | awk '
+    { seen[$1] = seen[$1] (seen[$1] == "" ? "" : ", ") "`" $2 "`"; n[$1]++ }
+    END { for (s in n) if (n[s] > 1) print "slot " s " đang dùng ở nhiều việc chưa xong: " seen[s] }'
+}
+
+# repo_names: các tên repo trong repos.conf, mỗi dòng một tên
+repo_names() { awk '$0 !~ /^[[:space:]]*(#|$)/ { print $1 }' "$REPOS"; }
+
+# list_values <giá trị kiểu [a, b] hoặc a b>: mỗi phần tử một dòng
+list_values() { printf '%s\n' "$1" | tr -d "[]\"'" | tr ', ' '\n\n' | awk 'NF'; }
+
+# Nhà chung: mọi repo nhắc tới (unit, luồng, SPEC, việc) phải có trong repos.conf và là repo git thật.
+lint_home() {
+  names=" $(repo_names | tr '\n' ' ')"
+  [ "$names" != " " ] || echo "\`workflow/repos.conf\`: chưa có repo nào"
+  for n in $names; do
+    if ! git -C "$ROOT/$n" rev-parse --git-dir >/dev/null 2>&1; then
+      echo "\`workflow/repos.conf\`: $n không phải repo git ở $ROOT/$n"
+    fi
+  done
+  for u in "$W"/stack/*.sh; do
+    [ -f "$u" ] || continue
+    case "$(basename "$u")" in _*) continue ;; esac
+    r=$(sed -n 's/^UNIT_REPO=//p' "$u" | tail -n 1 | tr -d "\"' \r")
+    if [ -z "$r" ]; then echo "\`${u#$W/}\`: chưa khai UNIT_REPO (nhà chung bắt buộc)"; continue; fi
+    case "$names " in *" $r "*) ;; *) echo "\`${u#$W/}\`: UNIT_REPO=$r không có trong repos.conf" ;; esac
+  done
+  for s in "$W"/streams/*.conf; do
+    [ -f "$s" ] || continue
+    awk '$0 !~ /^[[:space:]]*(#|$)/ { print $1 }' "$s" | while read -r r; do
+      case "$names " in *" $r "*) ;; *) echo "\`${s#$W/}\`: repo $r không có trong repos.conf" ;; esac
+    done
+  done
+  for fd in "$W"/F-*/; do
+    [ -f "$fd/SPEC.md" ] || continue
+    fd=${fd%/}
+    sst=$(fm "$fd/SPEC.md" status)
+    [ "$sst" = done ] && continue
+    st=$(fm "$fd/SPEC.md" stream)
+    if [ -n "$st" ] && [ ! -f "$W/streams/$st.conf" ]; then echo "\`${fd#$W/}/SPEC.md\`: stream: $st nhưng không có workflow/streams/$st.conf"; fi
+    for r in $(list_values "$(fm "$fd/SPEC.md" repos)"); do
+      case "$names " in *" $r "*) ;; *) echo "\`${fd#$W/}/SPEC.md\`: repos có $r, không có trong repos.conf" ;; esac
+      if ! grep -lqs "^UNIT_REPO=[\"']\{0,1\}$r[\"']\{0,1\}[[:space:]]*\$" "$W"/stack/*.sh; then
+        echo "\`${fd#$W/}/SPEC.md\`: repo $r chưa có file unit nào (chưa khảo sát: master-first-run.md)"
+      fi
+    done
+    for f in "$fd"/tasks/*.md; do
+      [ -f "$f" ] || continue
+      case "$(fm "$f" status)" in done|verified) continue ;; esac
+      rv=$(fm "$f" repo)
+      if [ -z "$rv" ]; then echo "\`${f#$W/}\`: thiếu repo: (nhà chung: mỗi việc ghi repo của nó)"; continue; fi
+      for r in $(list_values "$rv"); do
+        case "$names " in *" $r "*) ;; *) echo "\`${f#$W/}\`: repo: $r không có trong repos.conf" ;; esac
+      done
+    done
+  done
 }
 
 # Chữ ký nội dung của một danh sách file (để biết có gì thay đổi)
@@ -380,8 +472,14 @@ write_status() { # write_status <kết quả scan>
     for d in "$W"/F-*/; do
       [ -d "$d" ] || continue
       name=$(basename "$d")
+      extra=""
+      if [ -f "$d/SPEC.md" ]; then
+        sv=$(fm "$d/SPEC.md" stream); rv=$(fm "$d/SPEC.md" repos)
+        [ -n "$sv" ] && extra=" · luồng $sv"
+        [ -n "$rv" ] && extra="$extra · repo $(list_values "$rv" | tr '\n' ' ' | sed 's/ $//')"
+      fi
       echo
-      echo "### $name"
+      echo "### $name$extra"
       echo
       echo "| File | Tiêu đề | Trạng thái | Đang chờ |"
       echo "|---|---|---|---|"
@@ -418,6 +516,15 @@ tick() {
     fi
     s=$(sig_of "$files")
     [ -f "$RUN/$id.sig" ] && [ "$s" = "$(cat "$RUN/$id.sig")" ] && continue
+    # Đủ trần agent chạy cùng lúc: chờ lượt sau, không ghi chữ ký nên vòng quét tới vẫn thấy việc này.
+    if [ "$mode" = "auto" ] && [ "$MAX_RUNNING" -gt 0 ] && [ "$(running_auto_count)" -ge "$MAX_RUNNING" ]; then
+      if [ ! -f "$RUN/$id.queued" ]; then
+        : > "$RUN/$id.queued"
+        say "$id có việc nhưng đã đủ $MAX_RUNNING agent chạy cùng lúc (MAX_RUNNING), chờ lượt sau."
+      fi
+      continue
+    fi
+    rm -f "$RUN/$id.queued"
     if [ "$mode" = "auto" ] || [ "$mode" = "window" ]; then
       # Đang tạm dừng: chờ chủ dự án xem rồi chạy --resume
       [ -f "$RUN/$id.paused" ] && continue
@@ -514,11 +621,54 @@ monitor_check() {
   if [ -z "$MON_PID" ] || ! kill -0 "$MON_PID" 2>/dev/null; then say "Monitor đã dừng, mở lại."; monitor_start; fi
 }
 
+# ---------- Bot Telegram hai chiều (workflow/telegram.js) ----------
+# env_val <khoá>: giá trị trong workflow/.env (ưu tiên) hoặc .env ở gốc, như notify.sh. Không in ra màn hình.
+env_val() {
+  for _ev_f in "$W/.env" "$ROOT/.env"; do
+    [ -f "$_ev_f" ] || continue
+    grep -E "^$1=" "$_ev_f" | head -n 1 | cut -d= -f2- | tr -d '\r" '
+    return 0
+  done
+}
+
+tg_configured() {
+  [ -n "$(env_val TELEGRAM_BOT_TOKEN)" ] && [ -n "$(env_val TELEGRAM_CHAT_ID)" ] && [ "$(env_val TELEGRAM_CHAT)" != 0 ]
+}
+
+TG_PID=""; TG_SIG=""
+tg_start() {
+  [ "$NOTG" = 1 ] && return
+  command -v node >/dev/null 2>&1 && [ -f "$W/telegram.js" ] || { NOTG=1; return; }
+  tg_configured || { NOTG=1; return; }
+  TG_SIG=$(cksum < "$W/telegram.js")
+  node "$W/telegram.js" >> "$RUN/telegram.log" 2>&1 &
+  TG_PID=$!
+  echo "$TG_PID" > "$RUN/telegram.pid"
+  say "Bot Telegram hai chiều đang chạy (gõ /help với bot). Log: workflow/.run/telegram.log"
+}
+
+tg_stop() {
+  [ -n "$TG_PID" ] && kill "$TG_PID" 2>/dev/null
+  if [ -f "$RUN/telegram.pid" ]; then kill "$(cat "$RUN/telegram.pid" 2>/dev/null)" 2>/dev/null; rm -f "$RUN/telegram.pid"; fi
+  TG_PID=""
+}
+
+# tg_check: mỗi vòng quét, bot chết thì mở lại (tối đa mỗi vòng một lần), telegram.js đổi thì nạp bản mới
+tg_check() {
+  [ "$NOTG" = 1 ] && return
+  if [ -n "$TG_PID" ] && [ "$(cksum < "$W/telegram.js" 2>/dev/null)" != "$TG_SIG" ]; then
+    say "telegram.js đã đổi, mở lại bot."
+    tg_stop; tg_start; return
+  fi
+  if [ -z "$TG_PID" ] || ! kill -0 "$TG_PID" 2>/dev/null; then tg_start; fi
+}
+
 beat() { echo "$(date +%s) $INTERVAL $$" > "$RUN/watch.beat"; }
 
 STOP_REASON=""
 on_exit() {
   [ -n "$MON_PID" ] && { monitor_stop || kill "$MON_PID" 2>/dev/null; }
+  tg_stop
   rm -f "$RUN/watch.beat" "$RUN/watch.pid"
   echo "$(date +%s) ${STOP_REASON:-thoát}" > "$RUN/watch.stopped"
 }
@@ -535,6 +685,9 @@ do_stop() {
     echo "Đã dừng watch.sh (pid $p)."; any=1
   fi
   if monitor_stop; then echo "Đã dừng monitor."; any=1; fi
+  if [ -f "$RUN/telegram.pid" ] && kill "$(cat "$RUN/telegram.pid" 2>/dev/null)" 2>/dev/null; then
+    rm -f "$RUN/telegram.pid"; echo "Đã dừng bot Telegram."; any=1
+  fi
   [ "$any" = 1 ] || echo "Không có watch.sh hay monitor nào đang chạy (monitor bản cũ, nếu có, phải đóng terminal của nó)."
 }
 
@@ -578,10 +731,12 @@ SRC_SIG=$(cksum < "$W/watch.sh")
 beat
 say "Bắt đầu theo dõi $W, quét mỗi $INTERVAL giây. Dừng: Ctrl+C, hoặc sh workflow/watch.sh --stop ở terminal khác."
 monitor_start
+tg_start
 while true; do
   tick
   beat
   monitor_check
+  tg_check
   # watch.sh vừa được cập nhật (ví dụ chép bộ khởi đầu mới): nạp lại bản mới, nếu file đã chép xong và đúng cú pháp
   s=$(cksum < "$W/watch.sh" 2>/dev/null)
   if [ -n "$s" ] && [ "$s" != "$SRC_SIG" ]; then
@@ -590,6 +745,7 @@ while true; do
       say "watch.sh đã được cập nhật, nạp lại bản mới."
       trap - EXIT INT TERM HUP
       [ -n "$MON_PID" ] && { monitor_stop || kill "$MON_PID" 2>/dev/null; sleep 1; }
+      tg_stop
       rm -f "$RUN/watch.pid"
       # shellcheck disable=SC2086
       exec sh "$W/watch.sh" $PASS_ARGS

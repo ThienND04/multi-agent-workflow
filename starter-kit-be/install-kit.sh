@@ -6,6 +6,9 @@
 #   sh install-kit.sh <thư mục dự án> --local      cài mới kit và ẩn khỏi git (dự án của team)
 #   sh install-kit.sh <thư mục dự án> --update     cập nhật các file core của kit vào dự án đã cài
 #   sh install-kit.sh <thư mục dự án> --update --dry-run   xem trước những gì sẽ được cập nhật
+#   sh install-kit.sh <thư mục cha> --home [--repo <tên>]...   cài NHÀ CHUNG cho nhiều repo con (không cần git):
+#        tạo workflow/repos.conf liệt kê các repo con tìm thấy; repo nêu bằng --repo được bật sẵn, còn lại để
+#        dạng chú thích cho Đại ca bỏ dấu # khi cần. --update tự nhận ra nhà chung (có workflow/repos.conf).
 #
 # Chế độ --update ghi đè file core của kit (agent.js, agent.sh, watch.sh, monitor.js, run.sh, notify.sh, .env.example,
 # roles/*, hooks/*, stack/README.md, stack/examples/*, .claude/agents/*, skills/mr7-review/*, AGENTS.md),
@@ -18,7 +21,9 @@ TARGET=""
 LOCAL=0
 UPDATE=0
 DRY_RUN=0
-usage_msg="Dùng: sh install-kit.sh <thư mục dự án> [--local] [--update] [--dry-run]"
+HOME_INSTALL=0
+HOME_REPOS=""
+usage_msg="Dùng: sh install-kit.sh <thư mục dự án> [--local] [--update] [--dry-run] | sh install-kit.sh <thư mục cha> --home [--repo <tên>]..."
 
 fail() { echo "install-kit: $*" >&2; exit 1; }
 
@@ -36,6 +41,16 @@ while [ $# -gt 0 ]; do
       [ "$DRY_RUN" = 0 ] || fail "trùng cờ --dry-run. $usage_msg"
       DRY_RUN=1
       ;;
+    --home)
+      [ "$HOME_INSTALL" = 0 ] || fail "trùng cờ --home. $usage_msg"
+      HOME_INSTALL=1
+      ;;
+    --repo)
+      [ $# -ge 2 ] || fail "--repo thiếu tên repo. $usage_msg"
+      case "$2" in ''|-*|/*|*..*|*' '*) fail "tên repo không hợp lệ: $2" ;; esac
+      HOME_REPOS="$HOME_REPOS $2"
+      shift
+      ;;
     -*)
       fail "tham số không hợp lệ: $1. $usage_msg"
       ;;
@@ -52,12 +67,34 @@ done
 [ "$DRY_RUN" = 0 ] || [ "$UPDATE" = 1 ] || fail "--dry-run chỉ dùng cùng --update. $usage_msg"
 
 TARGET=$(cd "$TARGET" && pwd)
-ROOT=$(git -C "$TARGET" rev-parse --show-toplevel 2>/dev/null) || fail "$TARGET không phải repo git (chạy git init trước)"
-[ "$ROOT" = "$TARGET" ] || fail "hãy trỏ vào thư mục gốc repo: $ROOT"
 [ "$KIT" != "$TARGET" ] || fail "thư mục dự án trùng thư mục kit"
+[ "$HOME_INSTALL" = 0 ] || [ "$UPDATE" = 0 ] || fail "--home chỉ dùng khi cài mới; --update tự nhận ra nhà chung"
+[ "$HOME_INSTALL" = 0 ] || [ "$LOCAL" = 0 ] || fail "--home không đi cùng --local (nhà chung vốn nằm ngoài các repo)"
+[ -z "$HOME_REPOS" ] || [ "$HOME_INSTALL" = 1 ] || fail "--repo chỉ dùng cùng --home"
 
-exclude=$(git -C "$TARGET" rev-parse --git-path info/exclude)
-case "$exclude" in /*) ;; *) exclude="$TARGET/$exclude" ;; esac
+# Nhà chung: cài mới bằng --home, hoặc cập nhật một nơi đã có workflow/repos.conf. Không cần là repo git.
+IS_HOME=$HOME_INSTALL
+[ "$UPDATE" = 1 ] && [ -f "$TARGET/workflow/repos.conf" ] && IS_HOME=1
+
+exclude=""
+if [ "$IS_HOME" = 0 ]; then
+  ROOT=$(git -C "$TARGET" rev-parse --show-toplevel 2>/dev/null) || fail "$TARGET không phải repo git (chạy git init trước, hoặc dùng --home cho nhà chung nhiều repo)"
+  [ "$ROOT" = "$TARGET" ] || fail "hãy trỏ vào thư mục gốc repo: $ROOT"
+  exclude=$(git -C "$TARGET" rev-parse --git-path info/exclude)
+  case "$exclude" in /*) ;; *) exclude="$TARGET/$exclude" ;; esac
+fi
+
+# home_repos: tên các repo đang bật trong repos.conf của nhà chung
+home_repos() { awk '$0 !~ /^[[:space:]]*(#|$)/ { print $1 }' "$TARGET/workflow/repos.conf" 2>/dev/null; }
+
+# exclude_in_repo <repo>: file máy cục bộ mà agent sinh trong worktree của repo con (slot, báo cáo review)
+# không bao giờ được commit; ghi vào .git/info/exclude của repo đó (không đụng .gitignore của team).
+exclude_in_repo() {
+  _eir_ex=$(git -C "$1" rev-parse --git-path info/exclude 2>/dev/null) || return 0
+  case "$_eir_ex" in /*) ;; *) _eir_ex="$1/$_eir_ex" ;; esac
+  mkdir -p "$(dirname "$_eir_ex")"
+  append_excludes "$_eir_ex" '# multi-agent workflow (nhà chung)' '.mr-review/' '.slot.*.env'
+}
 
 # append_excludes <file> <header> <entry...>: thêm từng dòng chưa có (không lặp tiêu đề hay dòng cũ)
 append_excludes() {
@@ -180,7 +217,7 @@ if [ "$UPDATE" = 1 ]; then
   [ "$DRY_RUN" = 1 ] && echo "=== XEM TRƯỚC CẬP NHẬT (--dry-run): $TARGET ==="
 
   # 1. File core trong workflow/
-  for f in workflow/agent.js workflow/agent.sh workflow/watch.sh workflow/monitor.js workflow/run.sh workflow/notify.sh workflow/.gitignore workflow/.env.example workflow/stack/README.md; do
+  for f in workflow/agent.js workflow/agent.sh workflow/watch.sh workflow/monitor.js workflow/run.sh workflow/notify.sh workflow/telegram.js workflow/.gitignore workflow/.env.example workflow/repos.conf.example workflow/streams/README.md workflow/stack/README.md; do
     copy_core "$f"
   done
   copy_core_dir "workflow/roles"
@@ -213,7 +250,25 @@ if [ "$UPDATE" = 1 ]; then
     fi
   done
 
-  echo "giữ nguyên cấu hình/dữ liệu dự án: workflow/project.conf, agents.txt, OWNER-RULES.md, DECISIONS.md, stack/<unit>.*, F-*, .run/, logs/, .env"
+  echo "giữ nguyên cấu hình/dữ liệu dự án: workflow/project.conf, agents.txt, OWNER-RULES.md, DECISIONS.md, stack/<unit>.*, repos.conf, streams/*.conf, F-*, .run/, logs/, .env"
+
+  # 4. Nhà chung: exclude và hook theo từng repo con, không đụng git của thư mục nhà (nếu có)
+  if [ "$IS_HOME" = 1 ] && [ "$DRY_RUN" = 0 ]; then
+    for name in $(home_repos); do
+      [ -d "$TARGET/$name" ] && exclude_in_repo "$TARGET/$name"
+    done
+    if ( cd "$TARGET" && sh workflow/hooks/install.sh --check ) >/dev/null 2>&1; then
+      ( cd "$TARGET" && sh workflow/hooks/install.sh ) >/dev/null || echo "cảnh báo: không tự cài lại được hook; chạy tay: sh workflow/hooks/install.sh"
+      echo "đã làm mới hook chặn push ở mọi repo trong repos.conf"
+    else
+      echo "nhắc: còn repo chưa có hook chặn push, Đại ca chạy: sh workflow/hooks/install.sh (trong $TARGET)"
+    fi
+  fi
+  if [ "$IS_HOME" = 1 ]; then
+    echo
+    if [ "$DRY_RUN" = 1 ]; then echo "Xong xem trước. Chạy lại không có --dry-run để áp dụng cập nhật."; else echo "Cập nhật nhà chung hoàn tất. watch.sh/monitor.js đang chạy sẽ tự nạp bản mới."; fi
+    exit 0
+  fi
 
   # 4. Đồng bộ exclude & git hook nếu không phải --dry-run
   in_git=$(sed -n 's/^WORKFLOW_IN_GIT=//p' "$TARGET/workflow/project.conf" 2>/dev/null | tail -n 1 | tr -d '\r" ')
@@ -292,8 +347,8 @@ else
   echo "đã chép .agents/skills/mr7-review/"
 fi
 
-# Dự án của team (--local): không chép .gitattributes vì file workflow không lên git
-if [ "$LOCAL" = 1 ]; then files="AGENTS.md CLAUDE.md GEMINI.md"; else files="AGENTS.md CLAUDE.md GEMINI.md .gitattributes"; fi
+# Dự án của team (--local) và nhà chung: không chép .gitattributes vì file workflow không lên git của dự án
+if [ "$LOCAL" = 1 ] || [ "$IS_HOME" = 1 ]; then files="AGENTS.md CLAUDE.md GEMINI.md"; else files="AGENTS.md CLAUDE.md GEMINI.md .gitattributes"; fi
 had_agents=0
 [ -e "$TARGET/AGENTS.md" ] && had_agents=1
 for f in $files; do copy_if_absent "$f"; done
@@ -308,6 +363,57 @@ if [ "$had_agents" = 1 ]; then
     fi
   done
   echo "đã chép AGENTS.md của kit thành AGENTS-WORKFLOW.md. Thêm vào cuối AGENTS.md của dự án dòng: Đọc và làm theo AGENTS-WORKFLOW.md."
+fi
+
+# base_branch_of <repo>: nhánh chính đoán từ origin/HEAD, rồi develop, rồi nhánh hiện tại
+base_branch_of() {
+  _bb=$(git -C "$1" symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null)
+  if [ -n "$_bb" ]; then echo "${_bb#origin/}"; return; fi
+  if git -C "$1" show-ref --verify --quiet refs/heads/develop; then echo develop; return; fi
+  _bb=$(git -C "$1" symbolic-ref --short HEAD 2>/dev/null)
+  echo "${_bb:-main}"
+}
+
+# write_repos_conf: liệt kê repo con (thư mục con có .git); repo nêu bằng --repo thì bật, còn lại để dạng chú thích
+write_repos_conf() {
+  conf="$TARGET/workflow/repos.conf"
+  for want in $HOME_REPOS; do
+    git -C "$TARGET/$want" rev-parse --git-dir >/dev/null 2>&1 || fail "--repo $want: $TARGET/$want không phải repo git"
+  done
+  {
+    echo "# Repo của nhà chung. Đại ca điền; agent chỉ đọc. Có file này là chế độ nhà chung (README.md của kit)."
+    echo "# Mỗi dòng một repo, các cột cách nhau bằng khoảng trắng:"
+    echo "#   tên (= thư mục con)   nhánh chính (đích MR, thước đo review)   giao hàng (merge | mr)   tiền tố nhánh"
+    echo "# Bỏ dấu # đầu dòng để bật một repo; thêm repo sau này thì chạy lại: sh workflow/hooks/install.sh"
+    echo
+    for d in "$TARGET"/*/; do
+      name=$(basename "$d")
+      [ -e "$d/.git" ] || continue
+      case "$name" in *' '*) echo "bỏ qua $name (tên có khoảng trắng)" >&2; continue ;; esac
+      line=$(printf '%-28s %-14s %-6s %s' "$name" "$(base_branch_of "$d")" mr feature/)
+      case " $HOME_REPOS " in *" $name "*) echo "$line" ;; *) echo "# $line" ;; esac
+    done
+  } > "$conf"
+  echo "đã tạo workflow/repos.conf ($(home_repos | wc -l | tr -d ' ') repo bật)"
+}
+
+if [ "$IS_HOME" = 1 ]; then
+  write_repos_conf
+  mkdir -p "$TARGET/workflow/streams"
+  for name in $(home_repos); do exclude_in_repo "$TARGET/$name"; done
+  # Thư mục nhà là repo git (tuỳ chọn, để giữ lịch sử SPEC) thì bỏ qua worktree và file chạy
+  home_ex=$(git -C "$TARGET" rev-parse --git-path info/exclude 2>/dev/null) && {
+    case "$home_ex" in /*) ;; *) home_ex="$TARGET/$home_ex" ;; esac
+    [ "$(git -C "$TARGET" rev-parse --show-toplevel 2>/dev/null)" = "$TARGET" ] &&
+      append_excludes "$home_ex" '# multi-agent workflow (nhà chung)' '/.worktrees/' '.mr-review/'
+  }
+  echo
+  echo "Xong nhà chung. Bước tiếp theo (chi tiết: README.md của kit, mục Nhà chung nhiều repo):"
+  echo "  1. Sửa workflow/repos.conf: bật repo cần dùng, kiểm nhánh chính và cách giao (merge | mr) của từng repo."
+  echo "  2. Đại ca chạy: sh workflow/hooks/install.sh (cài hook chặn push vào từng repo đã bật)."
+  echo "  3. Mở claude TRONG $TARGET, nói với Master: \"Bạn là master-01. Làm phần lần đầu theo workflow/roles/master-first-run.md\"."
+  echo "  4. Chat qua Telegram (tuỳ chọn): cp workflow/.env.example workflow/.env, điền token và chat ID, chạy sh workflow/watch.sh."
+  exit 0
 fi
 
 # set_conf <khoá> <giá trị>: sửa một dòng KHOÁ=giá trị trong project.conf (awk + mv, chạy được trên Linux, macOS, Git Bash)

@@ -30,8 +30,16 @@ const RUN_DIR = path.join(WORKFLOW_DIR, '.run');
 const SESSIONS_DIR = path.join(RUN_DIR, 'sessions');
 const LOGS_DIR = path.join(WORKFLOW_DIR, 'logs');
 const AGENTS_FILE = path.join(WORKFLOW_DIR, 'agents.txt');
+const PROJECT_CONF = path.join(WORKFLOW_DIR, 'project.conf');
+// Nhà chung nhiều repo: có workflow/repos.conf. Khi đó mỗi agent (trừ Master) giữ một session riêng cho mỗi repo.
+const HOME_MODE = fs.existsSync(path.join(WORKFLOW_DIR, 'repos.conf'));
+// Lệnh dùng khi gọi một agent chế độ manual (thường là Master) từ Telegram hay monitor: agents.txt của nó
+// không có lệnh CLI. Ghi đè bằng CHAT_CMD=… trong workflow/project.conf.
+const DEFAULT_CHAT_CMD = 'claude --permission-mode acceptEdits';
 
 function resolveRoot() {
+  // Nhà chung: gốc là thư mục cha của workflow/, không cần là repo git.
+  if (fs.existsSync(path.join(__dirname, 'repos.conf'))) return path.resolve(__dirname, '..');
   try {
     const out = cp.execFileSync('git', ['-C', __dirname, 'worktree', 'list', '--porcelain'], {
       stdio: ['ignore', 'pipe', 'ignore'],
@@ -195,8 +203,34 @@ function findAgentOrFail(id) {
   return agent;
 }
 
+function readProjectConf(key) {
+  const lines = readText(PROJECT_CONF).split(/\r?\n/);
+  let value = '';
+  for (const line of lines) {
+    if (line.startsWith(`${key}=`)) value = line.slice(key.length + 1).replace(/["\r]/g, '').trim();
+  }
+  return value;
+}
+
+const KNOWN_CLIS = new Set(['claude', 'agy', 'opencode']);
+
+function firstCliOf(cmdLine) {
+  const tokens = splitShellArgs(cmdLine);
+  let idx = tokens[0] === 'env' ? 1 : 0;
+  while (idx < tokens.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(tokens[idx])) idx++;
+  return path.basename(tokens[idx] || '');
+}
+
+// Agent manual (Master chat trong ứng dụng) không có lệnh CLI trong agents.txt: dùng CHAT_CMD để gọi được nó.
+function effectiveCmdLine(agent) {
+  if (agent.mode === 'manual' && !KNOWN_CLIS.has(firstCliOf(agent.cmdLine))) {
+    return readProjectConf('CHAT_CMD') || DEFAULT_CHAT_CMD;
+  }
+  return agent.cmdLine;
+}
+
 function detectToolConfig(agent) {
-  const tokens = splitShellArgs(agent.cmdLine);
+  const tokens = splitShellArgs(effectiveCmdLine(agent));
   const envVars = {};
   let idx = 0;
 
@@ -285,6 +319,25 @@ function jobLabelOf(files) {
   return [...new Set(labels)].join(', ');
 }
 
+// repoOfFiles <file tương đối trong workflow/>: repo của lượt làm việc nếu mọi file cùng chỉ về đúng một repo.
+// Việc đọc `repo:`; lỗi và câu hỏi đọc `repo:` của việc ở dòng `task:`. Không xác định được thì trả ''.
+function repoOfFiles(files) {
+  const repos = new Set();
+  for (const rel of files) {
+    const abs = path.join(WORKFLOW_DIR, rel);
+    const fm = frontmatter(readText(abs));
+    let repo = fm.repo || '';
+    if (!repo && fm.task && /\/(bugs|questions)\//.test(rel)) {
+      const taskFile = path.join(path.dirname(path.dirname(abs)), 'tasks', `${fm.task}.md`);
+      repo = frontmatter(readText(taskFile)).repo || '';
+    }
+    const names = repo.replace(/[[\]"']/g, '').split(/[\s,]+/).filter(Boolean);
+    if (names.length !== 1) return '';
+    repos.add(names[0]);
+  }
+  return repos.size === 1 ? [...repos][0] : '';
+}
+
 function sessionFilePath(id) {
   return path.join(SESSIONS_DIR, `${id}.json`);
 }
@@ -303,6 +356,7 @@ function upsertSessionHistory(history, entry) {
     createdAt: (prev && prev.createdAt) || entry.createdAt || nowIsoLocal(),
     lastUsedAt: entry.lastUsedAt || (prev && prev.lastUsedAt) || nowIsoLocal(),
     lastTask: entry.lastTask || (prev && prev.lastTask) || '',
+    repo: entry.repo || (prev && prev.repo) || '',
     turnCount: typeof entry.turnCount === 'number' ? entry.turnCount : ((prev && prev.turnCount) || 0),
   };
   return [merged, ...list].slice(0, MAX_SESSION_HISTORY);
@@ -318,10 +372,16 @@ function saveSession(id, patch) {
       createdAt: next.createdAt || current.createdAt,
       lastUsedAt: next.lastUsedAt || nowIsoLocal(),
       lastTask: next.lastTask,
+      repo: patch.repo,
       turnCount: typeof patch.sessionTurnCount === 'number' ? patch.sessionTurnCount : undefined,
     });
+    // Nhớ session theo repo để lần sau quay lại đúng repo thì dùng lại đúng session đó.
+    if (patch.repo) {
+      next.byRepo = { ...(current.byRepo || {}), [patch.repo]: { sessionId: next.sessionId, tool: next.tool || '', lastUsedAt: nowIsoLocal() } };
+    }
   }
   delete next.sessionTurnCount;
+  delete next.repo;
   writeJsonAtomic(sessionFilePath(id), next);
   return next;
 }
@@ -484,7 +544,7 @@ function buildToolInvocation(toolCfg, sessionState, prompt, opts) {
   return { bin: toolCfg.bin, args, envVars: toolCfg.envVars, isResume: Boolean(existingId), assignedSessionId: existingId };
 }
 
-function buildPrompt({ id, role, files, msg, isResume }) {
+function buildPrompt({ id, role, files, msg, isResume, from, repo }) {
   const fileList = files.length ? files.join(' ') : '(theo chỉ dẫn bên dưới)';
   const lines = [];
   if (isResume) {
@@ -497,9 +557,10 @@ function buildPrompt({ id, role, files, msg, isResume }) {
     if (files.length) lines.push(`Các file đang chờ bạn (to: ${id}): ${fileList}.`);
     lines.push(`Chỉ xử lý những file được giao. File trong workflow/ luôn đọc và sửa ở thư mục gốc (${ROOT}/workflow/), không sửa bản trong worktree. Xong phần của mình thì đổi to: sang người kế tiếp. Trả lời ngắn (<15 dòng).`);
   }
+  if (repo) lines.push(`Repo của lượt này: ${repo} (${path.join(ROOT, repo)}).`);
   if (msg) {
     lines.push('');
-    lines.push(`Lời nhắn từ Master: ${msg}`);
+    lines.push(`Lời nhắn từ ${from || 'Master'}: ${msg}`);
   }
   return lines.join('\n');
 }
@@ -668,6 +729,7 @@ function createStreamParser(tool, onSessionId, onText, onResult, logStream) {
 async function executeWorker(payload) {
   ensureDirs();
   const { id, role, tool, bin, envVars, args, isResume, assignedSessionId, files, jobLabel, timeoutMin, logPath } = payload;
+  const repo = payload.repo || '';
   const startIso = nowIsoLocal();
   const startHist = nowCompactHist();
   const pidFile = path.join(RUN_DIR, `${id}.pid`);
@@ -697,6 +759,7 @@ async function executeWorker(payload) {
       lastTask: jobLabel || loadSession(id)?.lastTask || '',
       lastPid: process.pid,
       lastRunAt: startIso,
+      repo,
     });
   };
 
@@ -786,6 +849,7 @@ async function executeWorker(payload) {
     turnCount: (prev.turnCount || 0) + 1,
     sessionTurnCount: ((prevHistEntry && prevHistEntry.turnCount) || 0) + 1,
     lastPid: null,
+    repo,
   });
 
   const histSummary = `${startHist} ${endHist} ${jobLabel || '-'} exit=${finalCode}${finalSessionId ? ` session=${finalSessionId.slice(0, 8)}` : ''}\n`;
@@ -808,6 +872,7 @@ async function executeWorker(payload) {
     sessionId: finalSessionId,
     exitCode: finalCode,
     logPath: path.relative(ROOT, logPath),
+    repo,
     response: (capturedResult && capturedResult.response) || streamedText.trim(),
     costUsd: capturedResult ? capturedResult.costUsd : null,
   };
@@ -824,11 +889,15 @@ function parseActionFlags(argv) {
     model: '',
     effort: '',
     json: false,
+    repo: '',
+    from: '',
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--new') opts.newSession = true;
     else if (a === '--json') opts.json = true;
+    else if (a === '--repo') opts.repo = argv[++i] ?? fail('--repo thiếu tên repo.');
+    else if (a === '--from') opts.from = argv[++i] ?? fail('--from thiếu tên người gửi.');
     else if (a === '--msg') opts.msg = argv[++i] ?? fail('--msg thiếu nội dung.');
     else if (a === '--msg-file') opts.msgFile = argv[++i] ?? fail('--msg-file thiếu đường dẫn.');
     else if (a === '--files') {
@@ -872,7 +941,9 @@ function preparePayload(opts) {
     fail(`Không có file nào đang có 'to: ${agent.id}' và cũng không có --msg.`, EXIT_ARGS);
   }
 
-  const sessionState = loadSession(agent.id);
+  // Nhà chung: Coder, Tester, Reviewer giữ một session cho mỗi repo (Master làm việc trên nhiều repo nên giữ một).
+  const repo = HOME_MODE && agent.role !== 'master' ? (opts.repo || repoOfFiles(waitingFiles)) : '';
+  const sessionState = sessionForRepo(loadSession(agent.id), repo);
   const willResume = Boolean(!opts.newSession && sessionState && !sessionState.forceNew && sessionState.sessionId);
   const prompt = buildPrompt({
     id: agent.id,
@@ -880,6 +951,8 @@ function preparePayload(opts) {
     files: waitingFiles,
     msg,
     isResume: willResume,
+    from: opts.from,
+    repo,
   });
 
   const invocation = buildToolInvocation(toolCfg, sessionState, prompt, opts);
@@ -899,7 +972,17 @@ function preparePayload(opts) {
     jobLabel,
     timeoutMin: opts.timeoutMin,
     logPath,
+    repo,
   };
+}
+
+// sessionForRepo: trạng thái phiên dùng cho lượt này. Không có repo thì là phiên chính như cũ. Có repo thì
+// chỉ dùng lại phiên đã gắn với repo đó (byRepo); repo mới thì tạo phiên mới để không lẫn ngữ cảnh hai repo.
+function sessionForRepo(state, repo) {
+  if (!repo || !state) return state;
+  if (state.forceNew) return state;
+  const entry = state.byRepo && state.byRepo[repo];
+  return { ...state, sessionId: entry && entry.sessionId ? entry.sessionId : null };
 }
 
 function printSummary(res, asJson) {
@@ -933,7 +1016,8 @@ async function cmdRun(argv) {
   release();
   const res = await executeWorker(payload);
   printSummary(res, opts.json);
-  process.exit(res.exitCode);
+  // Đặt mã thoát thay vì process.exit: stdout qua pipe (telegram.js đọc JSON) được xả hết trước khi thoát.
+  process.exitCode = res.exitCode;
 }
 
 async function cmdWake(argv) {
@@ -1017,6 +1101,7 @@ function cmdNew(argv) {
   saveSession(id, {
     ...prev,
     sessionId: null,
+    byRepo: {},
     forceNew: true,
     resetAt: nowIsoLocal(),
   });
@@ -1040,6 +1125,8 @@ function cmdUse(argv) {
     tool: (found && found.tool) || prev.tool || '',
     forceNew: false,
     lastUsedAt: nowIsoLocal(),
+    // Phiên cũ từng gắn với một repo thì gắn lại, để lượt sau ở repo đó dùng đúng phiên này.
+    repo: (found && found.repo) || '',
   });
   console.log(`Đã chuyển phiên hoạt động của ${id} sang ${targetSessionId}.`);
 }
@@ -1208,6 +1295,11 @@ Các lệnh:
       chưa có hoặc có --new thì tạo session mới và lưu lại ID.
   run <id> [--new] [--msg "..."] [--files "a,b"] [--timeout <phút>]
       Như wake nhưng chạy đồng bộ (chờ xong) và in phản hồi + session ID.
+  Tuỳ chọn thêm cho wake/run:
+      --repo <tên>   nhà chung: chọn session của agent gắn với repo này (mặc định đoán từ repo: của việc)
+      --from <ai>    người gửi lời nhắn, ghi vào prompt (mặc định Master), ví dụ "Đại ca (Telegram)"
+  Agent chế độ manual (Master chat trong ứng dụng) được gọi bằng CHAT_CMD trong workflow/project.conf
+  (mặc định: ${DEFAULT_CHAT_CMD}).
   new <id>
       Đánh dấu tạo session mới ở lần wake/run tiếp theo (kể cả khi watch.sh đánh thức).
   use <id> <sessionId>

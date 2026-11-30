@@ -13,59 +13,106 @@
 # - Repo dùng husky v9 (core.hooksPath = .husky/_): husky chạy .husky/pre-push, nên chép vào đó, và thêm
 #   dòng /.husky/pre-push vào .git/info/exclude để hook này KHÔNG BAO GIỜ bị commit (nếu lên repo, nó
 #   sẽ chặn push của cả team).
+# - Nhà chung nhiều repo (có workflow/repos.conf): cài vào TỪNG repo khai trong repos.conf; hook ghi sẵn
+#   đường dẫn nhà chung và tên repo để đọc nhánh chính, DELIVERY của repo đó.
 # Không ghi đè hook pre-push có sẵn của dự án: khi đó in hướng dẫn gộp tay.
 
 set -u
-root=$(git rev-parse --show-toplevel 2>/dev/null) || { echo "Không phải repo git. Chạy git init trước."; exit 1; }
-cd "$root" || exit 1
-src="workflow/hooks/pre-push"
-dir=$(git rev-parse --git-path hooks)   # tôn trọng core.hooksPath nếu dự án có đặt
 mark="workflow-multi-agent: block-push"
+wf_dir=$(cd "$(dirname "$0")/.." 2>/dev/null && pwd -P) || { echo "Không mở được thư mục workflow/."; exit 1; }
+src="$wf_dir/hooks/pre-push"
+mode=install
+[ "${1:-}" = "--check" ] && mode=check
 
-husky=0
-if [ "$(basename "$dir")" = "_" ] && [ -f "$dir/h" ]; then
-  husky=1
-  dst="$(dirname "$dir")/pre-push"     # .husky/pre-push
-else
-  dst="$dir/pre-push"
-fi
-
-installed() { [ -f "$dst" ] && grep -qF "$mark" "$dst"; }
-
-# exclude_local <đường dẫn từ gốc repo>: cho git bỏ qua file này chỉ trên máy này
-exclude_local() {
-  ex=$(git rev-parse --git-path info/exclude)
-  mkdir -p "$(dirname "$ex")"
-  grep -qxF "/$1" "$ex" 2>/dev/null || printf '\n# workflow multi-agent: hook chặn push chỉ dùng trên máy này\n/%s\n' "$1" >> "$ex"
+# hook_target <repo>: in đường dẫn hook pre-push sẽ cài và cờ husky ("<đường dẫn> 0|1")
+hook_target() {
+  _ht_dir=$(git -C "$1" rev-parse --git-path hooks) || return 1
+  case $_ht_dir in /*|[A-Za-z]:*) ;; *) _ht_dir="$1/$_ht_dir" ;; esac
+  if [ "$(basename "$_ht_dir")" = "_" ] && [ -f "$_ht_dir/h" ]; then
+    printf '%s 1\n' "$(dirname "$_ht_dir")/pre-push"
+  else
+    printf '%s 0\n' "$_ht_dir/pre-push"
+  fi
 }
 
-if [ "${1:-}" = "--check" ]; then
-  if installed; then echo "Hook chặn push: đã cài ($dst)."; exit 0; fi
-  echo "Hook chặn push: CHƯA cài. Chủ dự án chạy: sh workflow/hooks/install.sh"
-  exit 1
-fi
+installed() { [ -f "$1" ] && grep -qF "$mark" "$1"; }
+
+# exclude_local <repo> <đường dẫn tuyệt đối trong repo>: cho git bỏ qua file này chỉ trên máy này
+exclude_local() {
+  _el_ex=$(git -C "$1" rev-parse --git-path info/exclude)
+  case $_el_ex in /*|[A-Za-z]:*) ;; *) _el_ex="$1/$_el_ex" ;; esac
+  _el_rel=${2#"$1"/}
+  mkdir -p "$(dirname "$_el_ex")"
+  grep -qxF "/$_el_rel" "$_el_ex" 2>/dev/null || printf '\n# workflow multi-agent: hook chặn push chỉ dùng trên máy này\n/%s\n' "$_el_rel" >> "$_el_ex"
+}
+
+# write_hook <đích> <nhà chung> <tên repo>: chép hook, điền đường dẫn nhà chung và tên repo nếu có
+write_hook() {
+  mkdir -p "$(dirname "$1")"
+  awk -v home="$2" -v repo="$3" '
+    $0 == "_wf_home='\'''\''" && home != "" { print "_wf_home='\''" home "'\''"; next }
+    $0 == "_wf_repo='\'''\''" && repo != "" { print "_wf_repo='\''" repo "'\''"; next }
+    { print }' "$src" > "$1.tmp" && mv -f "$1.tmp" "$1" && chmod +x "$1"
+}
+
+# install_repo <repo> <nhà chung hoặc rỗng> <tên repo hoặc rỗng>: mã 0 là đã cài (hoặc đã có, khi --check)
+install_repo() {
+  _ir_t=$(hook_target "$1") || { echo "$1: không phải repo git."; return 1; }
+  _ir_dst=${_ir_t% *}
+  _ir_husky=${_ir_t##* }
+  if [ "$mode" = check ]; then
+    if installed "$_ir_dst"; then echo "Hook chặn push: đã cài ($_ir_dst)."; return 0; fi
+    echo "Hook chặn push: CHƯA cài ở $1. Chủ dự án chạy: sh workflow/hooks/install.sh"
+    return 1
+  fi
+  if [ -f "$_ir_dst" ] && ! installed "$_ir_dst"; then
+    echo "$1: đã có hook pre-push riêng ($_ir_dst), không ghi đè."
+    echo "Gộp tay: chép nội dung của $src (bỏ dòng đầu #!) vào ngay sau dòng #! của hook đó. Phần của team phía sau vẫn chạy như cũ."
+    [ "$_ir_husky" = 1 ] && echo "Lưu ý: $_ir_dst của husky thường được commit cho cả team. Đừng commit phần chặn push."
+    return 1
+  fi
+  if [ "$_ir_husky" = 1 ] && git -C "$1" ls-files --error-unmatch "$_ir_dst" >/dev/null 2>&1; then
+    echo "$_ir_dst đang được git theo dõi (của team), không chép đè. Gộp tay như trên, và đừng commit."
+    return 1
+  fi
+  write_hook "$_ir_dst" "$2" "$3" || { echo "Không chép được hook vào $_ir_dst."; return 1; }
+  if [ "$_ir_husky" = 1 ]; then
+    exclude_local "$1" "$_ir_dst"
+    echo "$1 dùng husky: đã cài hook vào $_ir_dst và thêm vào .git/info/exclude (không bao giờ bị commit)."
+  else
+    echo "Đã cài hook chặn push: $_ir_dst"
+  fi
+  return 0
+}
 
 [ -f "$src" ] || { echo "Thiếu $src."; exit 1; }
-if [ -f "$dst" ] && ! installed; then
-  echo "Dự án đã có hook pre-push riêng ($dst), không ghi đè."
-  echo "Gộp tay: chép nội dung của $src (bỏ dòng đầu #!) vào ngay sau dòng #! của hook đó. Phần của team phía sau vẫn chạy như cũ."
-  [ "$husky" = 1 ] && echo "Lưu ý: $dst của husky thường được commit cho cả team. Đừng commit phần chặn push."
-  exit 1
+
+if [ -f "$wf_dir/repos.conf" ]; then
+  home=$(dirname "$wf_dir")
+  case $home in *\'*) echo "Đường dẫn nhà chung có dấu nháy đơn, không cài được hook: $home"; exit 1 ;; esac
+  rc=0
+  count=0
+  # Đọc trước danh sách repo: vòng lặp chạy git, không để git nuốt stdin của read
+  repos=$(awk '$0 !~ /^[[:space:]]*(#|$)/ { print $1 }' "$wf_dir/repos.conf")
+  for name in $repos; do
+    count=$((count + 1))
+    if [ ! -d "$home/$name" ]; then echo "$name: không có thư mục $home/$name."; rc=1; continue; fi
+    install_repo "$home/$name" "$home" "$name" || rc=1
+  done
+  [ "$count" -gt 0 ] || { echo "workflow/repos.conf chưa có repo nào."; exit 1; }
+  if [ "$mode" = install ] && [ "$rc" = 0 ]; then
+    echo "Từ giờ MỌI git push ở $count repo đều bị chặn, kể cả của AI agent và Master. Đại ca tự push ở terminal của mình:"
+    echo "  OWNER_PUSH=1 git -C <repo> push -u origin <nhánh>"
+    echo "Repo có DELIVERY=mr trong repos.conf: ngay cả với OWNER_PUSH=1 cũng không push thẳng được lên nhánh chính."
+  fi
+  exit "$rc"
 fi
-if [ "$husky" = 1 ] && git ls-files --error-unmatch "$dst" >/dev/null 2>&1; then
-  echo "$dst đang được git theo dõi (của team), không chép đè. Gộp tay như trên, và đừng commit."
-  exit 1
-fi
-mkdir -p "$(dirname "$dst")"
-cp "$src" "$dst" && chmod +x "$dst" || { echo "Không chép được hook vào $dst."; exit 1; }
-if [ "$husky" = 1 ]; then
-  exclude_local "${dst#./}"
-  echo "Dự án dùng husky: đã cài hook vào $dst và thêm vào .git/info/exclude (không bao giờ bị commit)."
-else
-  echo "Đã cài hook chặn push: $dst"
-fi
-base=$(sed -n 's/^BASE_BRANCH=//p' workflow/project.conf 2>/dev/null | tail -n 1 | tr -d '" ')
-delivery=$(sed -n 's/^DELIVERY=//p' workflow/project.conf 2>/dev/null | tail -n 1 | tr -d '" ')
+
+root=$(git -C "$wf_dir" rev-parse --show-toplevel 2>/dev/null) || { echo "Không phải repo git. Chạy git init trước."; exit 1; }
+install_repo "$root" "" "" || exit 1
+[ "$mode" = check ] && exit 0
+base=$(sed -n 's/^BASE_BRANCH=//p' "$wf_dir/project.conf" 2>/dev/null | tail -n 1 | tr -d '" ')
+delivery=$(sed -n 's/^DELIVERY=//p' "$wf_dir/project.conf" 2>/dev/null | tail -n 1 | tr -d '" ')
 echo "Từ giờ MỌI git push đều bị chặn, kể cả của AI agent và Master. Đại ca tự push ở terminal của mình:"
 echo "  OWNER_PUSH=1 git push -u origin <nhánh>"
 if [ "$delivery" = mr ] && [ -n "$base" ]; then

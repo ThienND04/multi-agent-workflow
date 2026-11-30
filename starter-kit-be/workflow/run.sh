@@ -11,6 +11,11 @@
 #     doctor                                 in cấu hình unit, slot, cổng, công cụ thiếu
 #     teardown                               gọi stack_teardown (nếu có) rồi xoá file slot
 # Đặc tả: workflow/stack/README.md. Mã thoát 2 là lỗi của run.sh; mã khác là của lệnh thật, trả nguyên.
+#
+# Hai chế độ:
+#   - một repo (mặc định): gốc là worktree chính của repo chứa workflow/.
+#   - nhà chung (có workflow/repos.conf): gốc là thư mục chứa workflow/, không cần là repo git; code nằm ở
+#     các repo con khai trong repos.conf. File unit khai UNIT_REPO=<tên repo>, worktree phải thuộc repo đó.
 
 set -u
 
@@ -21,7 +26,7 @@ max_port=65535
 # Dạng dòng env hợp lệ theo đặc tả: không có ký tự nào để shell hiểu thành lệnh (tuyệt đối chặn & và ký tự điều khiển).
 env_line_re='^[A-Z_][A-Z0-9_]*=[^`$();&|<>[:cntrl:]]*$'
 # Biến run.sh đặt cho file unit: file slot mà đè thì lệnh chạy sai thư mục, sai cổng hay sai PATH.
-reserved_re='^(ROOT|WT|UNIT|UNIT_DIR|UNIT_PATH|UNIT_KIND|PORT_OFFSET|HEALTH_PATH|UNIT_TOOLS|BASE_PORT|SLOT_STRIDE|PATH|IFS)='
+reserved_re='^(ROOT|REPO_ROOT|HOME_MODE|WT|UNIT|UNIT_REPO|UNIT_DIR|UNIT_PATH|UNIT_KIND|PORT_OFFSET|HEALTH_PATH|UNIT_TOOLS|BASE_PORT|SLOT_STRIDE|PATH|IFS)='
 # Ba biến header ở dòng 1-3 do run_slot() sinh: stack_slot_env và dòng 4+ của .slot.<unit>.env không được ghi đè.
 slot_reserved_re='^(SLOT|SLOT_PORT|SLOT_NAME)='
 usage='sh workflow/run.sh <slot|setup|migrate|seed|test|e2e|build|serve|smoke|lint|doctor|teardown> <worktree tuyệt đối> <unit> [n]'
@@ -45,30 +50,43 @@ check_verb() {
   esac
 }
 
-# Gốc = worktree chính (dòng đầu git worktree list), tìm từ chỗ đặt run.sh chứ không từ thư mục hiện tại:
-# file stack luôn đọc ở gốc, vì bản workflow/ trong worktree là bản cũ.
+# Gốc tìm từ chỗ đặt run.sh chứ không từ thư mục hiện tại: file stack luôn đọc ở gốc, vì bản workflow/
+# trong worktree là bản cũ. Nhà chung (có repos.conf): gốc là thư mục cha của workflow/, không cần git.
+# Một repo: gốc là worktree chính (dòng đầu git worktree list).
 resolve_root() {
   here=$(real_dir "$(dirname "$0")") || fail "không mở được thư mục chứa run.sh" "gọi từ thư mục gốc: $usage"
-  main_wt=$(git -C "$here" worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')
-  [ -n "$main_wt" ] || fail "$here không nằm trong repo git" "chạy git init ở thư mục gốc dự án"
-  ROOT=$(real_dir "$main_wt") || fail "không mở được thư mục gốc $main_wt" "xem git worktree list"
+  if [ -f "$here/repos.conf" ]; then
+    HOME_MODE=1
+    ROOT=$(real_dir "$here/..") || fail "không mở được thư mục nhà chung" "kiểm quyền thư mục"
+  else
+    HOME_MODE=0
+    main_wt=$(git -C "$here" worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')
+    [ -n "$main_wt" ] || fail "$here không nằm trong repo git" "chạy git init ở thư mục gốc dự án, hoặc tạo workflow/repos.conf (nhà chung nhiều repo)"
+    ROOT=$(real_dir "$main_wt") || fail "không mở được thư mục gốc $main_wt" "xem git worktree list"
+  fi
+  REPO_ROOT=$ROOT
   stack_dir="$ROOT/workflow/stack"
 }
 
+# repo_listed <tên>: tên có trong cột đầu của workflow/repos.conf không (bỏ dòng trống và chú thích).
+repo_listed() {
+  awk -v n="$1" '$0 !~ /^[[:space:]]*(#|$)/ && $1 == n { found = 1 } END { exit !found }' "$ROOT/workflow/repos.conf"
+}
+
 list_worktrees() {
-  git -C "$ROOT" worktree list --porcelain | sed -n 's/^worktree //p' |
+  git -C "$REPO_ROOT" worktree list --porcelain | sed -n 's/^worktree //p' |
     while IFS= read -r wt_path; do real_dir "$wt_path"; done
 }
 
-# Chỉ nhận worktree của chính repo này: run.sh cài gói, xoá DB tạm, không được chạy trên thư mục lạ.
+# Chỉ nhận worktree của đúng repo của unit: run.sh cài gói, xoá DB tạm, không được chạy trên thư mục lạ.
 resolve_worktree() {
   case $1 in
     /*|[A-Za-z]:[\\/]*) ;;
     *) fail "worktree phải là đường dẫn tuyệt đối: $1" "dùng một dòng của git worktree list" ;;
   esac
-  WT=$(real_dir "$1") || fail "không có thư mục $1" "tạo worktree trước: git -C <thư mục gốc> worktree add …"
+  WT=$(real_dir "$1") || fail "không có thư mục $1" "tạo worktree trước: git -C $REPO_ROOT worktree add …"
   list_worktrees | grep -qxF "$WT" ||
-    fail "$1 không thuộc git worktree list của $ROOT" "dùng đúng một dòng của: git -C $ROOT worktree list"
+    fail "$1 không thuộc git worktree list của $REPO_ROOT (repo của unit $UNIT)" "dùng đúng một dòng của: git -C $REPO_ROOT worktree list"
 }
 
 # Tên _*.sh để dành cho file của kit (_slots.sh), không phải unit.
@@ -94,6 +112,7 @@ check_args() {
 # Xoá giá trị thừa hưởng từ shell gọi trước khi nạp file unit: thiếu biến nào thì nhận mặc định,
 # thiếu hàm nào thì báo "không hỗ trợ", không lấy nhầm của môi trường.
 load_unit() {
+  UNIT_REPO=
   UNIT_PATH=.
   UNIT_KIND=
   PORT_OFFSET=0
@@ -102,6 +121,30 @@ load_unit() {
   unset SLOT SLOT_PORT SLOT_NAME
   unset -f stack_setup stack_migrate stack_seed stack_test stack_e2e stack_build stack_serve stack_smoke stack_lint stack_doctor stack_teardown stack_slot_env
   . "$unit_file"
+  resolve_unit_repo
+}
+
+# Repo chứa code của unit. Nhà chung: bắt buộc UNIT_REPO, và tên phải có trong repos.conf.
+# Một repo: UNIT_REPO tuỳ chọn (repo con nằm trong gốc), trống là chính repo gốc.
+resolve_unit_repo() {
+  if [ -z "$UNIT_REPO" ] || [ "$UNIT_REPO" = . ]; then
+    [ "$HOME_MODE" = 0 ] ||
+      fail "unit $UNIT chưa khai UNIT_REPO" "Master thêm UNIT_REPO=<tên repo trong workflow/repos.conf> vào workflow/stack/$UNIT.sh"
+    return 0
+  fi
+  case $UNIT_REPO in
+    /*|[A-Za-z]:*|..|../*|*/..|*/../*) fail "UNIT_REPO không hợp lệ: $UNIT_REPO" "dùng tên thư mục con của $ROOT, không tuyệt đối, không có .." ;;
+  esac
+  if [ "$HOME_MODE" = 1 ] && ! repo_listed "$UNIT_REPO"; then
+    fail "repo $UNIT_REPO của unit $UNIT không có trong workflow/repos.conf" "Đại ca thêm một dòng cho repo này vào workflow/repos.conf"
+  fi
+  REPO_ROOT=$(real_dir "$ROOT/$UNIT_REPO") || fail "không có thư mục repo $ROOT/$UNIT_REPO" "kiểm UNIT_REPO trong workflow/stack/$UNIT.sh"
+  _rur_top=$(git -C "$REPO_ROOT" rev-parse --show-toplevel 2>/dev/null) && _rur_top=$(real_dir "$_rur_top") &&
+    [ "$_rur_top" = "$REPO_ROOT" ] ||
+    fail "$REPO_ROOT không phải thư mục gốc của một repo git" "kiểm UNIT_REPO trong workflow/stack/$UNIT.sh"
+}
+
+resolve_unit_dir() {
   UNIT_DIR=$WT
   [ "$UNIT_PATH" = . ] || UNIT_DIR="$WT/$UNIT_PATH"
   [ -d "$UNIT_DIR" ] || fail "không có thư mục unit $UNIT_DIR" "kiểm UNIT_PATH trong workflow/stack/$UNIT.sh"
@@ -295,8 +338,8 @@ check_prereqs() {
 # .slot.*.env là của máy này (cổng, DB tạm): bỏ qua cục bộ để không lọt vào commit,
 # không đụng .gitignore của dự án. info/exclude dùng chung cho mọi worktree.
 exclude_slot_files() {
-  exclude=$(git -C "$ROOT" rev-parse --git-path info/exclude) || fail "không tìm được .git/info/exclude" "xem git -C $ROOT status"
-  case $exclude in /*|[A-Za-z]:*) ;; *) exclude="$ROOT/$exclude" ;; esac
+  exclude=$(git -C "$REPO_ROOT" rev-parse --git-path info/exclude) || fail "không tìm được .git/info/exclude" "xem git -C $REPO_ROOT status"
+  case $exclude in /*|[A-Za-z]:*) ;; *) exclude="$REPO_ROOT/$exclude" ;; esac
   grep -qxF "$slot_pattern" "$exclude" 2>/dev/null && return 0
   mkdir -p "$(dirname "$exclude")"
   printf '\n# workflow multi-agent: file slot do run.sh sinh, không commit\n%s\n' "$slot_pattern" >> "$exclude" ||
@@ -406,8 +449,8 @@ print_tools() {
 
 run_doctor() {
   _dr_rc=0
-  printf 'unit=%s loại=%s unit_dir=%s port_offset=%s health_path=%s\n' \
-    "$UNIT" "${UNIT_KIND:--}" "$UNIT_DIR" "$PORT_OFFSET" "${HEALTH_PATH:--}"
+  printf 'unit=%s loại=%s repo=%s unit_dir=%s port_offset=%s health_path=%s\n' \
+    "$UNIT" "${UNIT_KIND:--}" "${UNIT_REPO:-.}" "$UNIT_DIR" "$PORT_OFFSET" "${HEALTH_PATH:--}"
   printf 'động_từ=%s\n' "$(supported_verbs)"
   print_slot_state
   print_tools || _dr_rc=1
@@ -438,12 +481,13 @@ main() {
   verb=$1
   check_verb "$verb"
   resolve_root
-  resolve_worktree "$2"
   resolve_unit "$3"
+  load_unit
+  resolve_worktree "$2"
+  resolve_unit_dir
   shift 3
   check_args "$@"
   slot_file="$WT/.slot.$UNIT.env"
-  load_unit
   [ "$verb" = slot ] || load_slot_env
   check_supported
   load_port_config
