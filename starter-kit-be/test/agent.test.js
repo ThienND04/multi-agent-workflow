@@ -185,6 +185,33 @@ test('claude: tạo session mới khi chưa có, tự resume session cũ ở l�
   assert.equal(calls[2].resumed, false);
 });
 
+test('cờ do agent.js tự quản: loại -c/--continue với mọi tool, --effort chỉ lấy một lần từ lệnh chạy', t => {
+  const { repoDir, callLog, env } = createTempProject(t);
+  const agentsPath = path.join(repoDir, 'workflow', 'agents.txt');
+  const agentsText = fs.readFileSync(agentsPath, 'utf8')
+    .replace(/^coder-01 .*$/m, 'coder-01 coder auto claude --permission-mode acceptEdits --continue -c --effort low --model sonnet')
+    .replace(/^tester-01 .*$/m, 'tester-01 tester auto agy --mode accept-edits --continue --effort low');
+  fs.writeFileSync(agentsPath, agentsText, 'utf8');
+  fs.writeFileSync(
+    path.join(repoDir, 'workflow', 'F-001-demo', 'tasks', 'T-01.md'),
+    '---\nid: T-01\ntitle: Kiem thu\nstatus: in_test\nto: tester-01\nassignee: coder-01\ntester: tester-01\n---\n',
+    'utf8'
+  );
+
+  const claudeRun = run('sh', ['workflow/agent.sh', 'run', 'coder-01', '--msg', 'x', '--effort', 'high', '--json'], { cwd: repoDir, env });
+  assert.equal(claudeRun.status, 0, claudeRun.stderr);
+  const agyRun = run('sh', ['workflow/agent.sh', 'run', 'tester-01', '--effort', 'high', '--json'], { cwd: repoDir, env });
+  assert.equal(agyRun.status, 0, agyRun.stderr);
+
+  for (const call of readCalls(callLog)) {
+    assert.ok(!call.args.includes('--continue') && !call.args.includes('-c'), `${call.tool} không được nhận --continue/-c: ${call.args.join(' ')}`);
+    const effortFlags = call.args.filter(a => a === '--effort');
+    assert.equal(effortFlags.length, 1, `${call.tool} phải có đúng một --effort`);
+    assert.equal(call.args[call.args.indexOf('--effort') + 1], 'high');
+  }
+  assert.equal(readCalls(callLog).length, 2);
+});
+
 test('agy: bắt conversation_id từ stream-json, resume đúng ID và lệnh `new <id>` ép tạo mới', t => {
   const { repoDir, callLog, env } = createTempProject(t);
   fs.writeFileSync(
