@@ -11,9 +11,12 @@ function renderBadges(){
  bn.textContent=n+' CHỜ BẠN';bn.className='badge'+(n?' warn':'');
  document.title=(n?'('+n+') Chờ bạn · ':'')+'Văn phòng agent';
  const w=S.watch||{state:'never'},bw=$('#bWatch');
- bw.textContent=w.state==='running'?'WATCH ✓':w.state==='dead'?'WATCH LỖI':'WATCH TẮT';
- bw.className='badge'+(w.state==='dead'?' off':w.state==='running'?'':' warn');
- bw.title=w.state==='running'?'watch.sh đang chạy, quét lần cuối '+hm(w.at)
+ // Vòng quét lâu hơn 2 chu kỳ (máy bận, nhiều file): watch.sh vẫn chạy, chỉ đánh thức agent trễ hơn
+ const slow=w.state==='running'&&w.slow;
+ bw.textContent=slow?'WATCH CHẬM':w.state==='running'?'WATCH ✓':w.state==='dead'?'WATCH LỖI':'WATCH TẮT';
+ bw.className='badge'+(w.state==='dead'?' off':w.state==='running'&&!slow?'':' warn');
+ bw.title=w.state==='running'?'watch.sh đang chạy, quét lần cuối '+hm(w.at)+(w.tick?', vòng quét trước mất '+w.tick+' giây':'')
+   +(slow?': chậm hơn 2 chu kỳ quét, agent được đánh thức trễ hơn':'')
   :w.state==='dead'?'watch.sh ngừng bất thường, nhịp cuối '+hm(w.at)+'. Chạy lại: sh workflow/watch.sh --restart'
   :'Chạy: sh workflow/watch.sh';
 }
