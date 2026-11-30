@@ -786,6 +786,13 @@ async function startMonitor(t, repoDir, env, extraArgs = []) {
     await new Promise(r => setTimeout(r, 100));
   }
   assert.ok(html, 'monitor phải trả trang chủ');
+  // Giao diện tách ra workflow/monitor-ui/: tải script và CSS, gắn vào trang để các kiểm tra nội dung vẫn áp dụng
+  const js = await httpReq(port, 'GET', '/ui/app.js');
+  const css = await httpReq(port, 'GET', '/ui/style.css');
+  assert.equal(js.status, 200, 'monitor phải trả /ui/app.js');
+  assert.equal(css.status, 200, 'monitor phải trả /ui/style.css');
+  assert.match(html, /<script src="\/ui\/app\.js"><\/script>/);
+  html = html + '<script>' + js.body + '</script><style>' + css.body + '</style>';
   return { port, html };
 }
 

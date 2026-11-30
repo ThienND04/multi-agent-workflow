@@ -230,6 +230,7 @@ if [ "$UPDATE" = 1 ]; then
     copy_core "$f"
   done
   copy_core_dir "workflow/roles"
+  copy_core_dir "workflow/monitor-ui"
   copy_core_dir "workflow/hooks"
   copy_core_dir "workflow/stack/examples"
   if [ ! -f "$TARGET/workflow/stack/_slots.sh" ]; then

@@ -370,7 +370,9 @@ async function startMonitorAt(t, cwd, env, extra = []) {
   const port = await new Promise(resolve => { const s = http.createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => resolve(p)); }); });
   const mon = cp.spawn(process.execPath, [path.join(cwd, 'workflow', 'monitor.js'), '--port', String(port), ...extra], { cwd, env, stdio: 'ignore' });
   t.after(() => { try { mon.kill('SIGTERM'); } catch {} });
-  const html = await waitForAsync(async () => { try { return await getText(port, '/'); } catch { return null; } });
+  const page = await waitForAsync(async () => { try { return await getText(port, '/'); } catch { return null; } });
+  // Giao diện tách ra workflow/monitor-ui/: gắn script và CSS vào để kiểm như một trang
+  const html = page + '<script>' + await getText(port, '/ui/app.js') + '</script><style>' + await getText(port, '/ui/style.css') + '</style>';
   return { port, html };
 }
 
