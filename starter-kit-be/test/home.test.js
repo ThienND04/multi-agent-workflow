@@ -434,8 +434,8 @@ function startFakeTelegram() {
   return new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve({ server, state, port: server.address().port })));
 }
 
-function pushText(state, chatId, text, extra = {}) {
-  state.updates.push({ update_id: state.nextUpdateId++, message: { message_id: 1000 + state.nextUpdateId, chat: { id: chatId }, text, ...extra } });
+function pushText(state, chatId, text, extra = {}, chatType = 'private', fromId = chatId) {
+  state.updates.push({ update_id: state.nextUpdateId++, message: { message_id: 1000 + state.nextUpdateId, chat: { id: chatId, type: chatType }, from: { id: fromId }, text, ...extra } });
 }
 
 async function waitFor(fn, ms = 8000) {
@@ -489,7 +489,7 @@ test('telegram.js: chỉ nhận chat của Đại ca, @tag gửi vào phiên age
   assert.equal(readCalls(callLog)[1].resumed, true);
 
   // Bấm nút chọn tester-02 rồi gõ tin thường
-  tg.state.updates.push({ update_id: tg.state.nextUpdateId++, callback_query: { id: 'cb1', data: 'sel:tester-02', message: { message_id: 1, chat: { id: OWNER } } } });
+  tg.state.updates.push({ update_id: tg.state.nextUpdateId++, callback_query: { id: 'cb1', data: 'sel:tester-02', from: { id: OWNER }, message: { message_id: 1, chat: { id: OWNER, type: 'private' } } } });
   await waitFor(() => tg.state.sent.find(s => /Đang nói với tester-02/.test(s.text)));
   pushText(tg.state, OWNER, 'kiem tra giup');
   await waitFor(() => tg.state.sent.find(s => /^✅ tester-02/.test(s.text)));
@@ -518,4 +518,135 @@ test('telegram.js: chưa cấu hình thì thoát mã 3; hàm tách tin và @tag 
   const parts = splitText('a\n'.repeat(5000));
   assert.ok(parts.length >= 3);
   assert.ok(parts.every(p => p.length <= 3900));
+});
+
+// ---------- Hồi quy sau review ----------
+
+test('run.sh nhà chung: không chạy trên repo gốc của Đại ca (mã 2), worktree vẫn chạy', t => {
+  const { home, wf } = createHome(t);
+  writeUnit(wf, 'api', 'api');
+  const r = run('sh', [path.join(wf, 'run.sh'), 'test', path.join(home, 'api'), 'api'], { cwd: home });
+  assert.equal(r.status, FAIL_CODE_RUN_SH);
+  assert.match(r.stderr, /repo gốc của Đại ca/);
+  const slot = run('sh', [path.join(wf, 'run.sh'), 'slot', path.join(home, 'api'), 'api', '0'], { cwd: home });
+  assert.equal(slot.status, FAIL_CODE_RUN_SH);
+  assert.equal(fs.existsSync(path.join(home, 'api', '.slot.api.env')), false, 'không ghi file slot vào repo gốc');
+  const wt = addWorktree(home, 'api', 'F-009-T-01', 'feature/q-t01');
+  assert.equal(run('sh', [path.join(wf, 'run.sh'), 'test', wt, 'api'], { cwd: home }).status, 0);
+});
+
+test('agent.js: CLI lỗi trước khi có session ID thì không gắn phiên repo khác vào repo mới', t => {
+  const { wf, home, env, base } = createHome(t);
+  // opencode giả: tự sinh session (không gán trước được), MOCK_FAIL=1 thì thoát lỗi không in gì
+  const oc = path.join(base, 'bin', 'opencode');
+  fs.writeFileSync(oc, `#!/usr/bin/env node
+if (process.env.MOCK_FAIL === '1') process.exit(1);
+const a = process.argv.slice(2); const i = a.indexOf('--session');
+const s = i >= 0 ? a[i + 1] : 'ses_' + Math.random().toString(16).slice(2, 10);
+console.log(JSON.stringify({ type: 'text', sessionID: s, part: { text: 'ok ' + s } }));
+console.log(JSON.stringify({ type: 'step_finish', sessionID: s, part: { cost: 0 } }));
+`, { mode: 0o755 });
+  const agentsFile = path.join(wf, 'agents.txt');
+  fs.writeFileSync(agentsFile, fs.readFileSync(agentsFile, 'utf8').replace(/^coder-01\s.*$/m, 'coder-01 coder auto opencode --model x'));
+  const go = (repo, extraEnv = {}) => run('sh', [path.join(wf, 'agent.sh'), 'run', 'coder-01', '--msg', 'x', '--repo', repo, '--json'], { cwd: home, env: { ...env, ...extraEnv } });
+  const a = JSON.parse(go('api').stdout);
+  assert.ok(a.sessionId.startsWith('ses_'));
+  assert.notEqual(go('worker', { MOCK_FAIL: '1' }).status, 0);
+  const saved = JSON.parse(fs.readFileSync(path.join(wf, '.run', 'sessions', 'coder-01.json'), 'utf8'));
+  assert.equal(saved.byRepo.worker, undefined, 'lần lỗi không ghi byRepo.worker');
+  assert.equal(saved.history.find(h => h.sessionId === a.sessionId).repo, 'api', 'phiên của api không bị gắn nhãn worker');
+  const w = JSON.parse(go('worker').stdout);
+  assert.equal(w.mode, 'new');
+  assert.notEqual(w.sessionId, a.sessionId);
+});
+
+test('agent.js use nhà chung: --repo gắn phiên cho repo, thiếu repo thì báo lỗi thay vì bỏ qua lặng lẽ', t => {
+  const { wf, home, env, callLog } = createHome(t);
+  const agentSh = path.join(wf, 'agent.sh');
+  const noRepo = run('sh', [agentSh, 'use', 'coder-01', '11111111-1111-1111-1111-111111111111'], { cwd: home, env });
+  assert.notEqual(noRepo.status, 0);
+  assert.match(noRepo.stderr, /cần --repo/);
+  const bad = run('sh', [agentSh, 'use', 'coder-01', '11111111-1111-1111-1111-111111111111', '--repo', 'personal'], { cwd: home, env });
+  assert.notEqual(bad.status, 0);
+  const ok = run('sh', [agentSh, 'use', 'coder-01', '11111111-1111-1111-1111-111111111111', '--repo', 'api'], { cwd: home, env });
+  assert.equal(ok.status, 0, ok.stderr);
+  const r = run('sh', [agentSh, 'run', 'coder-01', '--msg', 'x', '--repo', 'api', '--json'], { cwd: home, env });
+  assert.equal(JSON.parse(r.stdout).mode, 'resumed');
+  assert.equal(readCalls(callLog)[0].sessionId, '11111111-1111-1111-1111-111111111111');
+  // Master không chia theo repo: use không cần --repo
+  assert.equal(run('sh', [agentSh, 'use', 'master-01', '22222222-2222-2222-2222-222222222222'], { cwd: home, env }).status, 0);
+});
+
+test('hook nhà chung: dời thư mục nhà thì hook chặn hẳn kèm hướng dẫn, --check báo trỏ chỗ cũ, cài lại là hết', t => {
+  const { home, base, env } = createHome(t);
+  assert.equal(run('sh', [path.join(home, 'workflow', 'hooks', 'install.sh')], { cwd: home }).status, 0);
+  const moved = path.join(base, 'home2');
+  fs.renameSync(home, moved);
+  git(moved, '-C', 'api', 'worktree', 'prune');
+  const bare = path.join(base, 'api.git');
+  git(base, 'init', '-q', '--bare', bare);
+  git(path.join(moved, 'api'), 'remote', 'add', 'origin', bare);
+  const ownerEnv = { ...env, OWNER_PUSH: '1' };
+  const push = run('git', ['-C', path.join(moved, 'api'), 'push', 'origin', 'main'], { env: ownerEnv });
+  assert.notEqual(push.status, 0, 'không lặng lẽ cho qua khi mất cấu hình');
+  assert.match(push.stderr, /không đọc được dòng của repo này/);
+  const check = run('sh', [path.join(moved, 'workflow', 'hooks', 'install.sh'), '--check'], { cwd: moved });
+  assert.notEqual(check.status, 0);
+  assert.match(check.stdout, /trỏ nhà chung cũ/);
+  assert.equal(run('sh', [path.join(moved, 'workflow', 'hooks', 'install.sh')], { cwd: moved }).status, 0);
+  assert.equal(run('git', ['-C', path.join(moved, 'api'), 'push', 'origin', 'main'], { env: ownerEnv }).status, 0);
+  assert.notEqual(run('git', ['-C', path.join(moved, 'api'), 'push', 'origin', 'develop'], { env: ownerEnv }).status, 0, 'DELIVERY=mr vẫn chặn nhánh chính');
+});
+
+test('update-kit nhà chung: làm mới hook ở từng repo đã cài dù có repo khác chưa cài', t => {
+  const { home } = createHome(t);
+  assert.equal(run('sh', [path.join(home, 'workflow', 'hooks', 'install.sh')], { cwd: home }).status, 0);
+  fs.unlinkSync(path.join(home, 'worker', '.husky', 'pre-push'));
+  const apiHook = path.join(home, 'api', '.git', 'hooks', 'pre-push');
+  fs.appendFileSync(apiHook, '# BAN-CU\n');
+  const up = run('sh', [path.join(KIT_DIR, 'update-kit.sh'), home]);
+  assert.equal(up.status, 0, up.stderr);
+  assert.doesNotMatch(fs.readFileSync(apiHook, 'utf8'), /BAN-CU/, 'hook của api được làm mới');
+  assert.equal(fs.existsSync(path.join(home, 'worker', '.husky', 'pre-push')), false, 'repo chưa cài thì không tự cài (Đại ca cài)');
+  assert.match(up.stdout, /còn repo chưa có hook/);
+});
+
+test('telegram.js: nhóm không có TELEGRAM_USER_ID thì bỏ qua; có thì chỉ người đó điều khiển; dấu bận khi agent chạy', async t => {
+  const { wf, home, callLog, env } = createHome(t);
+  const tg = await startFakeTelegram();
+  const GROUP = -100777;
+  const OWNER_USER = 5150;
+  const start = envText => {
+    fs.writeFileSync(path.join(wf, '.env'), envText);
+    fs.rmSync(path.join(wf, '.run', 'telegram.json'), { force: true });
+    const bot = cp.spawn(process.execPath, [path.join(wf, 'telegram.js')], {
+      cwd: home, env: { ...env, MOCK_SLEEP_MS: '1200', TELEGRAM_API_BASE: `http://127.0.0.1:${tg.port}` }, stdio: 'ignore',
+    });
+    t.after(() => bot.kill('SIGTERM'));
+    return bot;
+  };
+  t.after(() => { for (const w of tg.state.waiters) clearTimeout(w); tg.server.close(); });
+
+  const bot1 = start(`TELEGRAM_BOT_TOKEN=1:a\nTELEGRAM_CHAT_ID=${GROUP}\n`);
+  await waitFor(() => tg.state.calls.some(c => c.method === 'getUpdates' && c.params.offset !== -1));
+  pushText(tg.state, GROUP, '@coder-01 xoa het', {}, 'supergroup', 999);
+  pushText(tg.state, GROUP, '/agents', {}, 'supergroup', 999);
+  await new Promise(r => setTimeout(r, 800));
+  assert.equal(tg.state.sent.length, 0, 'nhóm không có TELEGRAM_USER_ID: không trả lời ai');
+  assert.equal(readCalls(callLog).length, 0);
+  bot1.kill('SIGTERM');
+  await new Promise(r => setTimeout(r, 300));
+
+  tg.state.calls.length = 0;
+  start(`TELEGRAM_BOT_TOKEN=1:a\nTELEGRAM_CHAT_ID=${GROUP}\nTELEGRAM_USER_ID=${OWNER_USER}\n`);
+  await waitFor(() => tg.state.calls.some(c => c.method === 'getUpdates' && c.params.offset !== -1));
+  pushText(tg.state, GROUP, '@coder-01 nguoi la', {}, 'supergroup', 999);
+  pushText(tg.state, GROUP, '@coder-01 lam di', {}, 'supergroup', OWNER_USER);
+  const busyFile = path.join(wf, '.run', 'telegram.busy');
+  await waitFor(() => fs.existsSync(busyFile) && fs.readFileSync(busyFile, 'utf8').includes('coder-01'));
+  await waitFor(() => tg.state.sent.find(s => /^✅ coder-01/.test(s.text)));
+  assert.equal(fs.readFileSync(busyFile, 'utf8'), '', 'xong thì bỏ dấu bận');
+  const calls = readCalls(callLog);
+  assert.equal(calls.length, 1, 'chỉ tin của TELEGRAM_USER_ID chạy agent');
+  assert.match(calls[0].prompt, /lam di/);
 });

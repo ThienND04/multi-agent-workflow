@@ -670,6 +670,12 @@ tg_stop() {
 tg_check() {
   [ "$NOTG" = 1 ] && return
   if [ -n "$TG_PID" ] && [ "$(cksum < "$W/telegram.js" 2>/dev/null)" != "$TG_SIG" ]; then
+    # Bot đang chờ kết quả của agent (Đại ca vừa nhắn): đợi xong mới nạp lại, kẻo mất câu trả lời
+    if [ -s "$RUN/telegram.busy" ] && kill -0 "$TG_PID" 2>/dev/null; then
+      [ -f "$RUN/telegram.reload" ] || { : > "$RUN/telegram.reload"; say "telegram.js đã đổi, bot đang chờ $(cat "$RUN/telegram.busy"): nạp lại khi xong."; }
+      return
+    fi
+    rm -f "$RUN/telegram.reload"
     say "telegram.js đã đổi, mở lại bot."
     tg_stop; tg_start; return
   fi

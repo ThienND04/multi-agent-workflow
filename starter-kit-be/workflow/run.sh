@@ -87,6 +87,10 @@ resolve_worktree() {
   WT=$(real_dir "$1") || fail "không có thư mục $1" "tạo worktree trước: git -C $REPO_ROOT worktree add …"
   list_worktrees | grep -qxF "$WT" ||
     fail "$1 không thuộc git worktree list của $REPO_ROOT (repo của unit $UNIT)" "dùng đúng một dòng của: git -C $REPO_ROOT worktree list"
+  # Nhà chung: repo gốc là chỗ làm việc của Đại ca (có .env thật, nhánh đang code); mọi lệnh chạy trong worktree.
+  if [ "$HOME_MODE" = 1 ] && [ "$WT" = "$REPO_ROOT" ]; then
+    fail "$1 là repo gốc của Đại ca, không chạy run.sh ở đó (AGENTS.md mục 9)" "tạo worktree: git -C $REPO_ROOT worktree add $ROOT/.worktrees/<tên> …"
+  fi
 }
 
 # Tên _*.sh để dành cho file của kit (_slots.sh), không phải unit.

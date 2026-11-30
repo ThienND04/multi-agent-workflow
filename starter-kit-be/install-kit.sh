@@ -257,11 +257,12 @@ if [ "$UPDATE" = 1 ]; then
     for name in $(home_repos); do
       [ -d "$TARGET/$name" ] && exclude_in_repo "$TARGET/$name"
     done
+    # Làm mới từng repo đã có hook (một repo thiếu hook không làm các repo khác giữ bản cũ), rồi nhắc phần còn thiếu
+    ( cd "$TARGET" && sh workflow/hooks/install.sh --refresh ) >/dev/null || echo "cảnh báo: có repo không làm mới được hook; chạy tay: sh workflow/hooks/install.sh"
     if ( cd "$TARGET" && sh workflow/hooks/install.sh --check ) >/dev/null 2>&1; then
-      ( cd "$TARGET" && sh workflow/hooks/install.sh ) >/dev/null || echo "cảnh báo: không tự cài lại được hook; chạy tay: sh workflow/hooks/install.sh"
       echo "đã làm mới hook chặn push ở mọi repo trong repos.conf"
     else
-      echo "nhắc: còn repo chưa có hook chặn push, Đại ca chạy: sh workflow/hooks/install.sh (trong $TARGET)"
+      echo "nhắc: còn repo chưa có hook chặn push (hay hook trỏ nhà chung cũ), Đại ca chạy: sh workflow/hooks/install.sh (trong $TARGET)"
     fi
   fi
   if [ "$IS_HOME" = 1 ]; then

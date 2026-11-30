@@ -2698,7 +2698,7 @@ function buildSessionBox(a){
  if(sess&&Array.isArray(sess.history)&&sess.history.length){
   const sel=el('select');
   sess.history.forEach(h=>{
-   const opt=el('option',null,h.sessionId.slice(0,8)+'… ('+(h.turnCount||0)+' lượt'+(h.lastTask?', '+h.lastTask:'')+')');
+   const opt=el('option',null,h.sessionId.slice(0,8)+'… ('+(h.repo?'repo '+h.repo+', ':'')+(h.turnCount||0)+' lượt'+(h.lastTask?', '+h.lastTask:'')+')');
    opt.value=h.sessionId;if(sess.sessionId===h.sessionId)opt.selected=true;sel.append(opt);
   });
   const bUse=el('button','btn','Dùng phiên này');bUse.type='button';bUse.disabled=a.running;

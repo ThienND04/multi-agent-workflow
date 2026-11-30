@@ -2,7 +2,8 @@
 // telegram.js: bot Telegram hai chiều. Đại ca nhắn cho bot, bot chuyển lời vào đúng phiên của agent
 // (qua workflow/agent.js run) rồi gửi kết quả về. watch.sh tự bật khi workflow/.env có token và chat ID.
 //
-// Chỉ nhận tin từ đúng TELEGRAM_CHAT_ID (cuộc trò chuyện của Đại ca); tin từ chỗ khác bị bỏ qua, không trả lời.
+// Chỉ nhận tin từ đúng TELEGRAM_CHAT_ID (cuộc trò chuyện riêng của Đại ca với bot); tin từ chỗ khác bị bỏ qua, không
+// trả lời. TELEGRAM_CHAT_ID là nhóm thì phải đặt thêm TELEGRAM_USER_ID: chỉ người đó điều khiển được agent.
 // Cách nhắn:
 //   /agents               danh sách agent kèm nút chọn người đang nói chuyện cùng
 //   (tin thường)          gửi cho agent đang chọn
@@ -22,6 +23,9 @@ const WORKFLOW_DIR = __dirname;
 const ROOT = path.resolve(WORKFLOW_DIR, '..');
 const RUN_DIR = path.join(WORKFLOW_DIR, '.run');
 const STATE_FILE = path.join(RUN_DIR, 'telegram.json');
+// Danh sách agent bot đang chờ kết quả; watch.sh không nạp lại bot (khi telegram.js đổi) lúc file này có nội dung,
+// kẻo mất câu trả lời của lượt đang chạy.
+const BUSY_FILE = path.join(RUN_DIR, 'telegram.busy');
 const AGENT_JS = path.join(WORKFLOW_DIR, 'agent.js');
 
 const EXIT_NOT_CONFIGURED = 3;
@@ -71,6 +75,7 @@ function loadConfig() {
   return {
     token: env.TELEGRAM_BOT_TOKEN || '',
     chatId: env.TELEGRAM_CHAT_ID || '',
+    userId: env.TELEGRAM_USER_ID || '',
     enabled: env.TELEGRAM_CHAT !== '0',
     runTimeoutMin: Number.isInteger(timeout) && timeout >= 0 ? timeout : 30,
     apiBase: process.env.TELEGRAM_API_BASE || 'https://api.telegram.org',
@@ -221,6 +226,10 @@ function parseCommand(text) {
 function createBot(cfg, api) {
   const state = loadState();
   const busy = new Set();
+  const writeBusy = () => {
+    try { fs.mkdirSync(RUN_DIR, { recursive: true }); fs.writeFileSync(BUSY_FILE, [...busy].join(' ')); } catch {}
+  };
+  writeBusy(); // bỏ dấu bận cũ của lần chạy trước (bot bị tắt giữa chừng)
 
   const send = async (text, extra = {}) => {
     let last = null;
@@ -272,6 +281,7 @@ function createBot(cfg, api) {
     }
     if (busy.has(id)) return send(`${id} đang xử lý tin trước của Đại ca. Đợi xong, hoặc /stop ${id}.`);
     busy.add(id);
+    writeBusy();
     const started = Date.now();
     await send(`⏳ Đã gửi cho ${id}, đang chạy…`);
     const typing = setInterval(() => { api.call('sendChatAction', { chat_id: cfg.chatId, action: 'typing' }).catch(() => {}); }, TYPING_EVERY_MS);
@@ -282,6 +292,7 @@ function createBot(cfg, api) {
     } finally {
       clearInterval(typing);
       busy.delete(id);
+      writeBusy();
     }
     await reportResult(id, res, Date.now() - started);
   }
@@ -403,15 +414,25 @@ function createBot(cfg, api) {
     return null;
   }
 
-  // Chỉ đúng cuộc trò chuyện của Đại ca; mọi chỗ khác bỏ qua, không trả lời để không lộ bot.
-  function isOwner(update) {
-    const chat = update.message ? update.message.chat : (update.callback_query && update.callback_query.message ? update.callback_query.message.chat : null);
-    return Boolean(chat) && String(chat.id) === String(cfg.chatId);
+  // Chỉ đúng cuộc trò chuyện của Đại ca; mọi chỗ khác bỏ qua, không trả lời để không lộ bot. TELEGRAM_CHAT_ID là
+  // một nhóm thì ai trong nhóm cũng nhắn được: khi đó bắt buộc TELEGRAM_USER_ID (chỉ người đó điều khiển agent).
+  function senderOf(update) {
+    if (update.message) return { chat: update.message.chat, from: update.message.from };
+    const cb = update.callback_query;
+    return cb ? { chat: cb.message ? cb.message.chat : null, from: cb.from } : { chat: null, from: null };
+  }
+
+  function rejectReason(update) {
+    const { chat, from } = senderOf(update);
+    if (!chat || String(chat.id) !== String(cfg.chatId)) return 'chat không phải của Đại ca';
+    if (cfg.userId) return from && String(from.id) === String(cfg.userId) ? '' : 'người gửi không phải TELEGRAM_USER_ID';
+    return chat.type === 'private' ? '' : 'TELEGRAM_CHAT_ID là nhóm: đặt TELEGRAM_USER_ID trong workflow/.env để chỉ Đại ca điều khiển';
   }
 
   async function handleUpdate(update) {
-    if (!isOwner(update)) {
-      log(`bỏ qua update ${update.update_id} từ chat không phải của Đại ca`);
+    const reason = rejectReason(update);
+    if (reason) {
+      log(`bỏ qua update ${update.update_id}: ${reason}`);
       return;
     }
     if (update.callback_query) await handleCallback(update.callback_query);

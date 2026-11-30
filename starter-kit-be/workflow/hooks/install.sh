@@ -23,6 +23,8 @@ wf_dir=$(cd "$(dirname "$0")/.." 2>/dev/null && pwd -P) || { echo "Không mở �
 src="$wf_dir/hooks/pre-push"
 mode=install
 [ "${1:-}" = "--check" ] && mode=check
+# --refresh (update-kit dùng): chỉ làm mới hook ở repo đã cài, repo chưa cài thì bỏ qua (Đại ca tự cài)
+[ "${1:-}" = "--refresh" ] && mode=refresh
 
 # hook_target <repo>: in đường dẫn hook pre-push sẽ cài và cờ husky ("<đường dẫn> 0|1")
 hook_target() {
@@ -36,6 +38,14 @@ hook_target() {
 }
 
 installed() { [ -f "$1" ] && grep -qF "$mark" "$1"; }
+
+# current <hook> <nhà chung> <tên repo>: hook của kit đã trỏ đúng nhà chung và tên repo hiện tại chưa
+# (nhà chung bị dời hay đổi tên thì hook cũ trỏ chỗ cũ: coi như chưa cài để --check báo và lần cài sau ghi lại)
+current() {
+  installed "$1" || return 1
+  [ -z "$2" ] && return 0
+  grep -qxF "_wf_home='$2'" "$1" && grep -qxF "_wf_repo='$3'" "$1"
+}
 
 # exclude_local <repo> <đường dẫn tuyệt đối trong repo>: cho git bỏ qua file này chỉ trên máy này
 exclude_local() {
@@ -61,9 +71,18 @@ install_repo() {
   _ir_dst=${_ir_t% *}
   _ir_husky=${_ir_t##* }
   if [ "$mode" = check ]; then
-    if installed "$_ir_dst"; then echo "Hook chặn push: đã cài ($_ir_dst)."; return 0; fi
-    echo "Hook chặn push: CHƯA cài ở $1. Chủ dự án chạy: sh workflow/hooks/install.sh"
+    if current "$_ir_dst" "$2" "$3"; then echo "Hook chặn push: đã cài ($_ir_dst)."; return 0; fi
+    if installed "$_ir_dst"; then
+      echo "Hook chặn push ở $1 trỏ nhà chung cũ. Chủ dự án chạy lại: sh workflow/hooks/install.sh"
+    else
+      echo "Hook chặn push: CHƯA cài ở $1. Chủ dự án chạy: sh workflow/hooks/install.sh"
+    fi
     return 1
+  fi
+  if [ "$mode" = refresh ]; then
+    installed "$_ir_dst" || return 0
+    write_hook "$_ir_dst" "$2" "$3" || { echo "Không làm mới được hook ở $_ir_dst."; return 1; }
+    return 0
   fi
   if [ -f "$_ir_dst" ] && ! installed "$_ir_dst"; then
     echo "$1: đã có hook pre-push riêng ($_ir_dst), không ghi đè."
@@ -94,11 +113,16 @@ if [ -f "$wf_dir/repos.conf" ]; then
   count=0
   # Đọc trước danh sách repo: vòng lặp chạy git, không để git nuốt stdin của read
   repos=$(awk '$0 !~ /^[[:space:]]*(#|$)/ { print $1 }' "$wf_dir/repos.conf")
+  set -f   # tên repo không được bung thành mẫu file
   for name in $repos; do
     count=$((count + 1))
+    case $name in
+      /*|..|../*|*/..|*/../*|*[*?[]*) echo "$name: tên repo không hợp lệ trong repos.conf (không tuyệt đối, không .., không ký tự mẫu)."; rc=1; continue ;;
+    esac
     if [ ! -d "$home/$name" ]; then echo "$name: không có thư mục $home/$name."; rc=1; continue; fi
     install_repo "$home/$name" "$home" "$name" || rc=1
   done
+  set +f
   [ "$count" -gt 0 ] || { echo "workflow/repos.conf chưa có repo nào."; exit 1; }
   if [ "$mode" = install ] && [ "$rc" = 0 ]; then
     echo "Từ giờ MỌI git push ở $count repo đều bị chặn, kể cả của AI agent và Master. Đại ca tự push ở terminal của mình:"
@@ -110,7 +134,7 @@ fi
 
 root=$(git -C "$wf_dir" rev-parse --show-toplevel 2>/dev/null) || { echo "Không phải repo git. Chạy git init trước."; exit 1; }
 install_repo "$root" "" "" || exit 1
-[ "$mode" = check ] && exit 0
+[ "$mode" = install ] || exit 0
 base=$(sed -n 's/^BASE_BRANCH=//p' "$wf_dir/project.conf" 2>/dev/null | tail -n 1 | tr -d '" ')
 delivery=$(sed -n 's/^DELIVERY=//p' "$wf_dir/project.conf" 2>/dev/null | tail -n 1 | tr -d '" ')
 echo "Từ giờ MỌI git push đều bị chặn, kể cả của AI agent và Master. Đại ca tự push ở terminal của mình:"

@@ -1,6 +1,6 @@
 # Đề xuất bổ sung 04: một nhà chung cho nhiều repo
 
-**Trạng thái:** chờ Đại ca duyệt (30/11/2026). Các điểm cần duyệt gom ở **mục 8**.
+**Trạng thái:** **Đã triển khai** trên nhánh `feat/multi-repo-home` (30/11/2026). Đại ca giao tự quyết các điểm ở mục 8; lựa chọn ghi ở **mục 9**, cùng phần thêm ngoài đề xuất (chat Telegram hai chiều).
 
 **Câu hỏi của Đại ca:** kit làm đa repo còn yếu. Việc công ty có nhiều repo quản lý cùng lúc; muốn chia nhiều luồng việc, mỗi luồng dùng nhiều repo, tất cả lưu ở một chỗ.
 
@@ -136,3 +136,24 @@ Xong đợt 1 thì chuyển `~/Documents` sang bản kit mới: viết `repos.co
 4. **Nhà chung có bắt buộc là git không:** không bắt buộc (đề xuất), hay vẫn `git init` như bản thử?
 5. **Tuỳ chọn ở mục 6:** chọn những cái nào để làm ở đợt 4.
 6. **Cách chia đợt ở mục 7.**
+
+## 9. Đã chốt và đã làm (30/11/2026)
+
+Đại ca giao: "tự triển khai, nghĩ ra cái gì hợp lý thì thêm vào, miễn hợp UI/UX, ví dụ chat trên Telegram, kiểm tra thật chuẩn". Lựa chọn cho các điểm ở mục 8:
+
+| Điểm | Chọn | Lý do ngắn |
+|---|---|---|
+| 1. Bố cục | Như mục 3; F-NNN đánh số chung cả nhà | `watch.sh`, monitor, file vai không phải đổi đường quét |
+| 2. Luồng việc | File `streams/<luồng>.conf` | Nhiều tính năng dùng lại; monitor lọc được theo luồng |
+| 3. Luật repo gốc của Đại ca | Chỉ chế độ nhà chung | Chế độ một repo giữ nguyên thói quen cũ |
+| 4. Nhà chung có git không | Không bắt buộc | Gốc nhận ra nhờ `workflow/repos.conf`; có git thì `install-kit` thêm exclude |
+| 5. Tuỳ chọn mục 6 | Session theo (agent, repo); `MAX_RUNNING`; lint trùng slot và trùng `PORT_OFFSET`. Bỏ cấp slot tự động | Ba cái đầu rẻ và gỡ va chạm thật; cấp slot tự động đổi cách Master làm việc, để sau |
+| 6. Chia đợt | Làm cả bốn đợt một lần | Các phần phụ thuộc nhau, kiểm chung một bộ test |
+
+Thêm ngoài đề xuất:
+- **Chat hai chiều qua Telegram** (`workflow/telegram.js`, `watch.sh` tự bật): chỉ nhận chat ID của Đại ca; `/agents` có nút chọn agent; `@coder-01 …` gửi thẳng (nhiều `@` chạy song song); trả lời vào tin kết quả là nói tiếp đúng agent; `/status`, `/new`, `/stop`, `/log`, `/repos`; báo "đang chạy", hiện "đang gõ…", gửi câu trả lời cuối. Master chế độ `manual` chạy bằng `CHAT_CMD`. Luật cho agent: `AGENTS.md` mục 10.
+- Monitor: bộ lọc "Xem" theo luồng hay repo (nhớ lựa chọn, có `?scope=` để đánh dấu trang), nhãn repo ở bảng file; việc chờ Đại ca luôn hiện đủ dù đang lọc.
+
+Kiểm: `node --test starter-kit-be/test/` 34/34 (10 test mới ở `test/home.test.js`: cài `--home`, `run.sh` đúng/sai repo, hook từng repo kể cả husky và push thật vào remote trần, `update-kit` không làm mất đa repo, lint, session theo repo, Master qua `CHAT_CMD`, `MAX_RUNNING`, monitor, bot Telegram với máy chủ Telegram giả). Thử thật: `watch.sh` chạy liên tục tự bật bot, Master trả lời qua Telegram, `watch.sh --stop` tắt cả bot, log không lộ token. Monitor xem thử chụp ảnh kiểm giao diện lọc.
+
+Chưa làm: chuyển bản thử `~/Documents` sang bản mới (đụng repo thật của công ty: Đại ca tự chạy, các bước ở README.md của kit, mục "Nhà chung nhiều repo").

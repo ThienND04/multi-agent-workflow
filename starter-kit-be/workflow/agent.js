@@ -849,7 +849,8 @@ async function executeWorker(payload) {
     turnCount: (prev.turnCount || 0) + 1,
     sessionTurnCount: ((prevHistEntry && prevHistEntry.turnCount) || 0) + 1,
     lastPid: null,
-    repo,
+    // Không bắt được session ID (CLI lỗi trước khi in): không gắn phiên cũ của repo khác vào repo này.
+    repo: finalSessionId ? repo : '',
   });
 
   const histSummary = `${startHist} ${endHist} ${jobLabel || '-'} exit=${finalCode}${finalSessionId ? ` session=${finalSessionId.slice(0, 8)}` : ''}\n`;
@@ -1108,27 +1109,45 @@ function cmdNew(argv) {
   console.log(`Đã đánh dấu tạo phiên mới cho ${id} ở lần gọi/đánh thức tiếp theo.`);
 }
 
+// Tên repo đang bật trong workflow/repos.conf (rỗng ở chế độ một repo).
+function homeRepoNames() {
+  return readText(path.join(WORKFLOW_DIR, 'repos.conf')).split(/\r?\n/)
+    .map(l => l.trim()).filter(l => l && !l.startsWith('#')).map(l => l.split(/\s+/)[0]);
+}
+
 function cmdUse(argv) {
   ensureDirs();
-  const id = argv[0];
-  const targetSessionId = argv[1];
-  findAgentOrFail(id);
+  const positional = [];
+  let repoArg = '';
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === '--repo') repoArg = argv[++i] ?? fail('--repo thiếu tên repo.');
+    else if (argv[i].startsWith('-')) fail(`Tham số không hiểu: ${argv[i]}`);
+    else positional.push(argv[i]);
+  }
+  const [id, targetSessionId] = positional;
+  const agent = findAgentOrFail(id);
   if (!targetSessionId) fail('Thiếu <sessionId> cho lệnh use.');
   if (isAgentRunning(id)) {
     fail(`Agent '${id}' đang chạy; hãy 'stop ${id}' trước khi đổi phiên.`, EXIT_STATE);
   }
   const prev = loadSession(id) || {};
   const found = Array.isArray(prev.history) ? prev.history.find(h => h && h.sessionId === targetSessionId) : null;
+  // Phiên cũ từng gắn với một repo thì gắn lại, để lượt sau ở repo đó dùng đúng phiên này.
+  const repo = repoArg || (found && found.repo) || '';
+  if (repo && HOME_MODE && !homeRepoNames().includes(repo)) fail(`Repo '${repo}' không có trong workflow/repos.conf.`);
+  // Nhà chung: Coder, Tester, Reviewer chọn phiên theo repo; không biết repo thì lượt sau sẽ không dùng phiên này.
+  if (HOME_MODE && agent.role !== 'master' && !repo) {
+    fail(`Nhà chung: cần --repo <tên> để biết phiên ${targetSessionId} dùng cho repo nào (sh workflow/agent.sh use ${id} ${targetSessionId} --repo <tên>).`);
+  }
   saveSession(id, {
     ...prev,
     sessionId: targetSessionId,
     tool: (found && found.tool) || prev.tool || '',
     forceNew: false,
     lastUsedAt: nowIsoLocal(),
-    // Phiên cũ từng gắn với một repo thì gắn lại, để lượt sau ở repo đó dùng đúng phiên này.
-    repo: (found && found.repo) || '',
+    repo,
   });
-  console.log(`Đã chuyển phiên hoạt động của ${id} sang ${targetSessionId}.`);
+  console.log(`Đã chuyển phiên hoạt động của ${id} sang ${targetSessionId}${repo ? ` (repo ${repo})` : ''}.`);
 }
 
 function cmdStop(argv) {
@@ -1302,7 +1321,7 @@ Các lệnh:
   (mặc định: ${DEFAULT_CHAT_CMD}).
   new <id>
       Đánh dấu tạo session mới ở lần wake/run tiếp theo (kể cả khi watch.sh đánh thức).
-  use <id> <sessionId>
+  use <id> <sessionId> [--repo <tên>]
       Chuyển session hoạt động của agent về một session ID cũ đã lưu.
   wait <id...> [--timeout <phút>]
       Chờ một hoặc nhiều agent đang chạy ngầm hoàn thành.

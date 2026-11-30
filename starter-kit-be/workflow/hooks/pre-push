@@ -24,9 +24,18 @@ fi
 _wf_home=''
 _wf_repo=''
 
-if [ -n "$_wf_home" ] && [ -f "$_wf_home/workflow/repos.conf" ]; then
+if [ -n "$_wf_home" ]; then
   _wf_src="$_wf_home/workflow/repos.conf ($_wf_repo)"
-  _wf_row=$(awk -v n="$_wf_repo" '$0 !~ /^[[:space:]]*(#|$)/ && $1 == n { print $2, $3; exit }' "$_wf_home/workflow/repos.conf" | tr -d '\r')
+  _wf_row=""
+  [ -f "$_wf_home/workflow/repos.conf" ] &&
+    _wf_row=$(awk -v n="$_wf_repo" '$0 !~ /^[[:space:]]*(#|$)/ && $1 == n { print $2, $3; exit }' "$_wf_home/workflow/repos.conf" | tr -d '\r')
+  # Không đọc được cấu hình (nhà chung bị dời, đổi tên, hay repo bị gỡ khỏi repos.conf): chặn hẳn thay vì lặng lẽ
+  # bỏ lớp chặn nhánh chính khi DELIVERY=mr.
+  if [ -z "$_wf_row" ]; then
+    echo "git push bị chặn: hook trỏ tới $_wf_src nhưng không đọc được dòng của repo này." >&2
+    echo "- Nhà chung bị dời hay repo bị gỡ khỏi repos.conf? Đại ca chạy lại: sh workflow/hooks/install.sh (trong thư mục nhà chung)." >&2
+    exit 1
+  fi
   _wf_base=${_wf_row%% *}
   _wf_delivery=${_wf_row#* }
 else
