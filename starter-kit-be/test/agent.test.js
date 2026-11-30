@@ -185,36 +185,6 @@ test('claude: tạo session mới khi chưa có, tự resume session cũ ở l�
   assert.equal(calls[2].resumed, false);
 });
 
-test('xoay phiên: đủ SESSION_MAX_TURNS lượt thì mở phiên mới, 0 thì không giới hạn', t => {
-  const { repoDir, callLog, env } = createTempProject(t);
-  const confPath = path.join(repoDir, 'workflow', 'project.conf');
-  const baseConf = (fs.existsSync(confPath) ? fs.readFileSync(confPath, 'utf8') : '').replace(/^SESSION_MAX_TURNS=.*$/m, '');
-  fs.writeFileSync(confPath, `${baseConf}\nSESSION_MAX_TURNS=2\n`, 'utf8');
-
-  const runTurn = msg => {
-    const r = run('sh', ['workflow/agent.sh', 'run', 'coder-01', '--msg', msg, '--json'], { cwd: repoDir, env });
-    assert.equal(r.status, 0, r.stderr);
-    return { out: JSON.parse(r.stdout), stderr: r.stderr };
-  };
-
-  const turn1 = runTurn('lượt 1').out;
-  const turn2 = runTurn('lượt 2').out;
-  const turn3 = runTurn('lượt 3');
-  assert.equal(turn2.mode, 'resumed');
-  assert.equal(turn2.sessionId, turn1.sessionId);
-  assert.equal(turn3.out.mode, 'new', 'đủ 2 lượt thì lượt 3 phải là phiên mới');
-  assert.notEqual(turn3.out.sessionId, turn1.sessionId);
-  assert.match(turn3.stderr, /mở phiên mới/);
-
-  // 0 = không giới hạn: phiên mới sinh ở lượt 3 tiếp tục được resume.
-  fs.writeFileSync(confPath, `${baseConf}\nSESSION_MAX_TURNS=0\n`, 'utf8');
-  const turn4 = runTurn('lượt 4').out;
-  const turn5 = runTurn('lượt 5').out;
-  assert.equal(turn4.mode, 'resumed');
-  assert.equal(turn5.mode, 'resumed');
-  assert.equal(readCalls(callLog).length, 5);
-});
-
 test('agy: bắt conversation_id từ stream-json, resume đúng ID và lệnh `new <id>` ép tạo mới', t => {
   const { repoDir, callLog, env } = createTempProject(t);
   fs.writeFileSync(

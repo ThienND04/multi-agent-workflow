@@ -36,7 +36,6 @@
 #   - Coder việc nhỏ, rõ ràng (sửa vài file, thêm test): model rẻ, nhanh (sonnet, deepseek-chat...).
 #   - Coder việc khó (thiết kế, đụng nhiều module) và Tester đọc code: model mạnh (opus, deepseek-r1...).
 #   - Có thể khai nhiều coder cùng vai với model khác nhau, Master giao việc theo độ khó.
-#   - Phiên chạy ngầm tự mở phiên mới sau SESSION_MAX_TURNS lượt (workflow/project.conf) để ngữ cảnh không phình.
 #
 # Master: để manual, vì bạn đang chat với Master trong phiên chính. Khi có việc chờ Master, watch.sh báo bạn;
 # bạn nói với Master "Xử lý việc đang chờ".
