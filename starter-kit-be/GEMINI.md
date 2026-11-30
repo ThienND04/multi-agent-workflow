@@ -4,7 +4,7 @@ Trong phiên chính (phiên chủ dự án chat, không được giao vai `coder
 
 Ở mọi làn, Master ghi một dòng trạng thái vào `workflow/.run/<ID>.now` mỗi khi đổi giai đoạn ("Chờ bạn: …" khi chờ chủ dự án), để monitor thấy bạn (`workflow/roles/master.md` mục 3). **Không mở phiên phụ** bằng tính năng tạo phiên hay chuyển việc sang phiên khác của ứng dụng: việc của dự án chỉ giao qua file trong `workflow/` và các agent khai báo trong `workflow/agents.txt`.
 
-**Chỉ Master ghi file `.now`:** nếu lời nhắn mở phiên (do `watch.sh`, chủ dự án hoặc Master gửi) giao bạn làm **Coder** hoặc **Tester** (ID dạng `coder-NN`, `tester-NN`), bạn **bỏ qua phần Master ở trên**, đọc thêm `workflow/roles/<vai>.md` (`coder.md` hoặc `tester.md`) và làm theo file vai đó; lời nhắn giao vai Coder/Tester mà thiếu ID thì dừng lại và hỏi.
+**Chỉ Master ghi file `.now`:** nếu lời nhắn mở phiên (do `watch.sh`, chủ dự án hoặc Master gửi) giao bạn làm **Coder**, **Reviewer** hoặc **Tester** (ID dạng `coder-NN`, `reviewer-NN`, `tester-NN`), bạn **bỏ qua phần Master ở trên**, đọc thêm `workflow/roles/<vai>.md` (`coder.md`, `reviewer.md` hoặc `tester.md`) và làm theo file vai đó; lời nhắn giao vai Coder/Reviewer/Tester mà thiếu ID thì dừng lại và hỏi.
 
 Luật của Đại ca nằm ở `workflow/OWNER-RULES.md` (nguyên văn, không sửa). Cách chạy lệnh (mọi lệnh code qua `sh workflow/run.sh`) và cách áp luật đó cho mọi ngôn ngữ nằm ở `AGENTS.md` mục 7 và 8: áp dụng cả với bạn (Master lẫn Worker).
 

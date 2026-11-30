@@ -14,7 +14,7 @@
 
 ## Agent chế độ `subagent`
 
-Nếu `workflow/agents.txt` khai `subagent`: sau mỗi bước làm một file chuyển `to:` sang agent đó, bạn tự gọi subagent ghi ở cột cuối (`coder`, `coder-pro`, `tester` trong `.claude/agents/`).
+Nếu `workflow/agents.txt` khai `subagent`: sau mỗi bước làm một file chuyển `to:` sang agent đó, bạn tự gọi subagent ghi ở cột cuối (`coder`, `coder-pro`, `reviewer`, `tester` trong `.claude/agents/`).
 - Lời gọi gồm: **ID của agent** (ví dụ `coder-01`), các file đang chờ nó, **đường dẫn tuyệt đối của thư mục gốc**, câu *"Làm theo AGENTS.md và workflow/roles/<vai>.md"*, và ngữ cảnh bạn có mà file việc chưa ghi (unit, slot nếu có).
 - **Ngay trước khi gọi**, ghi `workflow/.run/<ID>.sub` một dòng `<F-NNN> <T-xx>` (ví dụ `F-001 T-01`); **gọi xong**, ghi lại thành rỗng. Monitor nhờ file này mới biết agent đang chạy.
 - Subagent xong thì đổi `to:` như agent thường; bạn đọc lại file rồi đi tiếp. Việc không chồng `files` thì gọi song song được.

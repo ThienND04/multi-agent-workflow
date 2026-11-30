@@ -23,9 +23,10 @@ master: master-01
 id: T-01
 title: …
 ref: SG-30027          # mã Jira hoặc mã yêu cầu để theo dõi; chỉ vào thông điệp commit khi quy ước dự án đòi (DECISIONS.md mục 5)
-status: review         # review | reviewed | blocked | ready | in_progress | in_test | reopened | verified | done
+status: review         # review | reviewed | blocked | ready | in_progress | in_review | in_test | reopened | verified | done
 to: coder-01
 assignee: coder-01     # người làm việc này
+reviewer: reviewer-01  # tuỳ chọn: người đọc code việc này. Không có dòng này thì bỏ qua in_review, Tester tự đọc diff
 tester: tester-01      # người kiểm tra việc này (làn nhanh: chính bạn)
 branch:
 depends_on: []
@@ -41,7 +42,7 @@ can_doc: []            # đúng những mục cần đọc, ví dụ [SPEC.md#3]
                             chế độ tuần tự, từ việc thứ hai trở đi là `<nhánh tích hợp>`),
                             `Nhánh việc: <nhánh việc>`: tên nhánh Coder tạo (quy cách ở mục "Đặt tên nhánh")
 ## Kiểm thật                (Coder, Tester điền theo loại unit, mẫu ở DECISIONS.md mục 3; thuần nội bộ: `N/A: <lý do>`)
-## Nhận xét code            (Tester, hoặc Master ở làn nhanh: kết luận mr7-review, điểm, các finding quan trọng)
+## Nhận xét code            (Reviewer; không có Reviewer thì Tester, hoặc Master ở làn nhanh: kết luận mr7-review, điểm, các finding quan trọng, dòng `Đã review tới: <SHA>`)
 ## Ghi chú bàn giao
 ```
 
@@ -80,6 +81,7 @@ Theo quy ước nhánh của dự án: tiền tố rồi kebab-case, như `featu
 - chia việc nhỏ, ghi `assignee`, `tester`, `files`, `can_doc`, `ref`. Việc chạy song song thì `files` không chồng nhau. File dùng chung (manifest, lockfile, migration, `workflow/stack/*`) chỉ một việc được đổi tại một thời điểm; việc đổi lockfile hay migration chạy tuần tự (`depends_on`). `workflow/stack/*` chỉ bạn sửa (Đại ca duyệt lại), không nằm trong `files:` của Coder. Chọn assignee theo `agents.txt` (việc khó cho agent dùng model mạnh); **chỉ dùng ID có trong đó**, cần thêm người thì nhờ chủ dự án thêm dòng trước;
 - ghi mục **"Ngữ cảnh từ Master"** trong mỗi việc: những gì bạn đã biết (file, hàm, chỗ cần sửa, test liên quan) để Coder không phải đọc lại, và dòng `Unit: <unit>` (nhiều unit cách nhau dấu phẩy);
 - **cấp slot** cho việc cần chạy app hay tài nguyên riêng (cổng, DB, vì `migrate`, `seed`, `e2e`, `serve` đều bắt buộc có `.slot.<unit>.env`) khi test hay Kiểm thật: ghi `Slot: <n>` (Coder) và, làn đủ, `Slot Tester: <m>` vào "Ngữ cảnh từ Master". Chỉ ghi số: `run.sh slot` tự tính cổng (và các cổng phụ qua `slot_port_at`), tài nguyên cho mọi unit của việc (`DECISIONS.md` mục 4). Slot 0 là của bạn, mỗi lúc một Master dùng (Master song song chờ, hoặc dùng slot cố định Đại ca ghi ở mục 4). Mọi slot chạy cùng lúc phải khác nhau, không bao giờ trỏ vào DB chung hay thật. **Chưa có slot** (app chưa nhận cổng, DB từ file slot, hoặc hết slot): vẫn ghi `Slot: <n>` (`run.sh serve` cần file slot) nhưng xếp các việc chạy app tuần tự (`depends_on`), mỗi lúc một agent; cổng thật ghi ở `<unit>.md` mục c;
+- **Reviewer (tuỳ chọn):** muốn tách việc đọc code khỏi Tester thì ghi `reviewer: <ID>` vào việc (ID có trong `agents.txt`, vai `reviewer`) và chọn Reviewer khác model với Coder. Có `reviewer:` thì việc đi `in_review` trước `in_test`, Tester không đọc lại diff, nên diff chỉ bị đọc một lần. Không ghi thì mọi thứ chạy như cũ (Tester tự đọc diff); không có agent `reviewer` trong `agents.txt` thì đừng ghi dòng này (`watch.sh --lint` sẽ báo);
 - làn đủ: **chọn Tester khác model với Coder** (cột cuối `agents.txt`, model trong `.claude/agents/`), tốt hơn là khác công cụ (Codex, Gemini, Antigravity): hai model giống nhau dễ mù cùng một chỗ. Không có lựa chọn khác thì vẫn giao, và ghi vào "Báo cáo".
 
 ## Trả lời câu hỏi

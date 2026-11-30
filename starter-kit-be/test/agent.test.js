@@ -359,6 +359,39 @@ test('reviewer: lint hiểu in_review và dòng reviewer:, watch.sh --once đán
   assert.ok(calls[0].args.some(a => a.includes('workflow/roles/reviewer.md') && a.includes('reviewer-01')), 'lời nhắn phải trỏ tới roles/reviewer.md');
 });
 
+test('luồng có Reviewer: ready → in_review → in_test → reopened đánh thức đúng agent, lint không báo lỗi', t => {
+  const { repoDir, callLog, env } = createTempProject(t);
+  const taskPath = path.join(repoDir, 'workflow', 'F-001-demo', 'tasks', 'T-01.md');
+  const setTask = (status, to) => fs.writeFileSync(
+    taskPath,
+    `---\nid: T-01\ntitle: Luong\nstatus: ${status}\nto: ${to}\nassignee: coder-01\nreviewer: reviewer-01\ntester: tester-02\n---\n`,
+    'utf8'
+  );
+  const lintOutput = () => run('sh', ['workflow/watch.sh', '--lint'], { cwd: repoDir, env }).stdout;
+  const agentOfCall = call => call.args.join(' ').match(/(?:ID của bạn|ID): ([a-z0-9-]+)/)[1];
+
+  const steps = [
+    { status: 'ready', to: 'coder-01' },
+    { status: 'in_review', to: 'reviewer-01' },
+    { status: 'in_test', to: 'tester-02' },
+    { status: 'reopened', to: 'coder-01' },
+  ];
+  steps.forEach(({ status, to }, index) => {
+    setTask(status, to);
+    assert.doesNotMatch(lintOutput(), /T-01/, `lint phải sạch ở ${status}/${to}`);
+    const tick = run('sh', ['workflow/watch.sh', '--once'], { cwd: repoDir, env });
+    assert.equal(tick.status, 0, tick.stderr);
+    const waited = run('sh', ['workflow/agent.sh', 'wait', to], { cwd: repoDir, env });
+    assert.equal(waited.status, 0, waited.stderr);
+    const calls = readCalls(callLog);
+    assert.equal(calls.length, index + 1, `sau ${status} phải có đúng ${index + 1} lần gọi`);
+    assert.equal(agentOfCall(calls[index]), to, `${status} phải đánh thức ${to}`);
+  });
+
+  // Coder được đánh thức lần hai thì dùng lại phiên cũ (resume), không mở phiên mới.
+  assert.equal(readCalls(callLog)[3].resumed, true);
+});
+
 test('chạy từ bên trong worktree vẫn trỏ đúng về repo chính', t => {
   const { repoDir, env } = createTempProject(t);
   const wtDir = path.join(repoDir, '.worktrees', 'test-wt');

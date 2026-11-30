@@ -44,7 +44,7 @@ Trong `workflow/F-NNN-short-name/` của tính năng:
 
 | Bước | Khi nào | Làm gì | Đặt |
 |---|---|---|---|
-| 9a. Review | Việc `status: in_review`, `to:` bạn | Mục 3: đọc diff bằng mr7-review. Tiêu chí không đánh giá được thì tạo câu hỏi | Đạt (không có chỗ phải sửa): `status: in_test`, `to: <tester>`. Có chỗ phải sửa: tạo lỗi `kind: review` `to: <assignee>`, việc `status: reopened`, `to: <assignee>`. Cần hỏi: câu hỏi `to: <master>`, việc `to: none`, ghi `blocked_by` |
+| 9a. Review | Việc `status: in_review`, `to:` bạn | Mục 3: đọc diff bằng mr7-review. Đã có dòng `Đã review tới:` trong `## Nhận xét code` (Tester chuyển lại vì code sửa đáng kể) thì chỉ review phần mới, như "Review lại". Tiêu chí không đánh giá được thì tạo câu hỏi | Đạt (không có chỗ phải sửa): `status: in_test`, `to: <tester>`. Có chỗ phải sửa: tạo lỗi `kind: review` `to: <assignee>`, việc `status: reopened`, `to: <assignee>`. Cần hỏi: câu hỏi `to: <master>`, việc `to: none`, ghi `blocked_by` |
 | 6. Đọc câu trả lời | Câu hỏi `status: answered`, `to:` bạn | Đọc câu trả lời | Câu hỏi `status: closed`, `to: none`; việc `to:` bạn, review tiếp như bước 9a |
 | 10b. Review lại | Lỗi `status: fixed`, việc `in_review`, `to:` bạn | Chỉ xét phần code mới từ lần review trước (mục 3, "Review lại") và kiểm từng lỗi đã sửa | Lỗi hết: lỗi `status: closed`, `to: none`, rồi làm như bước 9a. Chưa hết: lỗi `status: open`, `to: <assignee>`, việc `reopened`, `to: <assignee>` |
 

@@ -100,8 +100,8 @@ Skill `mr7-review` (kit kèm sẵn ở `.claude/skills/mr7-review/` cho Claude C
 
 | Mức độ | Hành động |
 |---|---|
-| CRITICAL (kể cả nhãn `breaking-change`) | Tester tạo `bugs/B-NN.md` `kind: review`, việc `reopened` |
-| WARNING | Ghi vào `## Nhận xét code`; Tester quyết chặn hay không. WARNING của Stage 5 Security, hoặc Stage 9 Testing "logic mới không có test", thì chặn (lỗi `kind: review`) |
+| CRITICAL (kể cả nhãn `breaking-change`) | Reviewer (không có Reviewer thì Tester) tạo `bugs/B-NN.md` `kind: review`, việc `reopened` |
+| WARNING | Ghi vào `## Nhận xét code`; người review (Reviewer, hoặc Tester khi không có Reviewer) quyết chặn hay không. WARNING của Stage 5 Security, hoặc Stage 9 Testing "logic mới không có test", thì chặn (lỗi `kind: review`) |
 | INFO | Chỉ ghi gợi ý |
 
 12 stage (thủ công: đọc `git -C <worktree> diff <base>...HEAD`, mỗi stage PASS / WARNING / CRITICAL / N/A kèm lý do một câu):

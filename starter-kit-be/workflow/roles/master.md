@@ -9,7 +9,7 @@ workflow/
   agents.txt              # danh sách agent và cách đánh thức (chủ dự án điền)
   project.conf            # nhánh chính, cách giao tính năng, workflow có lên git không (chủ dự án điền)
   OWNER-RULES.md          # luật của Đại ca, chép nguyên văn, không sửa (cách áp dụng: AGENTS.md mục 8)
-  roles/                  # việc của từng vai: master.md (lõi) và master-*.md (chi tiết), coder.md, tester.md
+  roles/                  # việc của từng vai: master.md (lõi) và master-*.md (chi tiết), coder.md, reviewer.md, tester.md
   run.sh                  # chạy MỌI lệnh code: sh workflow/run.sh <động từ> <worktree> <unit> [n] (12 động từ: slot, setup, migrate, seed, test, e2e, build, serve, smoke, lint, doctor, teardown)
   stack/                  # lệnh của từng unit: <unit>.sh + .md (bạn viết, Đại ca duyệt), _slots.sh, README.md, examples/
   watch.sh                # script theo dõi và đánh thức
