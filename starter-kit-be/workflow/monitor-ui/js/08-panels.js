@@ -508,9 +508,15 @@ const HELP_GROUPS=[
   'Cửa mở: có việc chờ bạn',
   'Đồng hồ đứng: watch.sh không chạy; đèn tắt: watch.sh ngừng bất thường',
   'Cây nước chỉ đủ chỗ vài người: ai không hiện được ghi tên ngay dưới văn phòng',
+  'Đồng hồ nhỏ cạnh Master đứng chờ: đã chờ bạn bao lâu (xanh, vàng, đỏ như thẻ "Đã chờ bạn")',
+  'Bong bóng giấy trên đầu dãy bàn: người đang chạy việc nói mình làm gì (cả khi tắt hoạt hình vui)',
+  'Việc kiểm tra đạt: cả dãy reo, pháo giấy ở chỗ người làm; tính năng xong: pháo hoa (bấm đâu đó để tắt)',
+  'Tháng 12 có Noel, quanh Tết có hoa đào, mai, đèn lồng (xem thử bằng địa chỉ trang: ?mua=noel, ?mua=tet, ?mua=khong; trời theo giờ: ?gio=21)',
   'Hoạt hình vui (nút ngay dưới văn phòng; chỉ để vui, không phải trạng thái): ai rảnh ở cây nước thỉnh thoảng đi pha cà phê (máy bốc khói), đọc sách, ngắm cửa sổ, ngồi sofa rồi quay về; ai rảnh ở bàn vươn vai; bong bóng tán gẫu, máy bay giấy; tính năng xong thì cả nhóm reo mừng; chó ghé cây nước xin xoa đầu, mèo nằm sofa hay trèo lên bàn người đang chờ']],
  ['Bấm vào đồ vật',[
   'Bàn "BẠN": tới mục Cần bạn',
+  'Đồng hồ treo tường: watch.sh quét lần cuối lúc nào (hay dừng từ bao giờ)',
+  'Một tính năng trên bảng trắng: mở danh sách file của tính năng đó',
   'Sàn trống: ném bóng cho chó (khi bật hoạt hình vui)']],
  ['Bấm thử',[
   'Bấm, chạm (hay Tab rồi Enter) vào một người: mở bảng chi tiết. Bảng của Master ghi Master đang làm gì, việc nào đang chờ bạn kèm câu cần nói, và các tính năng Master phụ trách',

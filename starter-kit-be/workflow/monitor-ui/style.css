@@ -95,10 +95,7 @@ h2::before{content:"";display:inline-block;width:8px;height:8px;margin-right:8px
  .mhand{animation:spin 12s linear infinite}.hhand{animation:spin 144s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}
  .conf rect{animation:fall 2.8s linear infinite;transform-origin:center}@keyframes fall{0%{transform:translateY(-6px) rotate(0)}100%{transform:translateY(96px) rotate(540deg)}}
  .blink{animation:bl 1s steps(2) infinite}@keyframes bl{50%{opacity:.35}}}
-.legend{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12px;color:#e9dcc6;padding:6px 4px 2px}
-/* Chú thích đã dời vào bảng ❔ CHÚ THÍCH (#help). 03-office.js vẫn ghi vào #legend cho tới khi phần đó được gỡ: ẩn đi.
-   Dòng "Ở cây nước, không hiện hết" giờ là #moreAgents (08-panels.js) */
-#legend{display:none}
+/* Chú thích nằm trong bảng ❔ CHÚ THÍCH (#help); dòng "Ở cây nước, không hiện hết" là #moreAgents (08-panels.js) */
 .sceneNote{font-size:12px;color:#e9dcc6;padding:6px 4px 2px;margin:0}
 details{margin:6px 0}details summary{cursor:pointer;font-weight:600}
 table{border-collapse:collapse;width:100%;font-size:13px;margin-top:4px}

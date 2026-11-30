@@ -341,13 +341,6 @@ function build(){
  const ow=svg.querySelector('#owner');
  ow.addEventListener('click',toNeed);ow.addEventListener('keydown',onActivate(toNeed));
  if(refocus){const n=refocus.owner?ow:refocus.obj?findObj(svg,refocus.obj,refocus.key):findAg(svg,refocus.key,refocus.id);if(n)n.focus({preventScroll:true})}
- const lg=$('#legend');lg.replaceChildren();
- lg.append(el('span',null,'Màn hình chạy code, tay gõ phím = đang làm · gõ ngón tay = có việc chờ (số trên bong bóng) · giơ tay "?" = đang chờ Master trả lời · bọ đỏ trên bàn = có lỗi Tester báo · Master đứng dậy quay lại giơ giấy "!" = chờ bạn · gật gù "z" = không có việc ở dãy này · bóng mờ "?" = ID chưa khai trong agents.txt'),
-  el('span',null,'Dãy bàn nhỏ (Master và 1-2 người) chỉ rộng nửa hàng · khối xám = Master đang làm trong phiên chat, không cầm tính năng nào đang mở: "Làm trực tiếp" là tự sửa việc nhỏ, không có file trong workflow/; "Phiên chat" là việc khác (chọn làn, chờ MR…)'),
-  el('span',null,'Cửa mở = có việc chờ bạn · đồng hồ đứng = watch.sh không chạy · đèn tắt = watch.sh ngừng bất thường · bấm (hoặc chạm) vào ai để mở chi tiết · bấm bàn "BẠN" để tới mục Cần bạn · bấm vào chó, mèo, chuột để vuốt ve (tắt hoạt hình vui thì chỉ nghe chúng kêu) · bấm sàn trống để ném bóng cho chó'),
-  el('span',null,'Hoạt hình vui (nút bên dưới, chỉ để vui, không phải trạng thái): ai rảnh ở cây nước thỉnh thoảng đi pha cà phê (máy bốc khói), đọc sách, ngắm cửa sổ, ngồi sofa rồi quay về; ai rảnh ở bàn vươn vai; bong bóng tán gẫu, máy bay giấy; tính năng xong thì cả nhóm reo mừng; chó ghé cây nước xin xoa đầu, mèo nằm sofa hay trèo lên bàn người đang chờ. Người đi vắng vẫn bấm được ở chỗ cũ (biển tên còn đó), bấm hay Tab tới là về ngay; chó mèo đang ngồi cạnh ai, trên bàn ai thì bấm vào đó vẫn mở chi tiết người đó'),
-  el('span',null,'Quản đốc cầm roi = có việc mà chưa ai làm (chưa được đánh thức): thỉnh thoảng quản đốc vào từ cửa, quất roi vào không khí cạnh người đó (với Master thì thổi còi) rồi đi tiếp. Tắt hoạt hình vui hay máy giảm chuyển động: chỉ có cái roi nhỏ cạnh bong bóng số'),
-  el('span',null,'Đồng hồ nhỏ cạnh Master đứng chờ = đã chờ bạn bao lâu (xanh dưới 30 phút, vàng dưới 2 giờ, đỏ lâu hơn) · bong bóng giấy trên đầu dãy bàn = người đang chạy việc nói mình làm gì (cả khi tắt hoạt hình vui) · bấm đồng hồ treo tường: watch.sh quét lúc nào · bấm một tính năng trên bảng trắng: mở danh sách file của nó · việc kiểm tra đạt: cả dãy reo, pháo giấy; tính năng xong: pháo hoa (bấm đâu đó để tắt) · tháng 12 có Noel, quanh Tết có hoa đào, mai, đèn lồng (xem thử: ?mua=noel, ?mua=tet, ?mua=khong; giờ: ?gio=21)'));
- if(free.length>COOLER_MAX)lg.append(el('span',null,'Ở cây nước, không hiện hết: '+free.slice(COOLER_MAX).map(a=>{const st=stateOf(a,'');return a.id+(st.kind==='idle'?'':' ('+st.label+')')}).join(', ')));
+ // chú thích nằm trong bảng ❔ CHÚ THÍCH, dòng "ai không hiện được" là #moreAgents (cả hai ở 08-panels.js)
 }
 

@@ -299,8 +299,9 @@ function confetti(cx,y){const c=[PAL.xred,PAL.gold,PAL.run,PAL.sky0,PAL.pink,COL
 
 /* ---------- đã chờ bạn bao lâu, bong bóng lời nói ---------- */
 // Chữ ngắn trên thẻ đồng hồ ("47 phút", "2g05"), câu đầy đủ cho rê chuột và trình đọc màn hình, mức màu theo thời gian chờ:
-// dưới WAIT_WARN_MS xanh (run), dưới WAIT_LONG_MS vàng (wait), lâu hơn đỏ (bad)
-const WAIT_WARN_MS=30*60e3,WAIT_LONG_MS=2*3600e3,WAIT_CLOCK_H=14;
+// dưới WAIT_WARN_MS xanh (run), dưới WAIT_LONG_MS vàng (wait), lâu hơn đỏ (bad). Hai mốc dùng chung với bảng "Cần bạn"
+// (WAIT_OK_MS, WAIT_LONG_MS khai ở 01-core.js) để cảnh và bảng cùng một màu cho cùng một khoảng chờ
+const WAIT_WARN_MS=WAIT_OK_MS,WAIT_CLOCK_H=14;
 function waitClockText(ms){const m=Math.floor(Math.max(0,ms)/60000);if(m<1)return 'mới';if(m<60)return m+' phút';
  const h=Math.floor(m/60);if(h<24)return h+'g'+(m%60?String(m%60).padStart(2,'0'):'');return Math.floor(h/24)+' ngày'}
 function waitClockLong(ms){const m=Math.floor(Math.max(0,ms)/60000);if(m<1)return 'vừa tới lượt bạn';
