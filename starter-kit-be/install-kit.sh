@@ -11,9 +11,10 @@
 #        dạng chú thích cho Đại ca bỏ dấu # khi cần. --update tự nhận ra nhà chung (có workflow/repos.conf).
 #
 # Chế độ --update ghi đè file core của kit (agent.js, agent.sh, watch.sh, monitor.js, run.sh, notify.sh, .env.example,
-# roles/*, hooks/*, stack/README.md, stack/examples/*, .claude/agents/*, skills/mr7-review/*, AGENTS.md),
-# gộp thêm rule mới vào .claude/settings.json (không xoá rule riêng của dự án), và GIỮ NGUYÊN toàn bộ
-# cấu hình/dữ liệu dự án (project.conf, agents.txt, OWNER-RULES.md, DECISIONS.md, stack/<unit>.*, F-*, .run/, logs/, .env).
+# roles/*, hooks/* (gồm hàng rào lệnh guard.cjs), stack/README.md, stack/examples/*, .claude/agents/*, skills/mr7-review/*,
+# AGENTS.md), gộp thêm rule mới và hook PreToolUse của kit vào .claude/settings.json (không xoá rule hay hook riêng của
+# dự án), và GIỮ NGUYÊN toàn bộ cấu hình/dữ liệu dự án (project.conf, agents.txt, OWNER-RULES.md, DECISIONS.md,
+# stack/<unit>.*, F-*, .run/, logs/, .env).
 
 set -u
 KIT=$(cd "$(dirname "$0")" && pwd)
@@ -164,7 +165,8 @@ copy_core_dir() {
   done
 }
 
-# merge_claude_settings: thêm các rule allow/deny mới của kit vào .claude/settings.json mà không xoá rule riêng.
+# merge_claude_settings: thêm các rule allow/deny mới và hook PreToolUse của kit vào .claude/settings.json mà không xoá
+# rule hay hook riêng của dự án.
 merge_claude_settings() {
   src="$KIT/.claude/settings.json"
   dst="$TARGET/.claude/settings.json"
@@ -203,6 +205,24 @@ merge_claude_settings() {
       added += dst.permissions.allow.length - kept.length;
       dst.permissions.allow = kept;
     }
+    // Hook PreToolUse của kit (hàng rào lệnh workflow/hooks/guard.cjs): thêm mục của kit khi chưa mục nào của dự án có
+    // cùng lệnh (team gộp tay vào mục khác cũng tính), giữ nguyên mọi hook khác của team. Khối hooks hỏng (không phải
+    // object, PreToolUse không phải mảng) thì để nguyên cho người gộp tay.
+    const commandsOf = entry => (entry && Array.isArray(entry.hooks) ? entry.hooks : []).map(h => h && h.command).filter(Boolean);
+    const kitPre = src.hooks && Array.isArray(src.hooks.PreToolUse) ? src.hooks.PreToolUse : [];
+    const hooksOk = dst.hooks === undefined || (dst.hooks !== null && typeof dst.hooks === "object" && !Array.isArray(dst.hooks));
+    if (hooksOk && (!dst.hooks || dst.hooks.PreToolUse === undefined || Array.isArray(dst.hooks.PreToolUse))) {
+      const have = new Set(((dst.hooks && dst.hooks.PreToolUse) || []).flatMap(commandsOf));
+      for (const entry of kitPre) {
+        const cmds = commandsOf(entry);
+        if (!cmds.length || cmds.some(c => have.has(c))) continue;
+        dst.hooks = dst.hooks || {};
+        dst.hooks.PreToolUse = dst.hooks.PreToolUse || [];
+        dst.hooks.PreToolUse.push(entry);
+        cmds.forEach(c => have.add(c));
+        added++;
+      }
+    }
     if (added > 0 && !dry) {
       fs.writeFileSync(process.argv[2], JSON.stringify(dst, null, 2) + "\n", "utf8");
     }
@@ -213,9 +233,9 @@ merge_claude_settings() {
   }
   if [ "${res:-0}" -gt 0 ]; then
     if [ "$DRY_RUN" = 1 ]; then
-      echo "[gộp +$res rule] .claude/settings.json"
+      echo "[gộp +$res rule/hook] .claude/settings.json"
     else
-      echo "đã gộp thêm $res rule mới vào .claude/settings.json"
+      echo "đã gộp thêm $res rule/hook mới vào .claude/settings.json"
     fi
   fi
 }
@@ -341,7 +361,7 @@ if [ -d "$TARGET/.claude" ]; then
     if [ -e "$TARGET/.claude/$d" ]; then echo "bỏ qua .claude/$d (đã có)"; else cp -R "$KIT/.claude/$d" "$TARGET/.claude/$d" && echo "đã chép .claude/$d"; fi
   done
   if [ -e "$TARGET/.claude/settings.json" ]; then
-    echo "bỏ qua .claude/settings.json (đã có): gộp tay allow và deny từ $KIT/.claude/settings.json (hoặc chạy --update)"
+    echo "bỏ qua .claude/settings.json (đã có): gộp tay allow, deny và khối hooks (hàng rào lệnh workflow/hooks/guard.cjs) từ $KIT/.claude/settings.json (hoặc chạy --update; team giữ settings.json thì gộp vào .claude/settings.local.json)"
   else
     cp "$KIT/.claude/settings.json" "$TARGET/.claude/settings.json" && echo "đã chép .claude/settings.json"
   fi

@@ -83,4 +83,4 @@ Gọi `<wt>` là đường dẫn **tuyệt đối** của worktree review (`<th�
 
 Quy đổi mức độ theo bảng ở DECISIONS.md mục 6: chỗ **phải sửa** (CRITICAL, và WARNING của Stage 5 Security hay Stage 9 Testing "logic mới không có test") thành lỗi `kind: review`; chỗ chỉ là **gợi ý** thì ghi, không chặn.
 
-**Không sửa code**, không `commit`, không `push`, không `--force`, không `--no-verify`. Không sửa `SPEC.md`, `workflow/stack/*` hay `.slot.*.env`. Không hỏi thẳng chủ dự án (hỏi qua câu hỏi gửi Master). Lời viết cho chủ dự án (nếu có) gọi là "Đại ca".
+**Không sửa code**, không `commit`, không `push`, không `--force`, không `--no-verify`. Không sửa `SPEC.md`, `workflow/stack/*` hay `.slot.*.env`. Không hỏi thẳng chủ dự án (hỏi qua câu hỏi gửi Master). **Không ghi `workflow/.run/*.now`** (dòng trạng thái của Master); chờ ai thì ghi trong file việc và `to:`. Lời viết cho chủ dự án (nếu có) gọi là "Đại ca".
