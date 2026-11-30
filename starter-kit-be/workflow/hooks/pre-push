@@ -24,6 +24,9 @@ fi
 # tên repo trong workflow/repos.conf), vì repo con không có workflow/project.conf. Để trống là chế độ một repo.
 _wf_home=''
 _wf_repo=''
+# Một repo có repo con (UNIT_REPO): hooks/install.sh điền đường dẫn project.conf của repo gốc vào dòng dưới
+# khi cài vào repo con, vì repo con không có workflow/ riêng.
+_wf_conf_path=''
 
 if [ -n "$_wf_home" ]; then
   _wf_src="$_wf_home/workflow/repos.conf ($_wf_repo)"
@@ -47,6 +50,15 @@ else
   [ -n "$_wf_root" ] || _wf_root=$(git rev-parse --show-toplevel 2>/dev/null)
   _wf_conf="$_wf_root/workflow/project.conf"
   _wf_src="workflow/project.conf"
+  if [ -n "$_wf_conf_path" ]; then
+    _wf_conf=$_wf_conf_path
+    _wf_src=$_wf_conf_path
+    # Repo con trỏ về project.conf của repo gốc mà không đọc được (repo gốc bị dời): chặn, không đoán
+    if [ ! -f "$_wf_conf" ]; then
+      echo "git push bị chặn: hook trỏ tới $_wf_conf nhưng không đọc được. Đại ca chạy lại: sh workflow/hooks/install.sh (trong repo gốc)." >&2
+      exit 1
+    fi
+  fi
   _wf_get() { [ -f "$_wf_conf" ] && sed -n "s/^$1=//p" "$_wf_conf" | tail -n 1 | tr -d '\r" '; }
   _wf_base=$(_wf_get BASE_BRANCH)
   _wf_delivery=$(_wf_get DELIVERY)

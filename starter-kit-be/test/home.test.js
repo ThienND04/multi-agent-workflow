@@ -930,3 +930,67 @@ test('chuyển từ một repo sang nhà chung khi coder đang làm dở: lượ
   const w = JSON.parse(run('sh', [path.join(wf, 'agent.sh'), 'run', 'coder-01', '--msg', 'x', '--repo', 'worker', '--json'], { cwd: home, env }).stdout);
   assert.equal(w.mode, 'new');
 });
+
+// ---------- Hồi quy sau review vòng 4 ----------
+
+test('một repo có repo con (UNIT_REPO): hook của repo con đọc DELIVERY=mr của repo gốc, chặn push thẳng lên nhánh chính', t => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'ag-proto-mr-'));
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const root = path.join(base, 'docs');
+  makeRepo(root);
+  assert.equal(run('sh', [path.join(KIT_DIR, 'install-kit.sh'), root]).status, 0);
+  const conf = path.join(root, 'workflow', 'project.conf');
+  fs.writeFileSync(conf, fs.readFileSync(conf, 'utf8').replace(/^BASE_BRANCH=.*$/m, 'BASE_BRANCH=develop').replace(/^DELIVERY=.*$/m, 'DELIVERY=mr'));
+  const sub = path.join(root, 'api');
+  makeRepo(sub);
+  fs.writeFileSync(path.join(root, 'workflow', 'stack', 'api.sh'), 'UNIT_REPO=api\nstack_test() { :; }\n');
+  assert.equal(run('sh', [path.join(root, 'workflow', 'hooks', 'install.sh')], { cwd: root }).status, 0);
+  const bare = path.join(base, 'api.git');
+  git(base, 'init', '-q', '--bare', bare);
+  git(sub, 'remote', 'add', 'origin', bare);
+  const ownerEnv = { ...process.env, OWNER_PUSH: '1' };
+  const toBase = run('git', ['-C', sub, 'push', 'origin', 'develop'], { env: ownerEnv });
+  assert.notEqual(toBase.status, 0, 'DELIVERY=mr của repo gốc chặn push thẳng lên develop của repo con');
+  assert.match(toBase.stderr, /DELIVERY=mr/);
+  assert.equal(run('git', ['-C', sub, 'push', 'origin', 'main'], { env: ownerEnv }).status, 0);
+});
+
+test('chuyển sang nhà chung: lượt chỉ có lời nhắn không làm mất phiên dở; phiên dở chỉ gắn vào đúng repo của việc nó đang làm', t => {
+  const { wf, home, env } = createHome(t);
+  const sid = '44444444-4444-4444-4444-444444444444';
+  const agentSh = path.join(wf, 'agent.sh');
+  fs.mkdirSync(path.join(wf, '.run', 'sessions'), { recursive: true });
+  // Phiên của bản cài một repo đang làm F-001 T-02 (repo worker)
+  fs.writeFileSync(path.join(wf, '.run', 'sessions', 'coder-01.json'), JSON.stringify({ id: 'coder-01', tool: 'claude', sessionId: sid, lastTask: 'F-001 T-02', history: [{ sessionId: sid, tool: 'claude' }] }));
+  const task = (id, repo, to) => [`F-001-a/tasks/${id}.md`, `---\nid: ${id}\ntitle: x\nstatus: in_progress\nto: ${to}\nassignee: coder-01\ntester: tester-01\nrepo: ${repo}\n---\n`];
+  writeFeature(wf, Object.fromEntries([task('T-01', 'api', 'none'), task('T-02', 'worker', 'none')]));
+  // Lượt chỉ có lời nhắn (Telegram): ô '*', phiên mới, không đụng phiên dở
+  const m = JSON.parse(run('sh', [agentSh, 'run', 'coder-01', '--msg', 'tien do?', '--json'], { cwd: home, env }).stdout);
+  assert.equal(m.mode, 'new');
+  assert.notEqual(m.sessionId, sid);
+  // Cả hai việc cùng chờ: lượt đầu là api (theo tên) => phiên mới; phiên dở để dành cho worker
+  writeFeature(wf, Object.fromEntries([task('T-01', 'api', 'coder-01'), task('T-02', 'worker', 'coder-01')]));
+  const a = JSON.parse(run('sh', [agentSh, 'run', 'coder-01', '--json'], { cwd: home, env }).stdout);
+  assert.equal(a.repo, 'api');
+  assert.notEqual(a.sessionId, sid, 'api không lấy phiên của worker');
+  writeFeature(wf, Object.fromEntries([task('T-01', 'api', 'none')]));
+  const w = JSON.parse(run('sh', [agentSh, 'run', 'coder-01', '--json'], { cwd: home, env }).stdout);
+  assert.equal(w.repo, 'worker');
+  assert.equal(w.mode, 'resumed');
+  assert.equal(w.sessionId, sid, 'worker dùng tiếp phiên dở');
+  const saved = JSON.parse(fs.readFileSync(path.join(wf, '.run', 'sessions', 'coder-01.json'), 'utf8'));
+  assert.equal(saved.byRepo.worker.sessionId, sid);
+  assert.equal(saved.legacySessionId, undefined, 'đã gắn xong thì hết phiên chờ gắn');
+});
+
+test('agent.js nhà chung: file chờ không ghi repo: không kéo việc của repo thật sang ô phiên *', t => {
+  const { wf, home, env, callLog } = createHome(t);
+  const agentSh = path.join(wf, 'agent.sh');
+  writeFeature(wf, { 'F-001-a/tasks/T-01.md': '---\nid: T-01\ntitle: x\nstatus: ready\nto: coder-01\nassignee: coder-01\ntester: tester-01\nrepo: api\n---\n' });
+  const a1 = JSON.parse(run('sh', [agentSh, 'run', 'coder-01', '--json'], { cwd: home, env }).stdout);
+  writeFeature(wf, { 'F-001-a/tasks/T-02.md': '---\nid: T-02\ntitle: y\nstatus: ready\nto: coder-01\nassignee: coder-01\ntester: tester-01\n---\n' });
+  const a2 = JSON.parse(run('sh', [agentSh, 'run', 'coder-01', '--json'], { cwd: home, env }).stdout);
+  assert.equal(a2.repo, 'api');
+  assert.equal(a2.sessionId, a1.sessionId);
+  assert.doesNotMatch(readCalls(callLog)[1].prompt, /T-02/, 'việc không ghi repo: để lượt sau');
+});

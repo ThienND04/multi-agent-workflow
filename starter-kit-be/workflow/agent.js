@@ -354,7 +354,9 @@ function narrowToOneRepo(files) {
     byRepo.get(r).push(rel);
   }
   const named = [...byRepo.keys()].filter(Boolean).sort();
-  if (named.length <= 1) return files;
+  // Chưa có repo nào xác định: làm cả lượt (ô phiên '*'). Có ít nhất một repo: chỉ file của repo đó, file không
+  // ghi repo: để lượt sau (ô '*'), không kéo việc của repo thật sang phiên '*'
+  if (!named.length) return files;
   return byRepo.get(named[0]);
 }
 
@@ -397,7 +399,17 @@ function saveSession(id, patch) {
     });
     // Nhớ session theo repo để lần sau quay lại đúng repo thì dùng lại đúng session đó.
     if (patch.repo) {
+      // Lượt nhà chung đầu tiên của bản cài một repo: giữ phiên đang làm dở (và việc của nó) để sau còn gắn đúng repo
+      if (!current.byRepo && current.sessionId && !current.legacySessionId) {
+        next.legacySessionId = current.sessionId;
+        next.legacyTask = current.lastTask || '';
+      }
       next.byRepo = { ...(current.byRepo || {}), [patch.repo]: { sessionId: next.sessionId, tool: next.tool || '', lastUsedAt: nowIsoLocal() } };
+      // Phiên cũ đã được gắn vào một repo: hết là phiên chờ gắn
+      if (next.legacySessionId && next.legacySessionId === next.sessionId) {
+        delete next.legacySessionId;
+        delete next.legacyTask;
+      }
     }
   }
   delete next.sessionTurnCount;
@@ -1007,12 +1019,36 @@ function preparePayload(opts) {
 function sessionForRepo(state, repo) {
   if (!repo || !state) return state;
   if (state.forceNew) return state;
-  // Vừa chuyển từ một repo sang nhà chung (chưa có byRepo nào, nhưng có phiên đang làm dở): lượt đầu dùng tiếp
-  // phiên đó và từ đó gắn nó với repo của lượt này, thay vì bỏ ngữ cảnh đang làm
-  const noRepoYet = !state.byRepo || !Object.keys(state.byRepo).length;
-  if (noRepoYet && state.sessionId && repo !== '*') return state;
   const entry = state.byRepo && state.byRepo[repo];
-  return { ...state, sessionId: entry && entry.sessionId ? entry.sessionId : null };
+  if (entry && entry.sessionId) return { ...state, sessionId: entry.sessionId };
+  // Vừa chuyển từ một repo sang nhà chung: phiên đang làm dở (legacySessionId) chỉ dùng tiếp cho đúng repo của việc
+  // nó đang làm (lastTask); không rõ repo thì cho repo đầu tiên cần đến. Ô '*' không bao giờ lấy phiên này.
+  const legacy = legacySessionOf(state);
+  if (legacy && repo !== '*') {
+    const legacyRepo = repoOfLastTask(state.legacySessionId ? state.legacyTask : state.lastTask);
+    if (!legacyRepo || legacyRepo === repo) return { ...state, sessionId: legacy };
+  }
+  return { ...state, sessionId: null };
+}
+
+// Phiên của bản cài một repo còn chờ gắn vào repo: chưa từng có byRepo thì là sessionId chung; sau lượt nhà chung
+// đầu tiên thì nằm ở legacySessionId (saveSession giữ lại)
+function legacySessionOf(state) {
+  if (state.legacySessionId) return state.legacySessionId;
+  return state.byRepo ? null : (state.sessionId || null);
+}
+
+// repoOfLastTask("F-001 T-02, …"): repo của việc đầu tiên trong nhãn lastTask, '' nếu không tìm được
+function repoOfLastTask(lastTask) {
+  const m = String(lastTask || '').match(/(F-\d+)\s+(T-[\w-]+)/);
+  if (!m) return '';
+  let dirs = [];
+  try { dirs = fs.readdirSync(WORKFLOW_DIR).filter(n => n === m[1] || n.startsWith(`${m[1]}-`)); } catch { return ''; }
+  for (const d of dirs) {
+    const rel = path.join(d, 'tasks', `${m[2]}.md`);
+    if (fs.existsSync(path.join(WORKFLOW_DIR, rel))) return repoOfFile(rel);
+  }
+  return '';
 }
 
 function printSummary(res, asJson) {
@@ -1145,6 +1181,8 @@ function cmdNew(argv) {
     ...prev,
     sessionId: null,
     byRepo: {},
+    legacySessionId: null,
+    legacyTask: '',
     forceNew: true,
     resetAt: nowIsoLocal(),
   });

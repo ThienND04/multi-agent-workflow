@@ -60,6 +60,7 @@ merge_hint() {
 # (nhà chung bị dời hay đổi tên thì hook cũ trỏ chỗ cũ: coi như chưa cài để --check báo và lần cài sau ghi lại)
 current() {
   installed "$1" || return 1
+  if [ -n "$sub_conf" ]; then grep -qxF "_wf_conf_path='$sub_conf'" "$1"; return; fi
   [ -z "$2" ] && return 0
   grep -qxF "_wf_home='$2'" "$1" && grep -qxF "_wf_repo='$3'" "$1"
 }
@@ -83,12 +84,15 @@ exclude_local() {
   grep -qxF "/$_el_rel" "$_el_ex" 2>/dev/null || printf '\n# workflow multi-agent: hook chặn push chỉ dùng trên máy này\n/%s\n' "$_el_rel" >> "$_el_ex"
 }
 
-# write_hook <đích> <nhà chung> <tên repo>: chép hook, điền đường dẫn nhà chung và tên repo nếu có
+# write_hook <đích> <nhà chung> <tên repo>: chép hook, điền đường dẫn nhà chung và tên repo nếu có; khi cài vào
+# repo con ở chế độ một repo (biến sub_conf), điền đường dẫn project.conf của repo gốc
+sub_conf=""
 write_hook() {
   mkdir -p "$(dirname "$1")"
-  awk -v home="$2" -v repo="$3" '
+  awk -v home="$2" -v repo="$3" -v conf="$sub_conf" '
     $0 == "_wf_home='\'''\''" && home != "" { print "_wf_home='\''" home "'\''"; next }
     $0 == "_wf_repo='\'''\''" && repo != "" { print "_wf_repo='\''" repo "'\''"; next }
+    $0 == "_wf_conf_path='\'''\''" && conf != "" { print "_wf_conf_path='\''" conf "'\''"; next }
     { print }' "$src" > "$1.tmp" && mv -f "$1.tmp" "$1" && chmod +x "$1"
 }
 
@@ -194,7 +198,11 @@ for unit_file in "$wf_dir"/stack/*.sh; do
   [ -d "$root/$sub" ] || continue
   case " ${seen_subs:-} " in *" $sub "*) continue ;; esac
   seen_subs="${seen_subs:-} $sub"
+  case "$wf_dir" in *\'*) echo "Đường dẫn có dấu nháy đơn, không cài được hook vào $root/$sub"; rc=1; continue ;; esac
+  # Hook của repo con đọc BASE_BRANCH, DELIVERY của repo gốc (lớp chặn nhánh chính khi DELIVERY=mr)
+  sub_conf="$wf_dir/project.conf"
   install_repo "$root/$sub" "" "" || rc=1
+  sub_conf=""
 done
 [ "$rc" = 0 ] || exit 1
 [ "$mode" = install ] || exit 0
