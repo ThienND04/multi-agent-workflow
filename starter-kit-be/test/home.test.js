@@ -39,7 +39,8 @@ const prompt = args[args.length - 1];
 fs.appendFileSync(process.env.MOCK_CALL_LOG, JSON.stringify({ args, sessionId, resumed: Boolean(resumeId), prompt }) + '\\n');
 setTimeout(() => {
   console.log(JSON.stringify({ type: 'system', subtype: 'init', session_id: sessionId }));
-  console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'claude ok ' + sessionId, session_id: sessionId }));
+  const extra = process.env.MOCK_LONG ? '\\n' + 'dong dai\\n'.repeat(900) : '';
+  console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'claude ok ' + sessionId + extra, session_id: sessionId }));
 }, Number(process.env.MOCK_SLEEP_MS || 0));
 `;
 
@@ -53,12 +54,19 @@ function makeRepo(dir, { husky = false } = {}) {
   git(dir, 'commit', '-q', '-m', 'init');
   git(dir, 'branch', 'develop');
   if (husky) {
-    // Giống husky v9: core.hooksPath = .husky/_ và có file .husky/_/h
-    fs.mkdirSync(path.join(dir, '.husky', '_'), { recursive: true });
-    fs.writeFileSync(path.join(dir, '.husky', '_', 'h'), '#!/usr/bin/env sh\n');
-    fs.writeFileSync(path.join(dir, '.husky', '_', '.gitignore'), '*\n');
+    // Giống husky v9: core.hooksPath = .husky/_ (bị .gitignore, mỗi checkout tự sinh khi cài gói); .husky/_/pre-push
+    // gọi h, h chạy .husky/pre-push của chính checkout đó nếu có
+    huskyStubs(dir);
     git(dir, 'config', 'core.hooksPath', '.husky/_');
   }
+}
+
+function huskyStubs(dir) {
+  const d = path.join(dir, '.husky', '_');
+  fs.mkdirSync(d, { recursive: true });
+  fs.writeFileSync(path.join(d, 'h'), '#!/usr/bin/env sh\nn=$(basename "$0")\ns=$(dirname "$(dirname "$0")")/$n\n[ -f "$s" ] || exit 0\nsh -e "$s" "$@"\n', { mode: 0o755 });
+  fs.writeFileSync(path.join(d, 'pre-push'), '#!/usr/bin/env sh\n. "$(dirname "$0")/h"\n', { mode: 0o755 });
+  fs.writeFileSync(path.join(d, '.gitignore'), '*\n');
 }
 
 // createHome: thư mục cha (không phải git) chứa repo api (thường), worker (husky) và personal (không bật).
@@ -424,6 +432,11 @@ function startFakeTelegram() {
         return undefined;
       }
       if (method === 'sendMessage') {
+        if (state.failSends > 0) {
+          state.failSends--;
+          res.statusCode = 502;
+          return res.end(JSON.stringify({ ok: false, error_code: 502, description: 'Bad Gateway' }));
+        }
         const msg = { message_id: state.nextMsgId++, text: params.text, reply_markup: params.reply_markup };
         state.sent.push(msg);
         return reply(msg);
@@ -452,11 +465,11 @@ test('telegram.js: chỉ nhận chat của Đại ca, @tag gửi vào phiên age
   const { wf, home, callLog, env } = createHome(t);
   const tg = await startFakeTelegram();
   const OWNER = 4242;
-  fs.writeFileSync(path.join(wf, '.env'), `TELEGRAM_BOT_TOKEN=123:abc\nTELEGRAM_CHAT_ID=${OWNER}\nTELEGRAM_RUN_TIMEOUT=2\n`);
+  fs.writeFileSync(path.join(wf, '.env'), `TELEGRAM_BOT_TOKEN=123:abc\nTELEGRAM_CHAT_ID=${OWNER}\nTELEGRAM_RUN_TIMEOUT=2\nTELEGRAM_CHAT=1\n`);
   // Tin tồn đọng trước khi bật bot: phải bị bỏ qua
   pushText(tg.state, OWNER, '@coder-01 tin cu');
   const bot = cp.spawn(process.execPath, [path.join(wf, 'telegram.js')], {
-    cwd: home, env: { ...env, TELEGRAM_API_BASE: `http://127.0.0.1:${tg.port}` }, stdio: ['ignore', 'pipe', 'pipe'],
+    cwd: home, env: { ...env, TELEGRAM_API_BASE: `http://127.0.0.1:${tg.port}`, TELEGRAM_LOCK_DIR: path.join(wf, ".run", "locks") }, stdio: ['ignore', 'pipe', 'pipe'],
   });
   let botLog = '';
   bot.stdout.on('data', d => { botLog += d; });
@@ -603,7 +616,8 @@ test('update-kit nhà chung: làm mới hook ở từng repo đã cài dù có r
   assert.equal(run('sh', [path.join(home, 'workflow', 'hooks', 'install.sh')], { cwd: home }).status, 0);
   fs.unlinkSync(path.join(home, 'worker', '.husky', 'pre-push'));
   const apiHook = path.join(home, 'api', '.git', 'hooks', 'pre-push');
-  fs.appendFileSync(apiHook, '# BAN-CU\n');
+  // Bản cũ của kit: khác nội dung bên trong (không phải gộp thêm phần của team ở cuối)
+  fs.writeFileSync(apiHook, fs.readFileSync(apiHook, 'utf8').replace('# Hook git do workflow', '# BAN-CU Hook git do workflow'));
   const up = run('sh', [path.join(KIT_DIR, 'update-kit.sh'), home]);
   assert.equal(up.status, 0, up.stderr);
   assert.doesNotMatch(fs.readFileSync(apiHook, 'utf8'), /BAN-CU/, 'hook của api được làm mới');
@@ -620,14 +634,14 @@ test('telegram.js: nhóm không có TELEGRAM_USER_ID thì bỏ qua; có thì ch�
     fs.writeFileSync(path.join(wf, '.env'), envText);
     fs.rmSync(path.join(wf, '.run', 'telegram.json'), { force: true });
     const bot = cp.spawn(process.execPath, [path.join(wf, 'telegram.js')], {
-      cwd: home, env: { ...env, MOCK_SLEEP_MS: '1200', TELEGRAM_API_BASE: `http://127.0.0.1:${tg.port}` }, stdio: 'ignore',
+      cwd: home, env: { ...env, MOCK_SLEEP_MS: '1200', TELEGRAM_API_BASE: `http://127.0.0.1:${tg.port}`, TELEGRAM_LOCK_DIR: path.join(wf, ".run", "locks") }, stdio: 'ignore',
     });
     t.after(() => bot.kill('SIGTERM'));
     return bot;
   };
   t.after(() => { for (const w of tg.state.waiters) clearTimeout(w); tg.server.close(); });
 
-  const bot1 = start(`TELEGRAM_BOT_TOKEN=1:a\nTELEGRAM_CHAT_ID=${GROUP}\n`);
+  const bot1 = start(`TELEGRAM_BOT_TOKEN=1:a\nTELEGRAM_CHAT_ID=${GROUP}\nTELEGRAM_CHAT=1\n`);
   await waitFor(() => tg.state.calls.some(c => c.method === 'getUpdates' && c.params.offset !== -1));
   pushText(tg.state, GROUP, '@coder-01 xoa het', {}, 'supergroup', 999);
   pushText(tg.state, GROUP, '/agents', {}, 'supergroup', 999);
@@ -638,7 +652,7 @@ test('telegram.js: nhóm không có TELEGRAM_USER_ID thì bỏ qua; có thì ch�
   await new Promise(r => setTimeout(r, 300));
 
   tg.state.calls.length = 0;
-  start(`TELEGRAM_BOT_TOKEN=1:a\nTELEGRAM_CHAT_ID=${GROUP}\nTELEGRAM_USER_ID=${OWNER_USER}\n`);
+  start(`TELEGRAM_BOT_TOKEN=1:a\nTELEGRAM_CHAT_ID=${GROUP}\nTELEGRAM_USER_ID=${OWNER_USER}\nTELEGRAM_CHAT=1\n`);
   await waitFor(() => tg.state.calls.some(c => c.method === 'getUpdates' && c.params.offset !== -1));
   pushText(tg.state, GROUP, '@coder-01 nguoi la', {}, 'supergroup', 999);
   pushText(tg.state, GROUP, '@coder-01 lam di', {}, 'supergroup', OWNER_USER);
@@ -649,4 +663,130 @@ test('telegram.js: nhóm không có TELEGRAM_USER_ID thì bỏ qua; có thì ch�
   const calls = readCalls(callLog);
   assert.equal(calls.length, 1, 'chỉ tin của TELEGRAM_USER_ID chạy agent');
   assert.match(calls[0].prompt, /lam di/);
+});
+
+// ---------- Hồi quy sau review vòng 2 ----------
+
+test('telegram.js: chỉ bật khi TELEGRAM_CHAT=1 trong workflow/.env; không đọc .env ở gốc (token bot của sản phẩm)', t => {
+  const { wf, home, env } = createHome(t);
+  const tg = path.join(wf, 'telegram.js');
+  const runBot = () => run(process.execPath, [tg], { cwd: home, env: { ...env, TELEGRAM_API_BASE: 'http://127.0.0.1:9' }, timeout: 5000 });
+  fs.writeFileSync(path.join(home, '.env'), 'TELEGRAM_BOT_TOKEN=9:prod\nTELEGRAM_CHAT_ID=1\nTELEGRAM_CHAT=1\n');
+  assert.equal(runBot().status, 3, '.env ở gốc không được dùng');
+  fs.writeFileSync(path.join(wf, '.env'), 'TELEGRAM_BOT_TOKEN=9:a\nTELEGRAM_CHAT_ID=1\n');
+  assert.equal(runBot().status, 3, 'cấu hình cũ chỉ để thông báo: không tự bật chiều nhận');
+  // watch.sh cũng không bật bot khi thiếu TELEGRAM_CHAT=1
+  const w = run('sh', [path.join(wf, 'watch.sh'), '--once'], { cwd: home, env });
+  assert.equal(w.status, 0);
+  assert.equal(fs.existsSync(path.join(wf, '.run', 'telegram.pid')), false);
+});
+
+test('telegram.js: hai dự án cùng một bot thì bot sau chờ, không đọc tin; gửi "đang chạy" lỗi không làm agent kẹt; reply vào mẩu đầu của câu dài về đúng agent', async t => {
+  const { wf, home, env, callLog } = createHome(t);
+  const tg = await startFakeTelegram();
+  const OWNER = 31;
+  const lockDir = path.join(wf, '.run', 'locks');
+  const botEnv = extra => ({ ...env, TELEGRAM_API_BASE: `http://127.0.0.1:${tg.port}`, TELEGRAM_LOCK_DIR: lockDir, ...extra });
+  fs.writeFileSync(path.join(wf, '.env'), `TELEGRAM_BOT_TOKEN=77:x\nTELEGRAM_CHAT_ID=${OWNER}\nTELEGRAM_CHAT=1\n`);
+  const first = cp.spawn(process.execPath, [path.join(wf, 'telegram.js')], { cwd: home, env: botEnv({ MOCK_LONG: '1' }), stdio: 'ignore' });
+  t.after(() => { first.kill('SIGTERM'); for (const w of tg.state.waiters) clearTimeout(w); tg.server.close(); });
+  await waitFor(() => tg.state.calls.some(c => c.method === 'getUpdates' && c.params.offset !== -1));
+
+  // Bot thứ hai cùng token (dự án khác): chờ khoá, không gọi Telegram
+  const second = cp.spawn(process.execPath, [path.join(wf, 'telegram.js')], { cwd: home, env: botEnv({}), stdio: ['ignore', 'pipe', 'pipe'] });
+  let out2 = '';
+  second.stdout.on('data', d => { out2 += d; });
+  t.after(() => second.kill('SIGTERM'));
+  await waitFor(() => /đang được .* dùng/.test(out2));
+  assert.equal(fs.readdirSync(lockDir).length, 1);
+
+  tg.state.failSends = 1; // "⏳ đang chạy" gửi lỗi 502
+  pushText(tg.state, OWNER, '@coder-01 lam A');
+  const res = await waitFor(() => tg.state.sent.find(s => /^✅ coder-01/.test(s.text)));
+  assert.equal(fs.readFileSync(path.join(wf, '.run', 'telegram.busy'), 'utf8'), '', 'không kẹt dấu bận');
+  const parts = tg.state.sent.filter(s => s.message_id >= res.message_id);
+  assert.ok(parts.length >= 2, 'câu trả lời dài được tách');
+  // chọn agent khác, rồi reply vào mẩu ĐẦU của câu trả lời: phải về coder-01
+  pushText(tg.state, OWNER, '/to tester-02');
+  await waitFor(() => tg.state.sent.find(s => /Đang nói với tester-02/.test(s.text)));
+  pushText(tg.state, OWNER, 'tiep', { reply_to_message: { message_id: res.message_id } });
+  await waitFor(() => readCalls(callLog).length === 2);
+  assert.match(readCalls(callLog)[1].prompt, /ID: coder-01|ID của bạn: coder-01/);
+  second.kill('SIGTERM');
+});
+
+test('agent.js wake nhà chung: báo đúng session của repo mới, không lấy session cũ của repo khác', t => {
+  const { wf, home, env, base } = createHome(t);
+  const oc = path.join(base, 'bin', 'opencode');
+  fs.writeFileSync(oc, `#!/usr/bin/env node
+const a = process.argv.slice(2); const i = a.indexOf('--session');
+const s = i >= 0 ? a[i + 1] : 'ses_' + Math.random().toString(16).slice(2, 10);
+setTimeout(() => {
+console.log(JSON.stringify({ type: 'text', sessionID: s, part: { text: 'ok' } }));
+console.log(JSON.stringify({ type: 'step_finish', sessionID: s, part: { cost: 0 } }));
+}, 300);
+`, { mode: 0o755 });
+  const agentsFile = path.join(wf, 'agents.txt');
+  fs.writeFileSync(agentsFile, fs.readFileSync(agentsFile, 'utf8').replace(/^coder-01\s.*$/m, 'coder-01 coder auto opencode --model x'));
+  const agentSh = path.join(wf, 'agent.sh');
+  const a = JSON.parse(run('sh', [agentSh, 'run', 'coder-01', '--msg', 'x', '--repo', 'api', '--json'], { cwd: home, env }).stdout);
+  const w = run('sh', [agentSh, 'wake', 'coder-01', '--msg', 'y', '--repo', 'worker', '--json'], { cwd: home, env });
+  assert.equal(w.status, 0, w.stderr);
+  const info = JSON.parse(w.stdout);
+  assert.notEqual(info.sessionId, a.sessionId, 'không báo session của api');
+  run('sh', [agentSh, 'wait', 'coder-01', '--timeout', '1'], { cwd: home, env });
+  const saved = JSON.parse(fs.readFileSync(path.join(wf, '.run', 'sessions', 'coder-01.json'), 'utf8'));
+  if (info.sessionId) assert.equal(info.sessionId, saved.byRepo.worker.sessionId);
+});
+
+test('watch.sh --lint: hiểu chú thích cuối dòng trong file unit; báo dòng repos.conf thiếu cột', t => {
+  const { home, wf } = createHome(t);
+  fs.writeFileSync(path.join(wf, 'stack', 'api.sh'), 'UNIT_REPO=api      # repo con\nPORT_OFFSET=0   # cổng chính\nstack_test() { :; }\n');
+  fs.writeFileSync(path.join(wf, 'stack', 'worker.sh'), 'UNIT_REPO="worker"  # repo husky\nPORT_OFFSET=1\nstack_test() { :; }\n');
+  writeFeature(wf, { 'F-001-a/SPEC.md': '---\nid: F-001\ntitle: A\nlane: full\nstatus: in_dev\nto: none\nmaster: master-01\nrepos: [api, worker]\n---\n' });
+  assert.equal(run('sh', [path.join(wf, 'hooks', 'install.sh')], { cwd: home }).status, 0);
+  const clean = run('sh', [path.join(wf, 'watch.sh'), '--lint'], { cwd: home });
+  assert.equal(clean.status, 0, clean.stdout);
+  const conf = path.join(wf, 'repos.conf');
+  fs.appendFileSync(conf, 'personal develop\n');
+  const bad = run('sh', [path.join(wf, 'watch.sh'), '--lint'], { cwd: home });
+  assert.match(bad.stdout, /dòng của personal phải đủ 4 cột/);
+});
+
+test('husky trong worktree: run.sh chép hook chặn push vào worktree, push từ worktree bị chặn; dòng repos.conf thiếu cột thì hook chặn', t => {
+  const { home, wf, env, base } = createHome(t);
+  writeUnit(wf, 'worker', 'worker');
+  assert.equal(run('sh', [path.join(wf, 'hooks', 'install.sh')], { cwd: home }).status, 0);
+  const worker = path.join(home, 'worker');
+  const bare = path.join(base, 'worker.git');
+  git(base, 'init', '-q', '--bare', bare);
+  git(worker, 'remote', 'add', 'origin', bare);
+  const wt = addWorktree(home, 'worker', 'F-002-T-01', 'feature/h-t01');
+  huskyStubs(wt); // husky tự sinh .husky/_ trong worktree khi cài gói
+  const before = run('git', ['-C', wt, 'push', 'origin', 'feature/h-t01'], { env });
+  assert.equal(before.status, 0, 'chưa chạy run.sh: worktree chưa có hook (lỗ đã biết, ghi ở README)');
+  const r = run('sh', [path.join(wf, 'run.sh'), 'test', wt, 'worker'], { cwd: home });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stderr, /hook_chặn_push=đã chép/);
+  git(wt, 'commit', '-q', '--allow-empty', '-m', 'x');
+  const after = run('git', ['-C', wt, 'push', 'origin', 'feature/h-t01'], { env });
+  assert.notEqual(after.status, 0, 'sau run.sh: push từ worktree bị chặn');
+  assert.match(after.stderr, /chỉ Đại ca được push/);
+  assert.equal(git(wt, 'status', '--porcelain'), '', 'hook chép vào worktree không lọt vào git');
+
+  const conf = path.join(wf, 'repos.conf');
+  fs.writeFileSync(conf, fs.readFileSync(conf, 'utf8').replace(/^worker\s.*$/m, 'worker develop'));
+  const owner = run('git', ['-C', worker, 'push', 'origin', 'main'], { env: { ...env, OWNER_PUSH: '1' } });
+  assert.notEqual(owner.status, 0, 'dòng thiếu cột: chặn, không đoán');
+  assert.match(owner.stderr, /không đọc được dòng của repo này/);
+});
+
+test('install-kit --home: --repo sai thì dừng trước khi chép gì', t => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'ag-home-bad-'));
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  makeRepo(path.join(base, 'api'));
+  const r = run('sh', [path.join(KIT_DIR, 'install-kit.sh'), base, '--home', '--repo', 'apii']);
+  assert.notEqual(r.status, 0);
+  assert.equal(fs.existsSync(path.join(base, 'workflow')), false, 'không để lại nhà chung cài dở');
+  assert.equal(run('sh', [path.join(KIT_DIR, 'install-kit.sh'), base, '--home', '--repo', 'api']).status, 0);
 });

@@ -31,13 +31,15 @@ if [ -n "$_wf_home" ]; then
     _wf_row=$(awk -v n="$_wf_repo" '$0 !~ /^[[:space:]]*(#|$)/ && $1 == n { print $2, $3; exit }' "$_wf_home/workflow/repos.conf" | tr -d '\r')
   # Không đọc được cấu hình (nhà chung bị dời, đổi tên, hay repo bị gỡ khỏi repos.conf): chặn hẳn thay vì lặng lẽ
   # bỏ lớp chặn nhánh chính khi DELIVERY=mr.
-  if [ -z "$_wf_row" ]; then
-    echo "git push bị chặn: hook trỏ tới $_wf_src nhưng không đọc được dòng của repo này." >&2
-    echo "- Nhà chung bị dời hay repo bị gỡ khỏi repos.conf? Đại ca chạy lại: sh workflow/hooks/install.sh (trong thư mục nhà chung)." >&2
-    exit 1
-  fi
   _wf_base=${_wf_row%% *}
   _wf_delivery=${_wf_row#* }
+  # Dòng thiếu cột (chỉ có tên, hay thiếu cách giao) cũng là không đọc được: chặn, không đoán
+  case "$_wf_delivery" in merge|mr) ;; *) _wf_base="" ;; esac
+  if [ -z "$_wf_row" ] || [ -z "$_wf_base" ]; then
+    echo "git push bị chặn: hook trỏ tới $_wf_src nhưng không đọc được dòng của repo này (cần: tên nhánh-chính merge|mr tiền-tố)." >&2
+    echo "- Nhà chung bị dời, repo bị gỡ khỏi repos.conf, hay dòng thiếu cột? Sửa repos.conf, rồi Đại ca chạy lại: sh workflow/hooks/install.sh (trong thư mục nhà chung)." >&2
+    exit 1
+  fi
 else
   # Thư mục gốc dự án: dòng đầu của "git worktree list" (đúng cả khi push từ một worktree)
   _wf_root=$(git worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')

@@ -39,6 +39,23 @@ hook_target() {
 
 installed() { [ -f "$1" ] && grep -qF "$mark" "$1"; }
 
+# pure <hook>: file chỉ là hook của kit. Hook đã gộp tay với hook của team có dòng kết của phần kit
+# ("rm -f $_wf_tmp") mà phía sau còn nội dung của team: không bao giờ ghi đè cả file, kẻo xoá mất phần của team.
+# Bản kit rất cũ không có dòng kết đó vẫn tính là của kit, để update-kit làm mới được.
+kit_end='rm -f "$_wf_tmp" 2>/dev/null'
+pure() {
+  grep -qxF "$kit_end" "$1" || return 0
+  [ "$(awk 'NF { l = $0 } END { print l }' "$1")" = "$kit_end" ]
+}
+
+# merge_hint <nhà chung> <tên repo>: hai dòng Đại ca điền vào hook đã gộp tay (nhà chung)
+merge_hint() {
+  [ -n "$1" ] || return 0
+  echo "Nhà chung: trong phần của kit ở hook đó, sửa hai dòng thành:"
+  echo "  _wf_home='$1'"
+  echo "  _wf_repo='$2'"
+}
+
 # current <hook> <nhà chung> <tên repo>: hook của kit đã trỏ đúng nhà chung và tên repo hiện tại chưa
 # (nhà chung bị dời hay đổi tên thì hook cũ trỏ chỗ cũ: coi như chưa cài để --check báo và lần cài sau ghi lại)
 current() {
@@ -72,11 +89,21 @@ install_repo() {
   _ir_husky=${_ir_t##* }
   if [ "$mode" = check ]; then
     if current "$_ir_dst" "$2" "$3"; then echo "Hook chặn push: đã cài ($_ir_dst)."; return 0; fi
-    if installed "$_ir_dst"; then
+    if installed "$_ir_dst" && ! pure "$_ir_dst"; then
+      echo "Hook chặn push ở $1 (gộp tay với hook của team) chưa trỏ đúng nhà chung."
+      merge_hint "$2" "$3"
+    elif installed "$_ir_dst"; then
       echo "Hook chặn push ở $1 trỏ nhà chung cũ. Chủ dự án chạy lại: sh workflow/hooks/install.sh"
     else
       echo "Hook chặn push: CHƯA cài ở $1. Chủ dự án chạy: sh workflow/hooks/install.sh"
     fi
+    return 1
+  fi
+  # Hook đã gộp tay: không ghi đè; đúng chỗ thì thôi, sai thì chỉ đúng hai dòng cần sửa
+  if installed "$_ir_dst" && ! pure "$_ir_dst"; then
+    current "$_ir_dst" "$2" "$3" && return 0
+    echo "$1: hook pre-push ($_ir_dst) đã gộp tay với hook của team, không ghi đè."
+    merge_hint "$2" "$3"
     return 1
   fi
   if [ "$mode" = refresh ]; then
@@ -87,6 +114,7 @@ install_repo() {
   if [ -f "$_ir_dst" ] && ! installed "$_ir_dst"; then
     echo "$1: đã có hook pre-push riêng ($_ir_dst), không ghi đè."
     echo "Gộp tay: chép nội dung của $src (bỏ dòng đầu #!) vào ngay sau dòng #! của hook đó. Phần của team phía sau vẫn chạy như cũ."
+    merge_hint "$2" "$3"
     [ "$_ir_husky" = 1 ] && echo "Lưu ý: $_ir_dst của husky thường được commit cho cả team. Đừng commit phần chặn push."
     return 1
   fi

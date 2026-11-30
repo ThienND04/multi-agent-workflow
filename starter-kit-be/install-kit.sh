@@ -71,6 +71,11 @@ TARGET=$(cd "$TARGET" && pwd)
 [ "$HOME_INSTALL" = 0 ] || [ "$UPDATE" = 0 ] || fail "--home chỉ dùng khi cài mới; --update tự nhận ra nhà chung"
 [ "$HOME_INSTALL" = 0 ] || [ "$LOCAL" = 0 ] || fail "--home không đi cùng --local (nhà chung vốn nằm ngoài các repo)"
 [ -z "$HOME_REPOS" ] || [ "$HOME_INSTALL" = 1 ] || fail "--repo chỉ dùng cùng --home"
+# Kiểm --repo trước khi chép gì, để gõ sai tên không để lại một nhà chung cài dở (không cài lại được)
+for want in $HOME_REPOS; do
+  top=$(git -C "$TARGET/$want" rev-parse --show-toplevel 2>/dev/null) && top=$(cd "$top" && pwd) &&
+    [ "$top" = "$(cd "$TARGET/$want" && pwd)" ] || fail "--repo $want: $TARGET/$want không phải thư mục gốc của một repo git"
+done
 
 # Nhà chung: cài mới bằng --home, hoặc cập nhật một nơi đã có workflow/repos.conf. Không cần là repo git.
 IS_HOME=$HOME_INSTALL
@@ -413,7 +418,7 @@ if [ "$IS_HOME" = 1 ]; then
   echo "  1. Sửa workflow/repos.conf: bật repo cần dùng, kiểm nhánh chính và cách giao (merge | mr) của từng repo."
   echo "  2. Đại ca chạy: sh workflow/hooks/install.sh (cài hook chặn push vào từng repo đã bật)."
   echo "  3. Mở claude TRONG $TARGET, nói với Master: \"Bạn là master-01. Làm phần lần đầu theo workflow/roles/master-first-run.md\"."
-  echo "  4. Chat qua Telegram (tuỳ chọn): cp workflow/.env.example workflow/.env, điền token và chat ID, chạy sh workflow/watch.sh."
+  echo "  4. Chat qua Telegram (tuỳ chọn): cp workflow/.env.example workflow/.env, điền token, chat ID, giữ TELEGRAM_CHAT=1, chạy sh workflow/watch.sh."
   exit 0
 fi
 

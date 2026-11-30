@@ -34,7 +34,15 @@ Nhiều repo cùng stack: viết file unit đầu tiên cho kỹ, các repo sau 
 - Báo cáo (`master-delivery.md`) thêm bảng: `repo | nhánh tích hợp | số commit | lệnh push | thứ tự gộp`. Lệnh push đưa Đại ca: `OWNER_PUSH=1 git -C <nhà>/<repo> push -u origin <nhánh>`, đúng thứ tự gộp.
 - Giao hàng theo `DELIVERY` **của từng repo**:
   - `mr`: không gộp gì; Đại ca push nhánh tích hợp của từng repo và mở MR theo thứ tự.
-  - `merge`: đưa nhánh tích hợp vào nhánh làm việc **mà không đụng chỗ làm việc của Đại ca**. Nhánh làm việc không được checkout ở repo gốc: `git -C <nhà>/<repo> fetch . <nhánh tích hợp>:<nhánh làm việc>` (chỉ tiến thẳng; từ chối thì rebase như cũ). Đang được checkout ở repo gốc: chỉ khi `git -C <nhà>/<repo> status --porcelain` rỗng mới `git -C <nhà>/<repo> merge --ff-only <nhánh tích hợp>`; còn thay đổi dở thì dừng, báo Đại ca.
+  - `merge`: đưa nhánh tích hợp vào nhánh làm việc **mà không đụng chỗ làm việc của Đại ca**. Nhánh làm việc không được checkout ở repo gốc: `git -C <nhà>/<repo> fetch . <nhánh tích hợp>:<nhánh làm việc>` (chỉ tiến thẳng). Đang được checkout ở repo gốc: chỉ khi `git -C <nhà>/<repo> status --porcelain` rỗng mới `git -C <nhà>/<repo> merge --ff-only <nhánh tích hợp>`; còn thay đổi dở thì dừng, báo Đại ca.
+  - **Không tiến thẳng được** (Đại ca đã commit thêm lên nhánh làm việc trong lúc chờ): rebase **trong worktree tích hợp**, không ở repo gốc: `git -C <worktree tích hợp> rebase <nhánh làm việc>`, chạy lại `sh workflow/run.sh test <worktree tích hợp> <unit>` cho mọi unit của repo, rồi làm lại bước trên. Xung đột hay test đỏ: `git -C <worktree tích hợp> rebase --abort`, báo Đại ca, không tự sửa.
+
+### Chế độ tuần tự (`mode: sequential`) ở nhà chung
+
+`master-sequential.md` bảo gỡ `<worktree tích hợp>` sau mỗi việc để Đại ca `git switch` ở thư mục gốc; ở nhà chung Đại ca không `switch` ở repo gốc nên **giữ** `<nhà>/.worktrees/<F-NNN>-integration-<repo>` suốt tính năng:
+- việc sau của cùng repo: `merge --squash` thẳng trong worktree đó (không `worktree add` lại);
+- Đại ca thử việc trên chính worktree đó; "Chưa đạt": `git -C <worktree tích hợp> reset --hard <SHA trước khi gộp việc đó>` (không lùi quá các việc đã `done`);
+- gỡ worktree tích hợp khi giao hàng xong cả tính năng (mục "Dọn dấu vết").
 - Dọn dấu vết như `master-delivery.md`, với `git -C <nhà>/<repo>` cho từng repo, rồi `git -C <nhà>/<repo> worktree list` từng repo để chắc không sót.
 
 ## 5. Làn trực tiếp

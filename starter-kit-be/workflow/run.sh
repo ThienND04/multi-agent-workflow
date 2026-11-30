@@ -148,6 +148,33 @@ resolve_unit_repo() {
     fail "$REPO_ROOT không phải thư mục gốc của một repo git" "kiểm UNIT_REPO trong workflow/stack/$UNIT.sh"
 }
 
+# Repo đặt core.hooksPath tương đối (husky: .husky/_) thì git tìm hook trong TỪNG worktree, mà hook chặn push của
+# kit chỉ được cài ở repo gốc (file không theo dõi): worktree của agent sẽ không bị chặn. Chép hook đã cài ở repo
+# gốc sang đúng chỗ đó trong worktree (info/exclude dùng chung mọi worktree nên file không lọt vào commit).
+ensure_worktree_hook() {
+  [ "$WT" != "$REPO_ROOT" ] || return 0
+  _ewh_hp=$(git -C "$REPO_ROOT" config --get core.hooksPath 2>/dev/null) || return 0
+  case $_ewh_hp in ''|/*|[A-Za-z]:*) return 0 ;; esac
+  _ewh_rel="$_ewh_hp/pre-push"
+  if [ "$(basename "$_ewh_hp")" = "_" ] && [ -f "$REPO_ROOT/$_ewh_hp/h" ]; then _ewh_rel="$(dirname "$_ewh_hp")/pre-push"; fi
+  _ewh_src="$REPO_ROOT/$_ewh_rel"
+  _ewh_dst="$WT/$_ewh_rel"
+  grep -qF 'workflow-multi-agent: block-push' "$_ewh_src" 2>/dev/null || return 0
+  cmp -s "$_ewh_src" "$_ewh_dst" && return 0
+  # File của team (được git theo dõi) thì không đụng: phần chặn push phải gộp tay ở đó
+  if git -C "$WT" ls-files --error-unmatch "$_ewh_rel" >/dev/null 2>&1; then
+    log "cảnh_báo=$_ewh_rel của worktree là file của team, không chép hook chặn push gợi_ý=Đại ca gộp tay (sh workflow/hooks/install.sh)"
+    return 0
+  fi
+  mkdir -p "$(dirname "$_ewh_dst")" && cp "$_ewh_src" "$_ewh_dst" && chmod +x "$_ewh_dst" ||
+    { log "cảnh_báo=không chép được hook chặn push vào $_ewh_dst"; return 0; }
+  _ewh_ex=$(git -C "$REPO_ROOT" rev-parse --git-path info/exclude) || return 0
+  case $_ewh_ex in /*|[A-Za-z]:*) ;; *) _ewh_ex="$REPO_ROOT/$_ewh_ex" ;; esac
+  grep -qxF "/$_ewh_rel" "$_ewh_ex" 2>/dev/null ||
+    printf '\n# workflow multi-agent: hook chặn push chỉ dùng trên máy này\n/%s\n' "$_ewh_rel" >> "$_ewh_ex"
+  log "hook_chặn_push=đã chép vào $_ewh_dst"
+}
+
 resolve_unit_dir() {
   UNIT_DIR=$WT
   [ "$UNIT_PATH" = . ] || UNIT_DIR="$WT/$UNIT_PATH"
@@ -489,6 +516,7 @@ main() {
   load_unit
   resolve_worktree "$2"
   resolve_unit_dir
+  ensure_worktree_hook
   shift 3
   check_args "$@"
   slot_file="$WT/.slot.$UNIT.env"

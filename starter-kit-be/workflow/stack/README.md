@@ -46,7 +46,7 @@ stack_slot_env() { echo "PORT=$SLOT_PORT"; echo "MONGO_URI=mongodb://localhost:2
 | `UNIT_PATH` | Thư mục unit, tính từ gốc worktree. `.` là chính gốc |
 | `UNIT_REPO` | Repo chứa code của unit. Một repo: bỏ trống (chính repo gốc). Nhà chung nhiều repo: **bắt buộc**, là tên repo trong `workflow/repos.conf`; `run.sh` chỉ nhận worktree của đúng repo đó (`AGENTS.md` mục 9) |
 | `UNIT_KIND` | `web-service`, `web-frontend`, `cli`, `library` hoặc `worker`. Quyết định cách kiểm thật (`DECISIONS.md` mục 3) |
-| `PORT_OFFSET` | Số nguyên ≥ 0, < `SLOT_STRIDE`. Mỗi unit trong cùng repo một số khác nhau |
+| `PORT_OFFSET` | Số nguyên ≥ 0, < `SLOT_STRIDE`. Khác mọi unit khác; nhà chung nhiều repo: khác mọi unit của **mọi repo**, vì các unit của một việc chạy chung một slot (`watch.sh --lint` báo trùng) |
 | `HEALTH_PATH` | Đường kiểm server sẵn sàng (`web-service`, `web-frontend`). Rỗng nếu không có: khi đó chờ dòng log báo sẵn sàng |
 
 **Biến tuỳ chọn:**

@@ -1049,12 +1049,21 @@ async function cmdWake(argv) {
   release();
 
   // Chờ ngắn để phiên mới kịp ghi sessionId (hoặc hoàn tất sớm) trước khi trả lời Master.
+  // Phiên của lượt này: claude có ID gán trước; agy/opencode thì chờ ID mới xuất hiện (nhà chung: trong byRepo của
+  // đúng repo), không lấy nhầm ID cũ của repo khác còn nằm ở sessionId chung.
+  const beforeSid = (loadSession(payload.id) || {}).sessionId || null;
+  const sidOf = s => {
+    if (payload.assignedSessionId) return payload.assignedSessionId;
+    if (!s) return null;
+    if (payload.repo) return (s.byRepo && s.byRepo[payload.repo] && s.byRepo[payload.repo].sessionId) || null;
+    return payload.isResume || s.sessionId !== beforeSid ? s.sessionId : null;
+  };
   const deadline = Date.now() + WAKE_INIT_WAIT_MS;
   while (Date.now() < deadline) {
     const s = loadSession(payload.id);
     const pid = readPidFile(payload.id);
     const finishedTurn = Boolean(s && (s.turnCount || 0) > beforeTurnCount);
-    if (finishedTurn || (pid && (payload.isResume || (s && s.sessionId)))) break;
+    if (finishedTurn || (pid && sidOf(s))) break;
     await new Promise(r => setTimeout(r, WAKE_INIT_POLL_MS));
   }
 
@@ -1065,7 +1074,7 @@ async function cmdWake(argv) {
     role: payload.role,
     tool: payload.tool,
     mode: payload.isResume ? 'resumed' : 'new',
-    sessionId: (session && session.sessionId) || payload.assignedSessionId || null,
+    sessionId: sidOf(session),
     pid: pid || worker.pid,
     files: payload.files,
     logPath: path.relative(ROOT, payload.logPath),

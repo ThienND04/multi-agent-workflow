@@ -10,8 +10,9 @@
 //   @coder-01 nội dung    gửi thẳng cho coder-01 (nhiều @ thì gửi cho từng agent), đồng thời chọn agent đó
 //   trả lời (reply) vào tin kết quả của một agent: nói tiếp với đúng agent đó
 //   /status /new <id> /stop <id> /log <id> /repos /help
-// Cấu hình (workflow/.env, hoặc .env ở gốc): TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID; TELEGRAM_CHAT=0 để tắt chiều nhận;
-// TELEGRAM_RUN_TIMEOUT (phút, mặc định 30) cho mỗi lượt agent chạy từ Telegram.
+// Cấu hình (chỉ workflow/.env): TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, TELEGRAM_CHAT=1 để bật chiều nhận (mặc định tắt);
+// TELEGRAM_RUN_TIMEOUT (phút, mặc định 30) cho mỗi lượt agent chạy từ Telegram. Mỗi bot chỉ một tiến trình trên máy
+// (khoá theo ID bot): dự án khác đang giữ bot thì bot này không chạy, tránh lệnh của Đại ca chạy nhầm dự án.
 // Không bao giờ in token ra log.
 'use strict';
 
@@ -68,15 +69,17 @@ function readEnvFile(file) {
   return out;
 }
 
-// Như notify.sh: workflow/.env ưu tiên, không có thì .env ở gốc.
+// Chỉ đọc workflow/.env (không như notify.sh, không lùi về .env ở gốc): .env ở gốc là của sản phẩm, có thể chứa
+// token bot Telegram của chính sản phẩm; đọc nhầm thì bot này sẽ giành cập nhật và đổi menu lệnh của bot đó.
+// Chiều nhận chỉ bật khi Đại ca ghi rõ TELEGRAM_CHAT=1 (cấu hình cũ chỉ để gửi thông báo không tự bật).
 function loadConfig() {
-  const env = readEnvFile(path.join(WORKFLOW_DIR, '.env')) || readEnvFile(path.join(ROOT, '.env')) || {};
+  const env = readEnvFile(path.join(WORKFLOW_DIR, '.env')) || {};
   const timeout = Number(env.TELEGRAM_RUN_TIMEOUT);
   return {
     token: env.TELEGRAM_BOT_TOKEN || '',
     chatId: env.TELEGRAM_CHAT_ID || '',
     userId: env.TELEGRAM_USER_ID || '',
-    enabled: env.TELEGRAM_CHAT !== '0',
+    enabled: env.TELEGRAM_CHAT === '1',
     runTimeoutMin: Number.isInteger(timeout) && timeout >= 0 ? timeout : 30,
     apiBase: process.env.TELEGRAM_API_BASE || 'https://api.telegram.org',
   };
@@ -231,12 +234,21 @@ function createBot(cfg, api) {
   };
   writeBusy(); // bỏ dấu bận cũ của lần chạy trước (bot bị tắt giữa chừng)
 
-  const send = async (text, extra = {}) => {
-    let last = null;
+  // send: gửi (tách nhiều tin nếu dài), trả tin cuối. sendFor: như send, và nhớ MỌI tin đó là của agent id,
+  // để Đại ca trả lời (reply) vào mẩu nào của câu trả lời dài cũng về đúng agent.
+  const sendAll = async (text, extra = {}) => {
+    const msgs = [];
     for (const part of splitText(text)) {
-      last = await api.call('sendMessage', { chat_id: cfg.chatId, text: part, disable_web_page_preview: true, ...extra });
+      msgs.push(await api.call('sendMessage', { chat_id: cfg.chatId, text: part, disable_web_page_preview: true, ...extra }));
     }
-    return last;
+    return msgs;
+  };
+  const send = async (text, extra = {}) => (await sendAll(text, extra)).pop() || null;
+  const sendFor = async (id, text, extra = {}) => {
+    const msgs = await sendAll(text, extra);
+    for (const m of msgs) if (m && m.message_id) state.replyMap[String(m.message_id)] = id;
+    saveState(state);
+    return msgs.pop() || null;
   };
 
   const knownIds = () => new Set(readAgents().map(a => a.id));
@@ -283,14 +295,16 @@ function createBot(cfg, api) {
     busy.add(id);
     writeBusy();
     const started = Date.now();
-    await send(`⏳ Đã gửi cho ${id}, đang chạy…`);
-    const typing = setInterval(() => { api.call('sendChatAction', { chat_id: cfg.chatId, action: 'typing' }).catch(() => {}); }, TYPING_EVERY_MS);
+    let typing = null;
     let res;
     try {
+      // Mạng chập chờn lúc báo "đang chạy" thì vẫn chạy tiếp; dấu bận luôn được gỡ ở finally
+      await sendFor(id, `⏳ Đã gửi cho ${id}, đang chạy…`).catch(e => log(`báo đang chạy ${id}: ${e.message}`));
+      typing = setInterval(() => { api.call('sendChatAction', { chat_id: cfg.chatId, action: 'typing' }).catch(() => {}); }, TYPING_EVERY_MS);
       const args = ['run', id, '--msg', text, '--json', '--from', SENDER_LABEL, '--timeout', String(cfg.runTimeoutMin)];
       res = await runAgentJs(args, cfg.runTimeoutMin > 0 ? (cfg.runTimeoutMin + 1) * 60000 : 0);
     } finally {
-      clearInterval(typing);
+      if (typing) clearInterval(typing);
       busy.delete(id);
       writeBusy();
     }
@@ -301,7 +315,7 @@ function createBot(cfg, api) {
     let parsed = null;
     try { parsed = JSON.parse(res.out); } catch {}
     if (!parsed) {
-      return send(`❌ ${id}: ${cleanError(res.err)}`);
+      return sendFor(id, `❌ ${id}: ${cleanError(res.err)}`);
     }
     const ok = parsed.exitCode === 0;
     const sid = parsed.sessionId ? parsed.sessionId.slice(0, 8) : '-';
@@ -310,12 +324,15 @@ function createBot(cfg, api) {
     const waiting = parsed.stillWaiting && parsed.stillWaiting.length ? `\n⚠ Còn file chờ ${id}: ${parsed.stillWaiting.join(', ')}` : '';
     const head = `${ok ? '✅' : '❌'} ${id} · ${how} ${sid}${repo} · ${formatDuration(elapsedMs)}${ok ? '' : ` · mã ${parsed.exitCode}`}`;
     const body = parsed.response || (ok ? '(không có nội dung trả lời)' : `Xem log: ${parsed.logPath}`);
-    const msg = await send(`${head}\n\n${body}${waiting}`);
-    if (msg && msg.message_id) {
-      state.replyMap[String(msg.message_id)] = id;
-      saveState(state);
+    const text = `${head}\n\n${body}${waiting}`;
+    try {
+      return await sendFor(id, text);
+    } catch (e) {
+      // Câu trả lời đã nằm trong log của agent: thử gửi lại một lần, không được thì chỉ đường xem log
+      log(`gửi kết quả ${id}: ${e.message}; thử lại`);
+      await new Promise(r => setTimeout(r, RETRY_MIN_MS));
+      return sendFor(id, text).catch(() => send(`${head}\n\nKhông gửi được câu trả lời; xem: /log ${id}`).catch(() => null));
     }
-    return msg;
   }
 
   async function showStatus() {
@@ -365,7 +382,7 @@ function createBot(cfg, api) {
       case 'to':
         if (cmd.arg && knownIds().has(cmd.arg)) {
           selectTarget(cmd.arg);
-          return send(`Đang nói với ${cmd.arg}. Gõ tin nhắn.`);
+          return sendFor(cmd.arg, `Đang nói với ${cmd.arg}. Gõ tin nhắn.`);
         }
         return showAgents();
       case 'status': return showStatus();
@@ -393,7 +410,7 @@ function createBot(cfg, api) {
     if (!targets.length) return send('Chưa chọn agent. Bấm một nút bên dưới, hoặc gõ @<id> nội dung.', { reply_markup: agentKeyboard() });
     if (!body) {
       selectTarget(targets[0]);
-      return send(`Đang nói với ${targets[0]}. Gõ tin nhắn.`);
+      return sendFor(targets[0], `Đang nói với ${targets[0]}. Gõ tin nhắn.`);
     }
     if (targets.length === 1 && targets[0] !== state.target) selectTarget(targets[0]);
     // Mỗi agent chạy riêng, song song; không chờ để bot vẫn nhận tin khác.
@@ -409,7 +426,7 @@ function createBot(cfg, api) {
       const id = data.slice(4);
       if (!knownIds().has(id)) return send(`Không có ${id} trong agents.txt.`);
       selectTarget(id);
-      return send(`Đang nói với ${id}. Gõ tin nhắn.`);
+      return sendFor(id, `Đang nói với ${id}. Gõ tin nhắn.`);
     }
     return null;
   }
@@ -480,18 +497,76 @@ function createBot(cfg, api) {
   return { state, pollOnce, skipBacklog, registerCommands, handleUpdate };
 }
 
+// ---------- Khoá theo bot trên cả máy ----------
+// Hai watch.sh (hai dự án, hai nhà chung) dùng chung một token thì giành nhau getUpdates, và lệnh của Đại ca rơi vào
+// dự án nào đọc được trước. Khoá theo ID bot (phần trước dấu ":" của token, không bí mật) để mỗi bot chỉ một chủ.
+const LOCK_DIR = process.env.TELEGRAM_LOCK_DIR || path.join(require('node:os').tmpdir(), 'workflow-telegram-locks');
+const LOCK_RETRY_MS = 60000;
+
+function lockPathOf(token) {
+  const botId = String(token).split(':')[0].replace(/[^0-9A-Za-z_-]/g, '') || 'bot';
+  return path.join(LOCK_DIR, `bot-${botId}.json`);
+}
+
+function pidAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try { process.kill(pid, 0); return true; } catch { return false; }
+}
+
+// tryLock: true nếu giữ được khoá (khoá mồ côi của tiến trình đã chết thì lấy lại); false kèm chủ hiện tại nếu không
+function tryLock(file) {
+  fs.mkdirSync(LOCK_DIR, { recursive: true });
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      fs.writeFileSync(file, JSON.stringify({ pid: process.pid, root: ROOT }) + '\n', { flag: 'wx' });
+      return { ok: true };
+    } catch (e) {
+      if (e.code !== 'EEXIST') throw e;
+      let owner = null;
+      try { owner = JSON.parse(fs.readFileSync(file, 'utf8')); } catch {}
+      if (owner && owner.pid === process.pid) return { ok: true };
+      if (owner && pidAlive(owner.pid)) return { ok: false, owner };
+      try { fs.unlinkSync(file); } catch {}
+    }
+  }
+  return { ok: false, owner: null };
+}
+
+function releaseLock(file) {
+  try {
+    const owner = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (owner.pid === process.pid) fs.unlinkSync(file);
+  } catch {}
+}
+
+async function waitForLock(file, isStopping) {
+  let warned = false;
+  for (;;) {
+    const r = tryLock(file);
+    if (r.ok) return true;
+    if (!warned) {
+      log(`Bot này đang được ${r.owner ? r.owner.root : 'tiến trình khác'} dùng: chờ, không đọc tin (mỗi bot chỉ phục vụ một watch.sh; dùng bot khác cho dự án này).`);
+      warned = true;
+    }
+    await new Promise(res => setTimeout(res, LOCK_RETRY_MS));
+    if (isStopping()) return false;
+  }
+}
+
 async function main() {
   const cfg = loadConfig();
   if (!cfg.token || !cfg.chatId || !cfg.enabled) {
-    log('Chưa cấu hình TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID (hoặc TELEGRAM_CHAT=0): không bật bot.');
+    log('Chưa bật chat hai chiều (cần TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID và TELEGRAM_CHAT=1 trong workflow/.env): không bật bot.');
     process.exit(EXIT_NOT_CONFIGURED);
   }
-  const api = createApi(cfg);
-  const bot = createBot(cfg, api);
+  const lockFile = lockPathOf(cfg.token);
   let stopping = false;
-  const stop = () => { stopping = true; log('dừng bot'); process.exit(0); };
+  const stop = () => { stopping = true; releaseLock(lockFile); log('dừng bot'); process.exit(0); };
   process.on('SIGTERM', stop);
   process.on('SIGINT', stop);
+  if (!await waitForLock(lockFile, () => stopping)) return;
+  const api = createApi(cfg);
+  const bot = createBot(cfg, api);
 
   await bot.registerCommands();
   let delay = RETRY_MIN_MS;

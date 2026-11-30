@@ -269,12 +269,25 @@ lint() {
   return 0
 }
 
+# unit_var <file unit> <KHOÁ>: giá trị gán cuối cùng ở đầu dòng, bỏ chú thích cuối dòng (" # …"), nháy, khoảng trắng
+unit_var() { sed -n "s/^$2=//p" "$1" | tail -n 1 | sed 's/[[:space:]]#.*$//' | tr -d "\"' \r"; }
+
+# repo_has_unit <repo>: đã có file unit nào khai UNIT_REPO=<repo> chưa (repo đã được khảo sát)
+repo_has_unit() {
+  for _rhu in "$W"/stack/*.sh; do
+    [ -f "$_rhu" ] || continue
+    case "$(basename "$_rhu")" in _*) continue ;; esac
+    [ "$(unit_var "$_rhu" UNIT_REPO)" = "$1" ] && return 0
+  done
+  return 1
+}
+
 # Mọi unit (ở nhà chung là unit của mọi repo) cùng chạy trong một slot: PORT_OFFSET trùng là cổng trùng.
 lint_port_offsets() {
   for u in "$W"/stack/*.sh; do
     [ -f "$u" ] || continue
     case "$(basename "$u")" in _*) continue ;; esac
-    o=$(sed -n 's/^PORT_OFFSET=//p' "$u" | tail -n 1 | tr -d "\"' \r")
+    o=$(unit_var "$u" PORT_OFFSET)
     echo "${o:-0} $(basename "$u" .sh)"
   done | awk '
     { units[$1] = units[$1] (units[$1] == "" ? "" : ", ") $2; n[$1]++ }
@@ -302,15 +315,18 @@ list_values() { printf '%s\n' "$1" | tr -d "[]\"'" | tr ', ' '\n\n' | awk 'NF'; 
 lint_home() {
   names=" $(repo_names | tr '\n' ' ')"
   [ "$names" != " " ] || echo "\`workflow/repos.conf\`: chưa có repo nào"
+  awk '$0 !~ /^[[:space:]]*(#|$)/ && (NF < 4 || ($3 != "merge" && $3 != "mr")) {
+    printf "`workflow/repos.conf`: dòng của %s phải đủ 4 cột: tên, nhánh chính, merge|mr, tiền tố nhánh (hook sẽ chặn mọi push của repo này)\n", $1 }' "$REPOS"
   for n in $names; do
-    if ! git -C "$ROOT/$n" rev-parse --git-dir >/dev/null 2>&1; then
-      echo "\`workflow/repos.conf\`: $n không phải repo git ở $ROOT/$n"
+    _lh_top=$(git -C "$ROOT/$n" rev-parse --show-toplevel 2>/dev/null)
+    if [ -z "$_lh_top" ] || [ "$(cd "$_lh_top" && pwd -P)" != "$(cd "$ROOT/$n" 2>/dev/null && pwd -P)" ]; then
+      echo "\`workflow/repos.conf\`: $n không phải thư mục gốc của một repo git ở $ROOT/$n"
     fi
   done
   for u in "$W"/stack/*.sh; do
     [ -f "$u" ] || continue
     case "$(basename "$u")" in _*) continue ;; esac
-    r=$(sed -n 's/^UNIT_REPO=//p' "$u" | tail -n 1 | tr -d "\"' \r")
+    r=$(unit_var "$u" UNIT_REPO)
     if [ -z "$r" ]; then echo "\`${u#$W/}\`: chưa khai UNIT_REPO (nhà chung bắt buộc)"; continue; fi
     case "$names " in *" $r "*) ;; *) echo "\`${u#$W/}\`: UNIT_REPO=$r không có trong repos.conf" ;; esac
   done
@@ -329,7 +345,7 @@ lint_home() {
     if [ -n "$st" ] && [ ! -f "$W/streams/$st.conf" ]; then echo "\`${fd#$W/}/SPEC.md\`: stream: $st nhưng không có workflow/streams/$st.conf"; fi
     for r in $(list_values "$(fm "$fd/SPEC.md" repos)"); do
       case "$names " in *" $r "*) ;; *) echo "\`${fd#$W/}/SPEC.md\`: repos có $r, không có trong repos.conf" ;; esac
-      if ! grep -lqs "^UNIT_REPO=[\"']\{0,1\}$r[\"']\{0,1\}[[:space:]]*\$" "$W"/stack/*.sh; then
+      if ! repo_has_unit "$r"; then
         echo "\`${fd#$W/}/SPEC.md\`: repo $r chưa có file unit nào (chưa khảo sát: master-first-run.md)"
       fi
     done
@@ -516,7 +532,7 @@ tick() {
     # Dọn dấu "đang chạy" của tiến trình đã chết (ví dụ cửa sổ bị đóng bằng nút X)
     [ -f "$RUN/$id.pid" ] && ! running "$id" && rm -f "$RUN/$id.pid"
     files=$(echo "$data" | awk -F'|' -v a="$id" '$1==a {print $3}')
-    [ -n "$files" ] || { rm -f "$RUN/$id.sig"; continue; }
+    [ -n "$files" ] || { rm -f "$RUN/$id.sig" "$RUN/$id.queued"; continue; }
     [ "$mode" = "auto" ] && running "$id" && continue
     if [ "$mode" = "window" ] && running "$id"; then
       # Cửa sổ đang mở: agent tự sửa file của nó là bình thường; chỉ báo khi có FILE MỚI chờ nó
@@ -635,17 +651,15 @@ monitor_check() {
 }
 
 # ---------- Bot Telegram hai chiều (workflow/telegram.js) ----------
-# env_val <khoá>: giá trị trong workflow/.env (ưu tiên) hoặc .env ở gốc, như notify.sh. Không in ra màn hình.
-env_val() {
-  for _ev_f in "$W/.env" "$ROOT/.env"; do
-    [ -f "$_ev_f" ] || continue
-    grep -E "^$1=" "$_ev_f" | head -n 1 | cut -d= -f2- | tr -d '\r" '
-    return 0
-  done
+# wf_env_val <khoá>: giá trị trong workflow/.env. Không in ra màn hình. Không đọc .env ở gốc: đó là của sản phẩm
+# (có thể là token bot Telegram của chính sản phẩm), bot hai chiều không được đụng tới.
+wf_env_val() {
+  [ -f "$W/.env" ] && grep -E "^$1=" "$W/.env" | head -n 1 | cut -d= -f2- | tr -d '\r" '
 }
 
+# Chat hai chiều chỉ bật khi Đại ca ghi rõ TELEGRAM_CHAT=1 (cấu hình cũ chỉ để gửi thông báo thì không tự bật)
 tg_configured() {
-  [ -n "$(env_val TELEGRAM_BOT_TOKEN)" ] && [ -n "$(env_val TELEGRAM_CHAT_ID)" ] && [ "$(env_val TELEGRAM_CHAT)" != 0 ]
+  [ -n "$(wf_env_val TELEGRAM_BOT_TOKEN)" ] && [ -n "$(wf_env_val TELEGRAM_CHAT_ID)" ] && [ "$(wf_env_val TELEGRAM_CHAT)" = 1 ]
 }
 
 TG_PID=""; TG_SIG=""

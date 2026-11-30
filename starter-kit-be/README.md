@@ -34,6 +34,7 @@ Cách chạy:
 - File unit khai `UNIT_REPO=<tên>`; `run.sh` chỉ nhận worktree của đúng repo đó. Worktree vẫn ở `~/Documents/.worktrees/`. Các unit của mọi repo dùng chung slot (khác `PORT_OFFSET`), nên kiểm thật xuyên repo (FE gọi BE, API gọi worker) chạy được trong một slot.
 - Repo gốc là chỗ làm việc của Đại ca: agent không đổi nhánh, không chạy app ở đó. Đại ca thử tay trên worktree tích hợp; giao hàng theo `DELIVERY` của từng repo, báo cáo ghi lệnh push và thứ tự gộp MR của từng repo.
 - Nhiều agent chung một tài khoản AI: đặt `MAX_RUNNING=<n>` trong `project.conf` để giới hạn số agent chạy cùng lúc.
+- Repo dùng husky (`core.hooksPath` tương đối): git tìm hook trong từng worktree, nên `run.sh` tự chép hook chặn push đã cài ở repo gốc vào worktree mỗi lần chạy. Worktree chưa chạy `run.sh` lần nào thì chỉ còn quyền của Claude Code chặn push.
 - `sh workflow/watch.sh --lint` kiểm thêm: repo thiếu hook, unit thiếu `UNIT_REPO` hay trỏ repo lạ, việc thiếu `repo:`, luồng không có file, hai việc đang chạy trùng slot, `PORT_OFFSET` trùng.
 - Đang có bản thử dùng `UNIT_REPO` bằng bản vá cục bộ: tạo `workflow/repos.conf`, rồi `sh update-kit.sh ~/Documents` (bản vá không còn cần, `update-kit` không làm mất nó nữa).
 
@@ -41,14 +42,15 @@ Chi tiết cho Master: `workflow/roles/master-home.md`; luật chung: `AGENTS.md
 
 ## Chat với agent qua Telegram
 
-`workflow/telegram.js` là bot hai chiều; `watch.sh` tự bật khi `workflow/.env` có `TELEGRAM_BOT_TOKEN` và `TELEGRAM_CHAT_ID` (mẫu: `workflow/.env.example`). Bot chỉ nhận tin từ đúng chat ID đó; tin từ chỗ khác bị bỏ qua, không trả lời.
+`workflow/telegram.js` là bot hai chiều; `watch.sh` tự bật khi `workflow/.env` có `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` **và `TELEGRAM_CHAT=1`** (mẫu: `workflow/.env.example`). Cấu hình cũ chỉ để gửi thông báo không tự bật; bot không bao giờ đọc `.env` ở gốc dự án (đó có thể là token bot của chính sản phẩm).
+- Chỉ nhận tin từ đúng chat ID đó, và chỉ khi đó là **chat riêng** với bot. `TELEGRAM_CHAT_ID` là nhóm thì bắt buộc điền `TELEGRAM_USER_ID` (ID tài khoản Đại ca, `from.id` trong getUpdates): chỉ người đó điều khiển được agent. Tin bị bỏ qua không được trả lời; lý do ghi ở `workflow/.run/telegram.log`.
+- Mỗi bot chỉ phục vụ một `watch.sh` trên máy (khoá theo ID bot): dự án khác đang giữ bot thì bot ở dự án này chờ, không đọc tin, để lệnh không chạy nhầm dự án. Nhiều dự án thì mỗi dự án một bot.
 - `/agents`: danh sách agent (🟢 đang chạy, 🟡 có việc chờ, ⚪ rảnh) kèm nút; bấm để chọn người đang nói chuyện cùng, rồi gõ tin thường.
 - `@coder-01 nội dung`: gửi thẳng cho coder-01 (nhiều `@` thì gửi cho từng agent, chạy song song).
 - **Trả lời (reply)** vào tin kết quả của một agent: nói tiếp với đúng agent đó.
 - `/status` (việc chờ Đại ca, agent đang chạy), `/new <id>`, `/stop <id>`, `/log <id>`, `/repos`.
 - Mỗi lời nhắn chạy `agent.js run <id>` trong **phiên của agent đó** (dùng lại session cũ); bot báo "đang chạy", hiện "đang gõ…", rồi gửi câu trả lời cuối (dài thì tách nhiều tin). Master (chế độ `manual`) chạy bằng `CHAT_CMD` trong `project.conf`, là một phiên nền riêng, không phải phiên chat đang mở trong ứng dụng.
-- Một bot chỉ phục vụ một `watch.sh`. Tắt chiều nhận: `TELEGRAM_CHAT=0`; giới hạn thời gian mỗi lượt: `TELEGRAM_RUN_TIMEOUT` (phút). Log: `workflow/.run/telegram.log` (không chứa token).
-
+- Tắt chiều nhận: bỏ dòng `TELEGRAM_CHAT=1`; giới hạn thời gian mỗi lượt: `TELEGRAM_RUN_TIMEOUT` (phút). Log: `workflow/.run/telegram.log` (không chứa token).
 ## Lần đầu trong dự án (Master làm, chi tiết ở `workflow/roles/master-first-run.md`)
 1. Chưa có git thì hỏi Đại ca trước khi `git init`.
 2. Khảo sát theo thứ tự nguồn sự thật: tài liệu dự án (AGENTS.md, CLAUDE.md, CONTRIBUTING, README) → CI → runner sẵn có (Makefile, justfile, scripts trong manifest) → manifest và lockfile → file phiên bản → devcontainer, compose. Ghi bảng unit vào `DECISIONS.md` mục 1.
