@@ -94,38 +94,205 @@ function critPose(a){
  return a.path.length||a.free.length?'walk':'sit'}
 // Nhấc lên khỏi chân: nhảy giật mình (jump) và nhảy lên sofa, ghế lười (hopLift)
 const critLift=a=>(a.jump>0?-Math.sin(Math.max(0,Math.min(1,(12-a.jump)/12))*Math.PI)*9:0)-(a.hopLift||0);
-/* hình con vật: gốc toạ độ ở giữa chân, mặt quay sang phải */
-// carry: ngậm bóng (ném bóng cho chó); roll: lăn ra ngửa bụng, bốn chân chổng lên (được vuốt ve nhiều)
-function dogArt(pose,fr,wag,carry){const c='#c98d52',d='#8a5a30',l='#f3dcb8';
- const head=(x,y)=>C(x,y,5,c,K(.9))+E(x+4,y+1.5,3.2,2.3,l,K(.6))+C(x+6.8,y+.7,1,OL)+C(x+1.2,y-1.4,.9,OL)+P('M'+(x-3)+' '+(y-4)+' q-3.5 2 -2 8 q2.5 -1 3 -6z',d,K(.6));
+/* ----- hình con vật: sprite điểm ảnh, cùng bộ máy với người (spriteSvg, fpart ở 02-people.js) -----
+ Một ô lưới = FIG_PX = 1 đơn vị (nửa ô đồ đạc): đủ điểm cho mắt có đốm sáng, mõm, tai cụp, sọc lông, đuôi khoanh.
+ Viền tự sinh, màu là tông rất tối của chính vùng lông nó ôm. Ánh sáng từ trên bên trái: lông bốn tông (a sáng ở mép
+ trên, trái; b gốc; c bóng dưới bụng, mép phải; d sẫm: sọc, chân phía xa). Lưới viết dọc, mỗi dòng một hàng ô, để
+ nhìn ra hình ngay trong mã. Mỗi dáng ghép từ vài lưới bằng fpart (lệch hàng dr, lệch cột dc), rồi petPlace đặt gốc
+ toạ độ ở giữa chân, hàng cuối chạm y = 0, mặt quay sang phải (drawCrit lật bằng scale(dir,1)).
+ Khung giữ như cũ (chó ~24×20, mèo ~18×16, chuột ~20×9) để vùng bấm, bong bóng, chỗ tay vuốt (PET_TOUCH) vẫn khớp. */
+// Đặt lưới: cột ox là giữa chân, h hàng (hàng h-1 chạm y = 0)
+const petPlace=(ox,h,inner)=>'<g transform="translate('+(-ox)+','+(-h)+')">'+inner+'</g>';
+const ZZZ=(x,y,s)=>T(x,y,s,'#8a7a6a','z','middle').replace('<text','<text class="zzz"');
+// Dựng một lần mỗi dáng (drawCrit vẽ lại mỗi khi đổi khung, lưới thì không đổi)
+const petSprite=(key,parts,pal)=>memoSprite('pet|'+key,()=>spriteSvg(parts,pal));
+
+/* --- chó lai: lông vàng, mảng yên nâu trên lưng, tai cụp nâu; mõm, ngực, bàn chân, chóp đuôi kem; vòng cổ đỏ thẻ vàng --- */
+// h H j: nâu của tai và mảng yên (j là vệt sáng trên đỉnh yên); w W: kem; e E: mắt, đốm sáng; n: mũi; k K: lưỡi; r R g: vòng cổ, thẻ
+const DOG_INK={a:'#e4b072',b:'#c98d52',c:'#a26b3a',d:'#7c4c28',w:'#f7e8cc',W:'#dcc39e',h:'#8a5530',H:'#68401f',j:'#a26a3c',
+ e:'#2a1a14',E:'#ffffff',n:'#3a2420',k:'#ee8a98',K:'#c8606e',r:'#d64545',R:'#a83232',g:'#f2c14e'};
+// Đầu nghiêng 12×8: tai cụp phủ sau má, mắt 2×2 có đốm sáng, mõm kem có vạch miệng, mũi ba ô ở chóp
+const DOG_HEAD=[
+ '...aaaab....',
+ '.hjaaabbb...',
+ 'hjhHaabbbb..',
+ 'hjhHabbeEbnn',
+ 'hhhHbbbeewwn',
+ 'hhHbbbbwwwwW',
+ 'hHHcbbcWWWW.',
+ '.HHccwwwW...'];
+// Lớp đè lên đầu (chỉ ô khác '.'): mắt nhắm (ngủ), mắt cười ^ (vui), lưỡi thè (lăn ngửa)
+const DOG_EYE_SHUT=['','','','.......bb','......ddd'];
+const DOG_EYE_JOY=['','','','.......db','......dbd'];
+const DOG_TONGUE=['','','','','','','........k','........kK'];
+const dogHead=(dr,dc,...tops)=>[fpart(DOG_HEAD,dr,'','',dc),...tops.filter(Boolean).map(g=>fpart(g,dr,'','',dc))];
+// Đi (từ hàng 2): đuôi vểnh chóp kem, mảng yên nâu, ngực kem, bụng thon; đùi sau có nét bóng
+const DOG_WALK=[
+ '.ww',
+ 'wwa',
+ '.ab',
+ '.abc',
+ '..ab',
+ '..abb',
+ '...aaajjjjjaa',
+ '..aabbhhhhhbrrrrR',
+ '..abbbbhhhbbbbwgwW',
+ '..abbbbbbbbbbbwwwW',
+ '..abbbbbbbbbbbwwwW',
+ '..bbbbbcbbbbbbcwwW',
+ '..cbbbbcWWWWWWbbbc',
+ '...cbbbc......bbbc'];
+// Hai khung chân (từ hàng 16): chân gần sáng (a b c), chân xa sẫm (c d); trước, sau đổi nhịp chéo nhau
+const DOG_LEGS=[[
+ '..abc.cd......cd.abc',
+ '.abc..cd......cd..abc',
+ '.abc..cd......cd..abc',
+ '.wwW..WW......WW..wwW'],[
+ '...cd.abc....abc.cd',
+ '..cd...abc..abc...cd',
+ '..cd...abc..abc...cd',
+ '..WW...wwW..wwW...WW']];
+// Ngồi (từ hàng 8): lưng gần thẳng đứng, đùi sau tròn chạm sàn, bàn chân sau chìa ra trước, chân trước thẳng, ngực kem
+const DOG_SIT=[
+ '........arrrrR',
+ '.......ajjbbbwgw',
+ '.......ahhhbbwwwW',
+ '.......abhhbbbwwW',
+ '......abbbbbbbwwW',
+ '......abbbbbbbwwW',
+ '.....aabbbbbdabc',
+ '....abbbbbbcdabc',
+ '...abbbbbbbcdabc',
+ '...abbbbbbbcdabc',
+ '...abbbbbbbcdabc',
+ '...bbbbbbbbcdabc',
+ '...cbbbbbwwWdabc',
+ '....ccccwwwW.wwwW'];
+// Đuôi lúc ngồi [cột, hàng, lưới]: wag 0 nằm sàn, wag 1 vẫy lên
+const DOG_SIT_TAIL=[[0,20,['.ab','wwbc']],[0,14,['.w','ww','ab','.ab','..b']]];
+// Ngủ (từ hàng 1): nằm cuộn, đầu gục lên hai chân trước, chóp đuôi kem vòng ra sau
+const DOG_SLEEP=[
+ '.....aaaaaa',
+ '...aajjjjjjaa',
+ '..abbhhhhhhbbb',
+ '.abbbbhhhhbbbb',
+ '.abbbbcbbbbbbb',
+ '.bbbbcbbbbbbbb',
+ '.cbbcbbbbbbbbbc',
+ 'wwcccbbbbbbbbbcc',
+ '.WWW.ccccccccccc.wwwwW'];
+// Lăn ngửa (từ hàng 2): lưng chạm sàn, bụng kem tròn lên trên, hai cặp chân co chổng lên (chân xa sẫm), mảng yên ở hông
+const DOG_ROLL=[
+ '..WWww...WWww',
+ '..cdab...cdab',
+ '..cdab...cdab',
+ '..ccbb...ccbb',
+ '...awwwwwwwwwwa',
+ '..abwwwwwwwwwwwb',
+ '.abbwwwwwwwwwwbbb',
+ '.abbbhhhhhbbbbbbb',
+ '..cbbbhhhbbbbbbc',
+ '....cccccccccccc'];
+const DOG_ROLL_TAIL=[[9,['w','wb']],[5,['w','wb','.a']]]; // [hàng, lưới]: wag 0 nằm sàn, wag 1 vẫy lên
+// pose: walk (fr đổi chân), sit (wag đổi đuôi; carry: ngậm bóng ở mõm), sleep (z bay lên), roll (lăn ngửa khi được vuốt nhiều)
+function dogArt(pose,fr,wag,carry){
  const ball=(x,y)=>carry?'<g transform="translate('+x+','+y+')">'+ballArt()+'</g>':'';
- if(pose==='roll')return LN('M-9 -4 q-5 '+(wag?-5:0)+' -8 '+(wag?-7:-2),c,2.4)
-  +[-7.5,-3.5,1,5].map((x,i)=>RR(x,-16+(i%3?-1:0),3,8,1.4,c,K(.6))+E(x+1.5,-15.6+(i%3?-1:0),1.9,1.3,l,K(.4))).join('')
-  +E(0,-5,10,5,c,K(.9))+E(-.6,-7.4,6.6,2.4,l)+RR(5.4,-8.4,2.2,5.4,1,'#d64545')
-  +C(10.4,-4.6,4.8,c,K(.9))+P('M7.4 -1.6 q-1.6 4 1.6 5.4 q1 -2.4 .8 -4.6z',d,K(.6))+E(13.4,-3.2,2.6,1.8,l,K(.6))+C(15.4,-3.6,.9,OL)
-  +LN('M8.4 -6.8 q1 -1.2 2 0 M11.6 -7 q1 -1.2 2 0',OL,.7)+E(12.8,-.8,1.1,1.6,'#f08a9a',K(.4));
- if(pose==='sleep')return LN('M-10 -3 q-4 3 1 4',c,2.4)+E(0,-4.6,11,4.8,c,K(.9))+E(-2,-2.6,6,1.6,l)+C(8,-4.6,4.6,c,K(.9))+P('M5.5 -8 q-3 1 -2 6 q2 -1 3 -4z',d,K(.6))
-  +E(11.4,-3.3,2.6,1.9,l,K(.6))+C(13.7,-3.7,.9,OL)+LN('M7.6 -5.4 q1 .9 2 0',OL,.7)+T(6,-13,7,'#8a7a6a','z','middle').replace('<text','<text class="zzz"');
- if(pose==='sit')return LN('M-6 -2 q-5 '+(wag?-3:1)+' -8 '+(wag?-6:-3),c,2.4)+E(-2,-3,6,3,c,K(.8))+E(0,-9,6,7,c,K(.9))+E(2,-8,3,4,l)
-  +RR(2,-6,3,6,1.4,c,K(.6))+RR(5,-6,3,6,1.4,c,K(.6))+head(4,-17)+RR(1,-12.5,6,2,1,'#d64545')+C(4,-10.2,1,'#f2c14e')+ball(10,-10.4);
- const o=fr?1.6:-1.6;
- return LN('M-9 -9 q-5 '+(wag?-4:-2)+' -4 -9',c,2.4)+RR(-8-o,-6,3,6,1.4,d,K(.6))+RR(4+o,-6,3,6,1.4,d,K(.6))
-  +E(0,-9,10,5,c,K(.9))+E(1,-6.6,7,1.8,l)+RR(-6+o,-6,3,6,1.4,c,K(.6))+RR(6-o,-6,3,6,1.4,c,K(.6))+head(10,-14)+RR(6,-10.6,5,2,1,'#d64545')+C(8.5,-8.4,1,'#f2c14e')+ball(16,-7.4)}
-// happy: được vuốt ve, mắt nhắm tít
-function catArt(pose,fr,jump,happy){const c='#8d96a8',d='#5d6576',w='#eef1f6';
- const eye=(x,y)=>happy?LN('M'+(x+.6)+' '+(y-.2)+' q1 -1.3 2 0',OL,.7):C(x+1.6,y-.6,jump?1.2:.9,jump?'#ffffff':'#2b2b2b',jump?K(.5):'');
- const head=(x,y)=>P('M'+(x-3)+' '+(y-2.5)+' l.6 -5 l3.2 3z',c,K(.6))+P('M'+(x+1.6)+' '+(y-3.6)+' l2.4 -3.8 l1 4.6z',c,K(.6))+C(x,y,4.3,c,K(.8))
-  +E(x+2.8,y+1.2,1.9,1.3,w)+eye(x,y)+C(x+4.3,y+.6,.6,'#f3a3a3')+LN('M'+(x+3)+' '+(y+1.2)+' l3.2 -.6 M'+(x+3)+' '+(y+1.8)+' l3.2 .7',d,.4);
- if(pose==='sleep')return LN('M-7 -1.5 q2 3 10 2',d,1.8)+E(0,-3.6,7.5,3.6,c,K(.8))+LN('M-3 -6.6 l.8 2 M0 -7 l.4 2 M3 -6.8 l0 2',d,.7)+C(5,-4,3.3,c,K(.7))
-  +P('M3 -6 l.6 -3 l2 2z',c,K(.5))+P('M6 -6.6 l1.8 -2.4 l.6 3z',c,K(.5))+LN('M5 -4 q.8 .7 1.6 0',OL,.6)+'<text class="zzz" x="2" y="-11" font-size="6" fill="#8a7a6a" text-anchor="middle">z</text>';
- if(pose==='sit')return LN('M-3 -1 q-7 0 -5 -7',c,2)+E(0,-6,5,6,c,K(.8))+E(2,-5,2.4,4,w)+RR(1,-4,2.2,4,1,c,K(.5))+RR(3.6,-4,2.2,4,1,c,K(.5))+head(2,-13.5);
- const o=fr?1.2:-1.2;
- return LN('M-7 -7 q-6 -1 -6 '+(fr?-9:-8),c,2)+RR(-6-o,-4,2,4,1,d)+RR(4+o,-4,2,4,1,d)+E(0,-6.5,8,3.6,c,K(.8))
-  +LN('M-3 -9.6 l1 2.4 M0 -10 l.5 2.4 M3 -9.8 l0 2.3',d,.8)+RR(-5+o,-4,2,4,1,c,K(.5))+RR(5-o,-4,2,4,1,c,K(.5))+head(8,-10)}
-// blush: được vuốt ve, má ửng hồng, mắt nhắm
-function mouseArt(fr,blush){const c='#a5978a';
- return LN('M-4 -2 q-4 -2.4 -7 0',' #d8b4a8',.8)+C(-2+(fr?1:0),-.4,.8,c)+C(2-(fr?1:0),-.4,.8,c)+E(0,-2.6,4.2,2.6,c,K(.6))+C(2.4,-4.6,1.6,blush?'#ff8fa8':'#f3b3b3',K(.4))
-  +E(4.2,-2.4,1.9,1.6,c)+C(6.1,-2.6,.55,'#f3a3a3')+(blush?E(4,-1.3,1.5,.8,'#ff5f86',' opacity=".85"')+LN('M3.7 -3.1 q.6 -.7 1.2 0',OL,.5):C(4.4,-3,.45,OL))}
+ if(pose==='roll'){const [dr,tail]=DOG_ROLL_TAIL[wag?1:0];
+  return petPlace(9,12,petSprite('dog|roll|'+wag,[fpart(DOG_ROLL,2),fpart(tail,dr),...dogHead(4,12,DOG_EYE_JOY,DOG_TONGUE)],DOG_INK))}
+ if(pose==='sleep')return petPlace(10,10,petSprite('dog|sleep',[fpart(DOG_SLEEP,1),...dogHead(1,12,DOG_EYE_SHUT)],DOG_INK))+ZZZ(6,-12,7);
+ if(pose==='sit'){const [dc,dr,tail]=DOG_SIT_TAIL[wag?1:0];
+  return petPlace(11,22,petSprite('dog|sit|'+wag,[fpart(DOG_SIT,8),fpart(tail,dr,'','',dc),...dogHead(0,8)],DOG_INK))+ball(9,-11)}
+ return petPlace(12,20,petSprite('dog|walk|'+fr,[fpart(DOG_WALK,2),fpart(DOG_LEGS[fr?1:0],16),...dogHead(1,12)],DOG_INK))+ball(12,-9)}
+
+/* --- mèo mướp xám: sọc sẫm trên trán, lưng, đuôi khoanh; mõm, ngực, bàn chân trắng; mắt xanh lá, tai trong hồng --- */
+const CAT_INK={a:'#b6bfce',b:'#8d96a8',c:'#6f7889',d:'#4e5566',w:'#f2f3f6',W:'#cdd2dc',k:'#f3a3b3',n:'#e88a9a',
+ e:'#1e1a22',y:'#8fc85a',E:'#ffffff'};
+// Đầu 10×10: hai tai nhọn (tai trước có lòng hồng), hai sọc trán, mắt 2×2 (tròng xanh, con ngươi), mõm trắng, mũi hồng
+const CAT_HEAD=[
+ '.a.....a..',
+ '.ab...akb.',
+ 'abbb.abkbb',
+ 'abdbdbbbbb',
+ 'abbbbbbbbb',
+ 'abbbbbyebb',
+ 'abbbbbeebw',
+ 'cbbbbbbwwn',
+ '.cbbbbcwWW',
+ '..cccc....'];
+const CAT_EYE_JOY=['','','','','','......bd','......dbd'];      // vuốt ve: mắt nhắm tít ^
+const CAT_EYE_WIDE=['','','','','......EEE','......EeE','......EEE']; // giật mình: mắt tròn xoe
+const catHead=(dr,dc,eyes)=>[fpart(CAT_HEAD,dr,'','',dc),...(eyes?[fpart(eyes,dr,'','',dc)]:[])];
+// Đi (từ hàng 1): đuôi dựng khoanh sọc, lưng ba sọc dọc, bụng trắng
+const CAT_WALK=[
+ '.dd',
+ 'dd',
+ 'ab',
+ 'dd',
+ 'ab',
+ '.dd',
+ '.ab',
+ '.aaadaadaa',
+ '.abbdbbdbbd',
+ '.abbbbbbbbbbw',
+ '.cbbbbbbbbbbWw',
+ '..cbbWWWWWbbcW'];
+// Hai khung chân (từ hàng 13): chân gần sáng, chân xa sẫm, bàn chân trắng
+const CAT_LEGS=[[
+ '.ab.cd..cd.ab',
+ 'ab..cd..cd..ab',
+ 'ww..WW..WW..ww'],[
+ '..cd.ab..ab.cd',
+ '.cd..ab..ab..cd',
+ '.WW..ww..ww..WW']];
+// Ngồi (từ hàng 9): lưng cong, đùi sau tròn có sọc cong, yếm trắng, chân trước thẳng
+const CAT_SIT=[
+ '......abbbw',
+ '.....abdbbww',
+ '.....abdbbww',
+ '....abbbdbww',
+ '...abdbbdbbw',
+ '..abdbbbdcab',
+ '..abbdbbbcab',
+ '..abbbdbbcab',
+ '..ccccccwwww'];
+const CAT_SIT_TAIL=['.dd','dd','ab','dd','ab','dd','.a']; // từ hàng 10: đuôi khoanh sọc dựng sau lưng, chóp cong vào
+// Ngủ: cuộn tròn như ổ bánh, đầu gục bên phải (cột mép sáng tách đầu khỏi lưng), mắt nhắm, đuôi sọc vòng dưới bụng
+const CAT_SLEEP=[
+ '...........a...a',
+ '.....aaaa..ab.akb',
+ '...aabdbdbabbbakb',
+ '..abbbbbbbabdbdbb',
+ '.abdbbdbbdabbbbbb',
+ '.abbbbbbbbabbddbw',
+ '.cbbbbbbbbcbbbwwn',
+ 'ddbbbbbbbbccwwwW',
+ '.dbdbccccccccc'];
+// jump: giật mình (mắt tròn xoe), happy: được vuốt ve (mắt nhắm tít); ngủ thì luôn nhắm mắt
+function catArt(pose,fr,jump,happy){
+ const eyes=happy?CAT_EYE_JOY:jump?CAT_EYE_WIDE:null,mood=(happy?'h':'')+(jump?'j':'');
+ if(pose==='sleep')return petPlace(8,9,petSprite('cat|sleep',[fpart(CAT_SLEEP,0)],CAT_INK))+ZZZ(4,-11,6);
+ if(pose==='sit')return petPlace(8,18,petSprite('cat|sit|'+mood,[fpart(CAT_SIT_TAIL,10),fpart(CAT_SIT,9),...catHead(0,5,eyes)],CAT_INK));
+ return petPlace(8,16,petSprite('cat|walk|'+fr+mood,[fpart(CAT_WALK,1),fpart(CAT_LEGS[fr?1:0],13),...catHead(0,8,eyes)],CAT_INK))}
+
+/* --- chuột nâu xám: lưng tròn, tai tròn to lòng hồng, mõm nhọn mũi hồng, mắt đen; chân và đuôi hồng --- */
+const MOUSE_INK={a:'#c2b3a2',b:'#9a8a7c',c:'#786a5e',w:'#eadfd2',W:'#cbbcae',k:'#f3a3b3',K:'#d8848f',e:'#1a1214',n:'#e07a8a',p:'#ff8fa8'};
+// lưng gù lên ở giữa, nét bóng c sau hông, bụng sáng; tai đứng trước lưng (lòng hồng), mắt đen hai ô, mũi hồng ở chóp
+const MOUSE_BODY=[
+ '............abb',
+ '........aaa.akkb',
+ '......aabbbbakkb',
+ '.....abbbbbbbbbbb',
+ '.....abbcbbbbbbbeb',
+ '.....abcbbbbbbbbebbn',
+ '.....cbcbWWWWWWwwwW',
+ '......cccccccccc'];
+// Hai khung: đuôi cong lên, rủ xuống; chân bước (hàng 8)
+const MOUSE_TAIL=[['','','','','K','.KK','...KK'],['','','','','','','..KKK','KK']];
+const MOUSE_FEET=[['','','','','','','','','........kk...kk'],['','','','','','','','','.........kk.kk']];
+const MOUSE_BLUSH=['','','','','................c','...............cbc','...............pp']; // mắt cười, má hồng
+function mouseArt(fr,blush){
+ return petPlace(11,9,petSprite('mouse|'+fr+(blush?'b':''),[fpart(MOUSE_TAIL[fr?1:0],0),fpart(MOUSE_BODY,0),fpart(MOUSE_FEET[fr?1:0],0),
+  ...(blush?[fpart(MOUSE_BLUSH,0)]:[])],MOUSE_INK))}
 const critSayW=t=>t.length*4.4+8;
 function critSay(y,t){const w=critSayW(t);return RR(-w/2,y,w,11,3,'#ffffff',K(.9))+P('M-2 '+(y+10.4)+' l2 3 l2 -3z','#ffffff')+T(0,y+8,7,'#3b2a20',t)}
 function drawCrit(){
@@ -142,8 +309,9 @@ function drawCrit(){
   if(hide){g.innerHTML='';return}
   const art=n==='dog'?dogArt(a.pose,fr,wag,a.carry):n==='cat'?catArt(a.pose,fr,a.jump>0,happy):mouseArt(fr,happy);
   // đang có tay vuốt: bong bóng nằm trên tay (petSayTop). Bong bóng không nhận chuột: không che cú bấm vào biển tên, bàn BẠN
-  const top=Math.min(n==='dog'?(a.pose==='sit'?-36:a.pose==='sleep'?-24:a.pose==='roll'?-28:-32):n==='cat'?(a.pose==='sit'?-32:-27):-20,petSayTop(a));
-  g.innerHTML=R(-12,n==='mouse'?-8:-20,24,n==='mouse'?9:21,'transparent')+'<g transform="scale('+a.dir+',1)">'+art+'</g>'+(talk?'<g pointer-events="none">'+critSay(top,talk)+'</g>':'');
+  // đỉnh bong bóng: đuôi bong bóng (dài 13.4) dừng ngay trên đỉnh hình (tai mèo, tai chuột)
+  const top=Math.min(n==='dog'?(a.pose==='sit'?-36:a.pose==='sleep'?-24:a.pose==='roll'?-28:-32):n==='cat'?(a.pose==='sit'?-32:-30):-23,petSayTop(a));
+  g.innerHTML=R(-12,n==='mouse'?-9:-20,24,n==='mouse'?10:21,'transparent')+'<g transform="scale('+a.dir+',1)">'+art+'</g>'+(talk?'<g pointer-events="none">'+critSay(top,talk)+'</g>':'');
  })}
 // Bấm vào con vật: đang ngủ thì tỉnh dậy; hoạt hình vui bật thì được vuốt ve (petStart: kêu, tay, tim), tắt thì chỉ kêu như cũ
 function poke(n){const a=CRIT[n];if(!a||(n==='mouse'&&a.hidden))return;
