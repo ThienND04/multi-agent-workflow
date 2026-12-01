@@ -329,8 +329,10 @@ function showDetail(){
  const ae=document.activeElement,refocus=d.contains(ae)?(ae.tagName==='BUTTON'?'button':'#detailTitle'):null;
  keepScroll(d,()=>{
   d.replaceChildren();
-  const close=el('button','btn','Đóng');close.setAttribute('aria-label','Đóng chi tiết');close.onclick=closeDetail;
-  const h=el('h2',null,openId);h.id='detailTitle';h.tabIndex=-1;d.append(close,h);
+  // Thanh tiêu đề dính ở đầu khung (CSS position:sticky): khung dài cuộn xuống vẫn thấy tên agent và nút đóng
+  const head=el('div','detailHead');
+  const close=el('button','btn close','✕');close.type='button';close.setAttribute('aria-label','Đóng chi tiết');close.title='Đóng (Esc)';close.onclick=closeDetail;
+  const h=el('h2',null,openId);h.id='detailTitle';h.tabIndex=-1;head.append(h,close);d.append(head);
   if(!a){d.append(el('p',null,'Agent này được nhắc trong file nhưng chưa có trong workflow/agents.txt, nên watch.sh không đánh thức được.'));return}
   d.append(el('p',null,a.role+' · '+((Object.hasOwn(MODE_NAME,a.mode)&&MODE_NAME[a.mode])||'đánh thức tay')+(a.note?' · '+a.note:'')));
   // Master: dòng .now nằm ở mục "Đang làm" của bảng riêng; chỉ ghi dòng chạy khi Master chạy ngầm hay tạm dừng

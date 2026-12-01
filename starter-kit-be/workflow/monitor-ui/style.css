@@ -107,7 +107,13 @@ td:last-child{white-space:nowrap}
 .sq{display:inline-block;width:10px;height:10px;border:2px solid var(--ink);margin-right:8px;vertical-align:-1px;box-shadow:2px 2px 0 rgba(0,0,0,.25)}
 #detail{position:fixed;right:20px;bottom:20px;width:min(480px,calc(100% - 40px));max-height:min(76vh,calc(100vh - 40px));overflow:auto;display:none;z-index:5}
 #detail pre{white-space:pre-wrap;font-size:12px;background:var(--paper2);border:2px solid var(--line);padding:8px;max-height:280px;overflow:auto}
-#detail>button:first-child{float:right}
+/* Thanh tiêu đề gỗ dính ở đầu khung chi tiết: tên agent và nút đóng luôn thấy được khi cuộn nội dung dài. Phủ hết bề
+   ngang trong khung (chừa viền 4px), gạch dưới 4px màu khung như vách gỗ */
+#detail{padding-top:0}
+#detail>.detailHead{position:sticky;top:0;z-index:2;display:flex;align-items:center;gap:8px;margin:0 -16px 12px;padding:8px 12px 8px 16px;
+ background:var(--title);color:var(--onwood);box-shadow:0 4px 0 0 var(--frame)}
+#detail>.detailHead h2{margin:0;flex:1;min-width:0;color:var(--onwood);text-shadow:2px 2px 0 var(--ink);overflow-wrap:anywhere}
+#detail>.detailHead .close{flex:none;min-width:36px;font-size:16px;line-height:1}
 #detail h2:focus{outline:none}
 /* Nút pixel: viền 2px ghép, bóng cứng; bấm thì lún xuống 2px */
 .btn{font:700 12px var(--mono);letter-spacing:.04em;padding:5px 10px;margin:2px;min-height:32px;border:0;background:var(--paper2);color:var(--fg);cursor:pointer;
