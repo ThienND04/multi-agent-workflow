@@ -431,12 +431,10 @@ function updateComposer(a){
  }
 }
 // Hàng tab: nút dựng một lần theo bộ tab của agent, đổi tab chỉ đổi đánh dấu (nút giữ nguyên, tiêu điểm bàn phím không
-// mất). Mũi tên trái/phải chuyển tab như mọi role=tab. Agent có tab Trò chuyện thì bảng cao cố định ở mọi tab, đổi tab
-// hàng tab không nhảy chỗ
+// mất). Mũi tên trái/phải chuyển tab như mọi role=tab. Bảng cao cố định (style.css) nên đổi tab hàng tab không nhảy chỗ
 function selectTab(key){OPEN.set('tab:'+openId,key);KEY_DETAIL='';if(key==='chat')CHAT_STICK=true;showDetail()}
 function renderTabs(a){
  const tabs=detailTabs(a),cur=detailTab(a),k=JSON.stringify(tabs);
- $('#detail').classList.toggle('chat',tabs.some(t=>t[0]==='chat'));
  if(DETAIL.tabsKey!==k){
   DETAIL.tabsKey=k;DETAIL.tabs.replaceChildren();DETAIL.tabs.hidden=tabs.length<2;
   DETAIL.tabBtns=tabs.map(([key,label],i)=>{

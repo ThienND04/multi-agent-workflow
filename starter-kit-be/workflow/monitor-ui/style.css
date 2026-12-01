@@ -106,10 +106,10 @@ td{padding:3px 6px;border-top:1px dashed var(--line);vertical-align:top}
 td:last-child{white-space:nowrap}
 .sq{display:inline-block;width:10px;height:10px;border:2px solid var(--ink);margin-right:8px;vertical-align:-1px;box-shadow:2px 2px 0 rgba(0,0,0,.25)}
 /* Bảng chi tiết agent (08-panels.js showDetail): cột dọc gồm thanh tiêu đề gỗ, hàng tab, phần nội dung (chỉ phần này cuộn),
-   ô soạn tin ở đáy. Tiêu đề, nút ✕, tab và ô soạn luôn thấy dù nội dung dài. Tab Trò chuyện cao cố định (ô soạn không nhảy) */
-#detail{position:fixed;right:20px;bottom:20px;width:min(540px,calc(100% - 40px));max-height:min(78vh,calc(100vh - 40px));display:none;
+   ô soạn tin ở đáy. Tiêu đề, nút ✕, tab và ô soạn luôn thấy dù nội dung dài. Mọi agent, mọi tab cùng một chiều cao: mở
+   agent này rồi agent khác, đổi tab, mép trên và nút ✕ không nhảy chỗ (nội dung ít thì để trống, nhiều thì cuộn trong) */
+#detail{position:fixed;right:20px;bottom:20px;width:min(540px,calc(100% - 40px));height:min(78vh,680px);max-height:calc(100vh - 40px);display:none;
  flex-direction:column;overflow:hidden;padding:4px;z-index:5}
-#detail.chat{height:min(78vh,680px)}
 #detail pre{white-space:pre-wrap;font-size:12px;background:var(--paper2);border:2px solid var(--line);padding:8px;max-height:280px;overflow:auto}
 #detail>.detailHead{flex:none;display:flex;align-items:center;gap:10px;padding:8px 10px 8px 14px;
  background:var(--title);color:var(--onwood);box-shadow:0 4px 0 0 var(--frame)}
@@ -226,8 +226,7 @@ ul.runs li{font-size:13px;margin:3px 0}
 .scopeSel select{font:700 12px var(--mono);color:var(--fg)}
 .repoTag{display:inline-block;margin-left:8px;padding:0 6px;border:2px solid currentColor;font:700 11px var(--mono);opacity:.85}
 @media (max-width:600px){
- #detail{left:8px;right:8px;bottom:8px;width:auto;max-height:72vh}
- #detail.chat{height:72vh}
+ #detail{left:8px;right:8px;bottom:8px;width:auto;height:72vh}
  .dtChip{max-width:38%}
  #help{left:8px;right:8px;bottom:8px;width:auto;max-height:60vh}
  .banner{font-size:16px}.banner.owner{font-size:17px}.banner .small{font-size:13px}
