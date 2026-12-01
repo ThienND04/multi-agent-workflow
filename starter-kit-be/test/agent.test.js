@@ -852,6 +852,35 @@ test('monitor.js: vai reviewer (form, API, trạng thái in_review) và script t
   assert.equal(bad.status, 400, 'vai không có trong danh sách phải bị từ chối');
 });
 
+test('monitor.js API chat: nhắn Master thì xếp tin cho lệnh canh (.ask), nhắn coder thì đánh thức kèm lời nhắn; tin rỗng, ID lạ bị từ chối', async t => {
+  const { repoDir, env } = createTempProject(t);
+  const { port, html } = await startMonitor(t, repoDir, env);
+  const uiToken = html.match(/const UI_TOKEN='([0-9a-f]+)'/)[1];
+  const post = body => httpReq(port, 'POST', '/api/agent/chat', body, { 'X-UI-Token': uiToken });
+
+  const toMaster = await post({ id: 'master-01', text: 'F-001 tới đâu rồi?' });
+  assert.equal(toMaster.status, 200, toMaster.body);
+  const mres = JSON.parse(toMaster.body);
+  assert.equal(mres.queued, true);
+  assert.equal(mres.listening, false, 'chưa có lệnh canh nào');
+  const ask = fs.readFileSync(path.join(repoDir, 'workflow', '.run', 'master-01.ask'), 'utf8').trim().split('\n');
+  assert.equal(JSON.parse(ask[0]).text, 'F-001 tới đâu rồi?');
+  const m01 = mres.state.agents.find(a => a.id === 'master-01');
+  assert.equal(m01.asks, 1);
+  assert.deepEqual(m01.chat.map(m => [m.from, m.kind, m.text]), [['owner', 'ask', 'F-001 tới đâu rồi?']]);
+
+  const toCoder = await post({ id: 'coder-01', text: 'Làm T-01 nhé' });
+  assert.equal(toCoder.status, 200, toCoder.body);
+  assert.equal(run('sh', ['workflow/agent.sh', 'wait', 'coder-01'], { cwd: repoDir, env }).status, 0);
+  const state = JSON.parse((await httpReq(port, 'GET', '/api/state')).body);
+  const c01 = state.agents.find(a => a.id === 'coder-01');
+  assert.ok(c01.chat.some(m => m.from === 'owner' && m.via === 'monitor' && m.text === 'Làm T-01 nhé'), JSON.stringify(c01.chat));
+  assert.ok(c01.chat.some(m => m.from === 'coder-01' && m.kind === 'reply'), 'câu trả lời của lượt hiện trong khung');
+
+  assert.equal((await post({ id: 'coder-01', text: '   ' })).status, 400);
+  assert.equal((await post({ id: 'ghost-01', text: 'x' })).status, 404);
+});
+
 test('monitor.js --demo: có reviewer-01 và việc in_review, script biên dịch được', async t => {
   const { repoDir, env } = createTempProject(t);
   const { port, html } = await startMonitor(t, repoDir, env, ['--demo']);

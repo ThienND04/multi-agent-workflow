@@ -185,7 +185,7 @@ function bannerLines(b){
  return 'flow';
 }
 function closeDetail(){
- const id=openId,key=openKey;openId=null;openKey=null;KEY_DETAIL='';$('#detail').style.display='none';build();
+ const id=openId,key=openKey;openId=null;openKey=null;KEY_DETAIL='';DETAIL.id=null;$('#detail').style.display='none';build();
  const g=findAg($('#office'),key,id);if(g)g.focus({preventScroll:true});
 }
 // Esc đóng bảng đang có tiêu điểm (chi tiết hay chú thích); tiêu điểm ở ngoài cả hai thì đóng chú thích trước, rồi chi tiết
@@ -194,7 +194,8 @@ document.addEventListener('keydown',e=>{
  // đang có pháo hoa ăn mừng: Esc lần này chỉ để tắt nó (partyKey ở 05-fun.js), không đóng bảng đang đọc
  if(PARTY_LABEL)return;
  const ae=document.activeElement;
- if(openId&&$('#detail').contains(ae))closeDetail();
+ // đang gõ dở trong ô nhắn: Esc không đóng bảng, kẻo mất chữ
+ if(openId&&$('#detail').contains(ae)){if(ae.tagName==='TEXTAREA'&&ae.value.trim())return;closeDetail()}
  else if(!$('#help').hidden)setHelpOpen(false,true);
  else if(openId)closeDetail();
 });
@@ -284,71 +285,242 @@ function renderMgr(){
  });
  box.append(t);
 }
+// Tab "Phiên & log": lệnh chạy, phiên hiện tại, đổi phiên cũ, đánh thức không kèm lời nhắn, phiên mới, dừng
 function buildSessionBox(a){
  const box=el('div','sessBox');
- box.append(el('h2',null,'Quản lý Session'));
+ const stMsg=el('p','msgStatus');stMsg.hidden=true;
+ const say=(t,ok)=>{stMsg.textContent=t;stMsg.className='msgStatus '+(ok?'ok':'err');stMsg.hidden=false};
  const sess=a.session;
- const curTxt=sess&&sess.forceNew?'Đang chờ tạo phiên mới ở lần đánh thức kế tiếp':sess&&sess.sessionId?sess.sessionId+' · '+(sess.turnCount||0)+' lượt'+(sess.lastTask?' · '+sess.lastTask:''):'Chưa có session (sẽ tự tạo khi đánh thức)';
- box.append(el('p',null,'Phiên hiện tại: '+curTxt));
- if(sess&&Array.isArray(sess.history)&&sess.history.length){
-  const sel=el('select');
+ const curTxt=sess&&sess.forceNew?'Đang chờ tạo phiên mới ở lần đánh thức kế tiếp':sess&&sess.sessionId?sess.sessionId.slice(0,8)+'… · '+(sess.turnCount||0)+' lượt'+(sess.lastTask?' · '+sess.lastTask:''):'Chưa có (tự tạo khi đánh thức)';
+ const cur=el('p',null,'Phiên hiện tại: ');cur.append(el('code',null,curTxt));if(sess&&sess.sessionId)cur.title=sess.sessionId;
+ box.append(el('h2',null,'Phiên'),cur);
+ if(sess&&Array.isArray(sess.history)&&sess.history.length>1){
+  const sel=el('select');sel.setAttribute('aria-label','Chọn phiên cũ của '+a.id);
   sess.history.forEach(h=>{
-   const opt=el('option',null,h.sessionId.slice(0,8)+'… ('+(h.repo?'repo '+h.repo+', ':'')+(h.turnCount||0)+' lượt'+(h.lastTask?', '+h.lastTask:'')+')');
+   const opt=el('option',null,h.sessionId.slice(0,8)+'… · '+(h.turnCount||0)+' lượt'+(h.lastTask?' · '+h.lastTask:'')+(h.repo?' · '+h.repo:''));
    opt.value=h.sessionId;if(sess.sessionId===h.sessionId)opt.selected=true;sel.append(opt);
   });
   const bUse=el('button','btn','Dùng phiên này');bUse.type='button';bUse.disabled=a.running;
-  bUse.onclick=async()=>{try{await apiPost('/api/agent/use',{id:a.id,sessionId:sel.value})}catch(err){alert(err.message)}};
-  const row=el('div','rowAct');row.append(sel,bUse);box.append(row);
+  bUse.onclick=async()=>{try{await apiPost('/api/agent/use',{id:a.id,sessionId:sel.value});say('Đã chuyển sang phiên '+sel.value.slice(0,8)+'…',true)}catch(err){say(err.message)}};
+  const row=el('div','rowAct sessPick');row.append(sel,bUse);box.append(row);
  }
- if(a.cliTool){
-  const ta=el('textarea');ta.rows=2;ta.placeholder='Lời nhắn gửi cho '+a.id+' (tuỳ chọn nếu đã có file to: '+a.id+')...';
-  const chkLbl=el('label');chkLbl.style.fontSize='12px';const chk=document.createElement('input');chk.type='checkbox';chkLbl.append(chk,document.createTextNode(' Tạo phiên mới (--new)'));
-  const stMsg=el('p','msgStatus');stMsg.hidden=true;
-  const row=el('div','rowAct');
-  const bWake=el('button','btn pri',a.running?'Đang chạy...':'Đánh thức');bWake.type='button';bWake.disabled=a.running;
-  bWake.onclick=async()=>{stMsg.hidden=true;try{const r=await apiPost('/api/agent/wake',{id:a.id,msg:ta.value,newSession:chk.checked});ta.value='';chk.checked=false;stMsg.textContent='Đã đánh thức (session: '+((r.result&&r.result.sessionId)||'...')+')';stMsg.className='msgStatus ok';stMsg.hidden=false}catch(err){stMsg.textContent=err.message;stMsg.className='msgStatus err';stMsg.hidden=false}};
-  const bNew=el('button','btn warn','Phiên mới');bNew.type='button';bNew.disabled=a.running;
-  bNew.onclick=async()=>{stMsg.hidden=true;try{const r=await apiPost('/api/agent/new',{id:a.id});stMsg.textContent=r.msg;stMsg.className='msgStatus ok';stMsg.hidden=false}catch(err){stMsg.textContent=err.message;stMsg.className='msgStatus err';stMsg.hidden=false}};
-  row.append(bWake,bNew);
-  if(a.running){const bStop=el('button','btn bad','Dừng');bStop.type='button';bStop.onclick=async()=>{try{await apiPost('/api/agent/stop',{id:a.id})}catch(err){stMsg.textContent=err.message;stMsg.className='msgStatus err';stMsg.hidden=false}};row.append(bStop)}
-  box.append(ta,chkLbl,row,stMsg);
- }else if(a.role==='master'){
-  box.append(el('p','muted','Master này mở thủ công ở terminal (claude, agy hoặc opencode). Muốn điều khiển từ web, tạo hoặc sửa sang chế độ auto trong Quản lý Agent.'));
+ const row=el('div','rowAct');
+ const bWake=el('button','btn pri',a.running?'Đang chạy…':'Đánh thức');bWake.type='button';bWake.disabled=a.running;
+ bWake.title='Chạy các file đang chờ '+a.id+' (to: '+a.id+'), không kèm lời nhắn. Muốn nhắn thì dùng tab Trò chuyện';
+ bWake.onclick=async()=>{try{await apiPost('/api/agent/wake',{id:a.id});say('Đã đánh thức '+a.id,true)}catch(err){say(err.message)}};
+ const bNew=el('button','btn warn','Phiên mới');bNew.type='button';bNew.disabled=a.running;bNew.title='Lần đánh thức kế tiếp mở phiên CLI mới (ngữ cảnh sạch)';
+ bNew.onclick=async()=>{try{const r=await apiPost('/api/agent/new',{id:a.id});say(r.msg||'Đã đặt phiên mới',true)}catch(err){say(err.message)}};
+ row.append(bWake,bNew);
+ if(a.running){const bStop=el('button','btn bad','Dừng');bStop.type='button';bStop.onclick=async()=>{try{await apiPost('/api/agent/stop',{id:a.id});say('Đã dừng '+a.id,true)}catch(err){say(err.message)}};row.append(bStop)}
+ box.append(row,stMsg);
+ return box;
+}
+/* ---------- Bảng chi tiết agent: thanh tiêu đề, tab, khung trò chuyện ----------
+ Khung dựng một lần cho mỗi agent đang mở (DETAIL); mỗi lần làm mới (3 giây) chỉ vẽ lại nội dung tab đang xem, nên ô soạn
+ tin (nằm ngoài phần vẽ lại) giữ nguyên chữ đang gõ và tiêu điểm. Chỉ phần nội dung cuộn: tiêu đề, tab, ô soạn luôn thấy.
+ Tab nhớ theo agent (OPEN 'tab:<ID>'). Trò chuyện: Đại ca nhắn coder, tester (đánh thức kèm lời nhắn) hay Master (xếp vào
+ .run/<ID>.ask, lệnh canh inbox giao vào đúng phiên chat của Master); câu trả lời cuối mỗi lượt hiện bên trái. */
+const DETAIL={id:null,shape:'',tabsKey:'',chipsKey:'',chip:null,sub:null,tabs:null,pane:null,box:null,ta:null,send:null,note:null,res:null,chips:null,newWrap:null,newChk:null};
+let CHAT_STICK=false,CHAT_SENDING=false;
+// Nhắn được từ monitor: Master trong phiên chat (không có CLI, nhận qua inbox) hay agent chạy qua agent.js (có CLI)
+const canChat=a=>!!a&&(!!a.cliTool||a.role==='master');
+function detailTabs(a){
+ if(!a)return[['info','Việc']];
+ if(a.role==='master')return a.cliTool?[['chat','Trò chuyện'],['info','Tính năng'],['sess','Phiên & log']]:[['chat','Trò chuyện'],['info','Tính năng']];
+ const t=canChat(a)?[['chat','Trò chuyện']]:[];
+ t.push(['info','Việc']);
+ if(a.cliTool||a.session||a.lastLog)t.push(['sess','Phiên & log']);
+ return t;
+}
+function detailTab(a){const tabs=detailTabs(a),k=OPEN.get('tab:'+openId);return tabs.some(t=>t[0]===k)?k:tabs[0][0]}
+const detailShape=a=>JSON.stringify(a?[a.id,a.role,a.mode,a.cliTool,detailTabs(a).map(t=>t[0])]:[openId]);
+// Chip trạng thái ở thanh tiêu đề: luôn có chữ, màu chỉ là phụ
+function statusOf(a){
+ if(!a)return{t:'Chưa khai báo',c:'bad'};
+ if(a.paused)return{t:'Tạm dừng',c:'bad'};
+ if(a.running)return{t:'Đang chạy'+(a.sub||a.job?' · '+(a.sub||a.job):''),c:'run'};
+ if(a.role==='master'){if(a.nowWait)return{t:'Chờ bạn',c:'wait'};if(a.listening)return{t:'Đang canh',c:'run'};return{t:a.now?'Đang làm':'Rảnh',c:''}}
+ return a.pending&&a.pending.length?{t:a.pending.length+' việc chờ',c:'wait'}:{t:'Rảnh',c:''};
+}
+function buildDetailShell(d,a){
+ d.replaceChildren();
+ const head=el('div','detailHead'),titles=el('div','dtTitles');
+ const h=el('h2',null,openId);h.id='detailTitle';h.tabIndex=-1;
+ const sub=el('p','dtSub');titles.append(h,sub);
+ const chip=el('span','dtChip');
+ const close=el('button','btn close','✕');close.type='button';close.setAttribute('aria-label','Đóng chi tiết');close.title='Đóng (Esc)';close.onclick=closeDetail;
+ head.append(titles,chip,close);
+ const tabs=el('div','dtTabs');tabs.setAttribute('role','tablist');tabs.setAttribute('aria-label','Mục của '+openId);
+ const pane=el('div','dtPane');pane.setAttribute('role','tabpanel');pane.tabIndex=-1;
+ const c=buildComposer();
+ d.append(head,tabs,pane,c.box);
+ Object.assign(DETAIL,{id:openId,shape:detailShape(a),tabsKey:'',chipsKey:'',chip,sub,tabs,pane,...c});
+ KEY_DETAIL='';
+}
+function buildComposer(){
+ const box=el('form','composer');box.hidden=true;
+ const chips=el('div','qchips');
+ const ta=el('textarea');ta.rows=2;ta.setAttribute('aria-label','Tin nhắn');
+ const row=el('div','composeRow');
+ const newWrap=el('label','newSess');const newChk=document.createElement('input');newChk.type='checkbox';
+ newWrap.append(newChk,document.createTextNode(' Phiên mới'));newWrap.title='Mở phiên CLI mới (ngữ cảnh sạch) cho tin này';
+ const note=el('p','composeNote');
+ const send=el('button','btn pri','Gửi');send.type='submit';
+ row.append(note,newWrap,send);
+ const res=el('p','msgStatus');res.hidden=true;
+ box.append(chips,ta,row,res);
+ // Enter gửi, Shift+Enter xuống dòng; đang gõ dấu (bộ gõ đang ghép chữ) thì Enter không gửi
+ ta.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&e.keyCode!==229){e.preventDefault();sendChat()}});
+ ta.addEventListener('input',()=>autoGrow(ta));
+ box.addEventListener('submit',e=>{e.preventDefault();sendChat()});
+ return{box,ta,send,note,res,chips,newWrap,newChk};
+}
+const CHAT_TA_MAX_PX=180;
+const autoGrow=ta=>{ta.style.height='auto';ta.style.height=Math.min(ta.scrollHeight,CHAT_TA_MAX_PX)+'px'};
+function composeResult(t,ok){const r=DETAIL.res;if(!r)return;r.textContent=t;r.className='msgStatus '+(ok?'ok':'err');r.hidden=!t}
+async function sendChat(){
+ const a=S&&S.agents.find(x=>x.id===openId),text=DETAIL.ta.value.trim();
+ if(!a||!text||CHAT_SENDING||DETAIL.send.disabled)return;
+ CHAT_SENDING=true;DETAIL.send.disabled=true;composeResult('Đang gửi…',true);
+ try{
+  const r=await apiPost('/api/agent/chat',{id:a.id,text,newSession:!!DETAIL.newChk.checked});
+  DETAIL.ta.value='';autoGrow(DETAIL.ta);DETAIL.newChk.checked=false;CHAT_STICK=true;
+  composeResult(r.queued?(r.listening?'Đã gửi: Master đang canh, sẽ nhận ngay.':'Đã xếp hàng: Master chưa canh, tin tới khi Master bật canh (hay gõ thẳng trong VS Code).'):'Đã gửi, '+a.id+' đang làm.',true);
+ }catch(err){composeResult(err.message,false)}
+ finally{CHAT_SENDING=false;updateComposer(S.agents.find(x=>x.id===openId))}
+}
+// Câu nói nhanh cho Master: lấy từ việc đang chờ Đại ca của các tính năng Master cầm ("đạt", "duyệt"…)
+function masterQuickSays(a){
+ const ids=new Set(masterFeatures(a).map(f=>f.id));
+ const says=S.owner.filter(o=>ids.has(o.feature)).map(o=>ownerAction(o).say).filter(Boolean);
+ return[...new Set([...says,'Xử lý việc đang chờ'])];
+}
+function updateComposer(a){
+ const tab=detailTab(a),on=tab==='chat'&&canChat(a);
+ DETAIL.box.hidden=!on;
+ if(!on)return;
+ const isM=a.role==='master'&&!a.cliTool,demo=isDemo();
+ DETAIL.ta.placeholder='Nhắn '+a.id+'… (Enter gửi, Shift+Enter xuống dòng)';
+ DETAIL.newWrap.hidden=isM;
+ let note='',busy=false;
+ if(demo){note='Xem thử: không gửi được';busy=true}
+ else if(isM)note=(a.listening?'● Master đang canh: tin tới phiên chat ngay':'○ Master chưa canh: tin chờ tới khi Master bật canh')+(a.asks?' · '+a.asks+' tin chưa chuyển':'');
+ else if(a.running){note=a.id+' đang chạy: nhắn được khi xong';busy=true}
+ else if(a.paused){note='Đang tạm dừng: nhắn vẫn đánh thức được'}
+ DETAIL.note.textContent=note;DETAIL.note.className='composeNote'+(isM&&a.listening?' ok':'');
+ DETAIL.send.disabled=busy||CHAT_SENDING;DETAIL.ta.disabled=demo;
+ const says=isM?masterQuickSays(a):[],k=JSON.stringify(says);
+ if(k!==DETAIL.chipsKey){
+  DETAIL.chipsKey=k;DETAIL.chips.replaceChildren();DETAIL.chips.hidden=!says.length;
+  says.forEach(s=>{const b=el('button','btn qchip',s);b.type='button';b.title='Điền "'+s+'" vào ô nhắn';
+   b.onclick=()=>{DETAIL.ta.value=s;autoGrow(DETAIL.ta);DETAIL.ta.focus()};DETAIL.chips.append(b)});
+ }
+}
+function renderTabs(a){
+ const tabs=detailTabs(a),cur=detailTab(a),k=JSON.stringify([tabs,cur]);
+ $('#detail').classList.toggle('chat',cur==='chat');
+ if(DETAIL.tabsKey===k)return;
+ DETAIL.tabsKey=k;DETAIL.tabs.replaceChildren();DETAIL.tabs.hidden=tabs.length<2;
+ tabs.forEach(([key,label])=>{
+  const b=el('button','dtTab'+(key===cur?' on':''),label);b.type='button';b.setAttribute('role','tab');b.setAttribute('aria-selected',String(key===cur));
+  b.onclick=()=>{OPEN.set('tab:'+openId,key);KEY_DETAIL='';if(key==='chat')CHAT_STICK=true;showDetail();b.focus({preventScroll:true})};
+  DETAIL.tabs.append(b);
+ });
+}
+// Một tin trong khung trò chuyện. Mốc hệ thống (bắt đầu lượt, đã chuyển tin) là một dòng nhỏ ở giữa
+const LONG_MSG_CHARS=600,LONG_MSG_LINES=8;
+function chatItem(m,a,chat,i){
+ if(m.from==='system')return el('p','cSys',hm(m.at)+' · '+m.text);
+ const mine=m.from==='owner',box=el('div','cMsg '+(mine?'me':'them')+(m.exit?' fail':''));
+ const meta=el('p','cMeta');
+ meta.append(el('b',null,mine?'Bạn':m.from),document.createTextNode(' · '+sinceVi(m.at)+(m.task?' · '+m.task:'')+(mine&&m.via&&m.via!=='monitor'?' · qua '+m.via:'')));
+ if(m.exit)meta.append(el('span','cExit','lỗi mã '+m.exit));
+ // Tin Đại ca gửi Master: đã chuyển vào phiên chat chưa (có mốc "đã chuyển" sau nó)
+ if(m.kind==='ask'){const got=chat.slice(i+1).some(x=>x.from==='system'&&x.kind==='delivered');meta.append(el('span','cAsk'+(got?' ok':''),got?'Master đã nhận':'chờ Master nhận'))}
+ const body=el('div','cText',m.text);
+ box.append(meta,body);
+ const long=m.text.length>LONG_MSG_CHARS||m.text.split('\n').length>LONG_MSG_LINES;
+ if(long){
+  const key='msg:'+a.id+':'+m.at+':'+i,open=OPEN.get(key)===true;
+  body.classList.toggle('clamp',!open);
+  const more=el('button','btn more',open?'Thu gọn':'Xem thêm');more.type='button';
+  more.onclick=()=>{OPEN.set(key,!open);KEY_DETAIL='';showDetail()};
+  box.append(more);
  }
  return box;
 }
-function showDetail(){
- const d=$('#detail');const a=S.agents.find(x=>x.id===openId);d.style.display='block';
- const isM=!!a&&a.role==='master';
- // làm mới 3 giây: dữ liệu không đổi, bạn đang bôi đen chữ hoặc đang gõ trong ô nhập thì giữ nguyên bảng.
- // Bảng của Master còn theo các tính năng Master phụ trách và theo phút (thẻ "Đã chờ bạn")
- const k=isM?masterDetailKey(a):JSON.stringify([openId,a||null]);
- if(k===KEY_DETAIL||selIn(d)||isEditingIn(d))return;
+function chatPane(pane,a){
+ const isM=a.role==='master'&&!a.cliTool;
+ if(isM&&a.now)pane.append(el('p','dtNow'+(a.nowWait?' wait':''),'Đang làm: '+a.now));
+ const chat=a.chat||[];
+ const log=el('div','cLog');log.setAttribute('role','log');log.setAttribute('aria-live','polite');
+ if(!chat.length)log.append(el('p','cEmpty',isM
+  ?'Chưa có tin nào. Nhắn ở ô dưới: tin vào thẳng phiên chat của '+a.id+' (khi Master đang canh), Master trả lời lại ở đây.'
+  :'Chưa có tin nào. Câu trả lời cuối mỗi lượt chạy của '+a.id+' sẽ hiện ở đây; nhắn ở ô dưới là đánh thức kèm lời nhắn.'));
+ chat.forEach((m,i)=>log.append(chatItem(m,a,chat,i)));
+ pane.append(log);
+}
+// Một lần chạy: "14:13 → 14:16 F-009 T-12" kèm chip mã thoát; khác ngày thì ghi ngày
+function runItem(h){
+ const li=el('li'),day=(h.start||'').split('T')[0],today=new Date().toISOString().slice(0,10);
+ const t=(day&&day!==today?day.slice(5)+' ':'')+((h.start||'').split('T')[1]||h.start||'?')+' → '+((h.end||'').split('T')[1]||h.end||'…');
+ const m=String(h.what||'').match(/exit=(\d+)/),what=String(h.what||'').replace(/\s*exit=\d+/,'').replace(/\s*session=\S+/,'');
+ li.append(el('code',null,t),document.createTextNode(' '+what+' '));
+ if(m)li.append(el('span','runExit'+(m[1]==='0'?' ok':''),m[1]==='0'?'xong':'lỗi '+m[1]));
+ const sid=String(h.what||'').match(/session=(\S+)/);if(sid)li.title='Phiên '+sid[1];
+ return li;
+}
+function logBlock(box,a){
+ box.append(el('h2',null,'Log gần nhất'));
+ if(a.lastLog)box.append(el('p','muted',a.lastLog.name+(a.lastLog.mtime?' · '+new Date(a.lastLog.mtime).toLocaleString('vi-VN',{hour12:false}):'')),el('pre',null,a.lastLog.tail||'(trống)'));
+ else box.append(el('p','muted','Chưa có log (agent subagent hoặc đánh thức tay, hoặc chưa được đánh thức lần nào).'));
+}
+function infoPane(pane,a){
+ if(a.role==='master'){masterDetail(pane,a);if(a.running||a.paused)pane.append(el('p',null,runLine(a)));return}
+ pane.append(el('p',a.nowWait?'act':null,runLine(a)));
+ pane.append(el('h2',null,'File đang chờ'));
+ if(a.pending.length){const ul=el('ul');a.pending.forEach(p=>{const li=el('li');li.append(el('code',null,p));ul.append(li)});pane.append(ul)}else pane.append(el('p','muted','Không có.'));
+ if(a.hist&&a.hist.length){pane.append(el('h2',null,'Các lần chạy gần đây'));const ul=el('ul','runs');a.hist.forEach(h=>ul.append(runItem(h)));pane.append(ul)}
+ if(!detailTabs(a).some(t=>t[0]==='sess'))logBlock(pane,a);
+}
+function sessPane(pane,a){
+ const how=el('p','muted',a.role+' · '+((Object.hasOwn(MODE_NAME,a.mode)&&MODE_NAME[a.mode])||'đánh thức tay'));
+ pane.append(how);
+ if(a.note)pane.append(el('pre','cmdLine',a.note));
+ if(!isDemo()&&a.cliTool)pane.append(buildSessionBox(a));
+ logBlock(pane,a);
+}
+// Khoá vẽ lại nội dung tab: đổi tab, dữ liệu của tab đổi thì vẽ lại; không thì giữ nguyên (chữ đang bôi đen, chỗ cuộn)
+function paneKey(a,tab){
+ if(!a)return JSON.stringify([openId,null]);
+ if(tab==='chat')return JSON.stringify([tab,openId,a.chat,a.now,a.nowWait,a.listening,minuteNow()]);
+ if(tab==='info')return a.role==='master'?JSON.stringify([tab,masterDetailKey(a),a.running,a.paused]):JSON.stringify([tab,openId,a.pending,a.hist,a.running,a.sub,a.job,a.paused,a.now,a.lastLog&&a.lastLog.mtime]);
+ return JSON.stringify([tab,openId,a.session,a.running,a.mode,a.note,a.lastLog]);
+}
+function renderPane(a){
+ const tab=detailTab(a),pane=DETAIL.pane,k=paneKey(a,tab);
+ if(k===KEY_DETAIL||selIn(pane)||isEditingIn(pane))return;
+ // Khung trò chuyện bám đáy: đang ở đáy (hay vừa gửi, vừa mở tab) thì tin mới hiện ra; đang kéo lên đọc thì đứng yên
+ const stick=tab==='chat'&&(CHAT_STICK||!KEY_DETAIL||pane.scrollHeight-pane.scrollTop-pane.clientHeight<40);
  KEY_DETAIL=k;
- // dựng lại bảng xoá nút Đóng hay tiêu đề đang giữ tiêu điểm: nhớ để trả lại, kẻo Tab phải đi lại từ đầu trang
- const ae=document.activeElement,refocus=d.contains(ae)?(ae.tagName==='BUTTON'?'button':'#detailTitle'):null;
- keepScroll(d,()=>{
-  d.replaceChildren();
-  // Thanh tiêu đề dính ở đầu khung (CSS position:sticky): khung dài cuộn xuống vẫn thấy tên agent và nút đóng
-  const head=el('div','detailHead');
-  const close=el('button','btn close','✕');close.type='button';close.setAttribute('aria-label','Đóng chi tiết');close.title='Đóng (Esc)';close.onclick=closeDetail;
-  const h=el('h2',null,openId);h.id='detailTitle';h.tabIndex=-1;head.append(h,close);d.append(head);
-  if(!a){d.append(el('p',null,'Agent này được nhắc trong file nhưng chưa có trong workflow/agents.txt, nên watch.sh không đánh thức được.'));return}
-  d.append(el('p',null,a.role+' · '+((Object.hasOwn(MODE_NAME,a.mode)&&MODE_NAME[a.mode])||'đánh thức tay')+(a.note?' · '+a.note:'')));
-  // Master: dòng .now nằm ở mục "Đang làm" của bảng riêng; chỉ ghi dòng chạy khi Master chạy ngầm hay tạm dừng
-  if(!isM||a.running||a.paused)d.append(el('p',a.nowWait?'act':null,runLine(a)));
-  if(isM)masterDetail(d,a);
-  if(!isDemo())d.append(buildSessionBox(a));
-  d.append(el('h2',null,'File đang chờ'));
-  if(a.pending.length){const ul=el('ul');a.pending.forEach(p=>{const li=el('li');li.append(el('code',null,p));ul.append(li)});d.append(ul)}else d.append(el('p','muted','Không có.'));
-  if(a.hist&&a.hist.length){d.append(el('h2',null,'Các lần chạy gần đây'));const ul=el('ul');
-   a.hist.forEach(h=>{const li=el('li');li.append(el('code',null,(h.start||'').replace('T',' ')+' → '+((h.end||'').split('T')[1]||h.end)),document.createTextNode(' '+h.what));ul.append(li)});d.append(ul)}
-  if(isM&&!a.lastLog)return; // Master là phiên chat: thường không có log của watch.sh, bỏ hẳn mục log
-  d.append(el('h2',null,'Log gần nhất'));
-  if(a.lastLog)d.append(el('p','muted',a.lastLog.name+(a.lastLog.mtime?' · '+new Date(a.lastLog.mtime).toLocaleString('vi-VN',{hour12:false}):'')),el('pre',null,a.lastLog.tail||'(trống)'));
-  else d.append(el('p','muted','Chưa có log (agent subagent hoặc đánh thức tay, hoặc chưa được đánh thức lần nào).'));
+ keepScroll(pane,()=>{
+  pane.replaceChildren();
+  if(!a){pane.append(el('p',null,'Agent này được nhắc trong file nhưng chưa có trong workflow/agents.txt, nên watch.sh không đánh thức được.'));return}
+  if(tab==='chat')chatPane(pane,a);else if(tab==='sess')sessPane(pane,a);else infoPane(pane,a);
  });
- if(refocus){const n=d.querySelector(refocus);if(n)n.focus({preventScroll:true})}
+ if(stick){pane.scrollTop=pane.scrollHeight;CHAT_STICK=false}
+}
+// Làm mới bảng chi tiết (mở agent, mỗi 3 giây, sau mỗi thao tác). Khung dựng lại chỉ khi đổi agent hay agent đổi vai,
+// chế độ: còn lại chỉ cập nhật chip trạng thái, tab, ô soạn và nội dung tab đang xem
+function showDetail(){
+ const d=$('#detail'),a=S.agents.find(x=>x.id===openId);d.style.display='flex';
+ if(DETAIL.id!==openId||DETAIL.shape!==detailShape(a))buildDetailShell(d,a);
+ // Master không có CLI là phiên chat Đại ca đang mở (VS Code…), không phải "đánh thức tay" như agent manual khác
+ DETAIL.sub.textContent=!a?'chưa khai báo trong agents.txt':a.role+' · '+(a.cliTool||(a.role==='master'?'phiên chat':(Object.hasOwn(MODE_NAME,a.mode)&&MODE_NAME[a.mode])||a.mode));
+ const s=statusOf(a);DETAIL.chip.textContent=s.t;DETAIL.chip.className='dtChip'+(s.c?' '+s.c:'');DETAIL.chip.title=s.t;
+ renderTabs(a);
+ if(a)updateComposer(a);else DETAIL.box.hidden=true;
+ renderPane(a);
 }
 /* ---------- Bảng chi tiết riêng cho Master ----------
  Master là phiên chat: không có log của watch.sh, phần chung gần như trống. Ở đây hiện điều Đại ca cần biết về phiên đó:

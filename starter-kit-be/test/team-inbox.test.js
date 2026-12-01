@@ -235,6 +235,60 @@ test('inbox: việc đã báo mà bị sửa sau lần báo (mở lại rồi qu
   assert.match(again.stdout, /T-01\.md: status verified \(mới\)/);
 });
 
+// ---------- Khung trò chuyện của monitor ----------
+
+const chatOf = (p, id) => {
+  const f = path.join(p.runDir, 'chat', `${id}.jsonl`);
+  return fs.existsSync(f) ? fs.readFileSync(f, 'utf8').trim().split('\n').filter(Boolean).map(l => JSON.parse(l)) : [];
+};
+
+test('chat: lượt chạy ghi tin Đại ca (monitor, Telegram), mốc bắt đầu và câu trả lời; lượt do watch.sh gọi không có tin Đại ca', t => {
+  const p = createProject(t);
+  p.write({ 'F-001-a/SPEC.md': spec('F-001', 'master-01'), 'F-001-a/tasks/T-01.md': task({ to: 'coder-01' }) });
+  assert.equal(p.agentSh('run', 'coder-01', '--msg', 'Nhớ thêm test biên', '--from', 'Đại ca (monitor)').status, 0);
+  assert.equal(p.agentSh('run', 'coder-01', '--msg', 'Làm nhanh nhé', '--from', 'Đại ca (Telegram)').status, 0);
+  assert.equal(p.agentSh('run', 'coder-01').status, 0);
+  const chat = chatOf(p, 'coder-01');
+  const owner = chat.filter(m => m.from === 'owner');
+  assert.deepEqual(owner.map(m => [m.via, m.text]), [['monitor', 'Nhớ thêm test biên'], ['telegram', 'Làm nhanh nhé']]);
+  assert.equal(chat.filter(m => m.from === 'system' && m.kind === 'start').length, 3);
+  const replies = chat.filter(m => m.from === 'coder-01' && m.kind === 'reply');
+  assert.equal(replies.length, 3);
+  assert.equal(replies[0].text, 'ok');
+  assert.equal(replies[0].exit, 0);
+  assert.equal(replies[0].task, 'F-001 T-01');
+});
+
+test('say: ghi câu trả lời của Master vào khung trò chuyện; ID lạ hay câu rỗng thì báo lỗi', t => {
+  const p = createProject(t);
+  const r = p.agentSh('say', 'master-01', '--text', 'Dạ, em làm ngay');
+  assert.equal(r.status, 0, r.stderr);
+  const chat = chatOf(p, 'master-01');
+  assert.equal(chat.length, 1);
+  assert.equal(chat[0].from, 'master-01');
+  assert.equal(chat[0].text, 'Dạ, em làm ngay');
+  assert.notEqual(p.agentSh('say', 'ghost-01', '--text', 'x').status, 0);
+  assert.notEqual(p.agentSh('say', 'master-01', '--text', '  ').status, 0);
+});
+
+test('inbox: tin Đại ca nhắn từ monitor (.ask) được giao ngay vào phiên Master, có hướng dẫn trả lời, ghi mốc đã chuyển; --stay canh cả khi hết việc', t => {
+  const p = createProject(t);
+  p.write({ 'F-001-a/SPEC.md': spec('F-001', 'master-01'), 'F-001-a/tasks/T-01.md': task({ to: 'none', status: 'in_test' }) });
+  fs.mkdirSync(p.runDir, { recursive: true });
+  // --stay: không còn việc ở agent khác vẫn canh tới hết giờ (mã 3) thay vì thoát "Không còn việc"
+  const idle = p.agentSh('inbox', 'master-01', '--stay', '--poll-ms', FAST_POLL_MS, '--timeout', '0.01');
+  assert.equal(idle.status, EXIT_STATE, idle.stdout);
+
+  const askFile = path.join(p.runDir, 'master-01.ask');
+  fs.writeFileSync(askFile, `${JSON.stringify({ at: Date.now(), text: 'F-001 xong chưa em?' })}\n`);
+  const r = p.agentSh('inbox', 'master-01', '--stay', '--poll-ms', FAST_POLL_MS, '--timeout', '0.05');
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /Lời nhắn từ Đại ca \(monitor\) lúc \d\d:\d\d: F-001 xong chưa em\?/);
+  assert.match(r.stdout, /sh workflow\/agent\.sh say master-01 --text/);
+  assert.equal(fs.existsSync(askFile), false, 'tin đã giao thì không giao lại');
+  assert.ok(chatOf(p, 'master-01').some(m => m.from === 'system' && m.kind === 'delivered'));
+});
+
 // ---------- watch.sh ----------
 
 test('watch.sh --lint: báo người của đội khác, Master khác, dòng #team sai; làn nhanh và việc đã xong thì không', t => {

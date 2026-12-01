@@ -140,6 +140,21 @@ function demoSetup() {
     put('.run/master-03.now', step === 4 ? 'Chờ bạn: xem lại nút Lưu\n' : 'Sửa nút Lưu ở trang hồ sơ (làn trực tiếp)\n');
     // cảnh 1: coder-05 được giao việc ở F-101, đi từ cây nước vào bàn
     if (step === 1 || step === 2) { task(f1, 'T-05', 'Ghi log đăng nhập', 'in_progress', 'coder-05', 'coder-05', 'tester-01'); put('.run/coder-05.sub', 'F-101 T-05\n'); }
+    // Khung trò chuyện: coder-03 (auto) có vài lượt, master-01 đang canh và đã trả lời một tin từ monitor
+    const ms = Date.now(), min = 60 * 1000, line = o => JSON.stringify(o) + '\n';
+    put('.run/chat/coder-03.jsonl', [
+      { at: ms - 50 * min, from: 'system', kind: 'start', task: 'F-101 T-03', text: 'Bắt đầu F-101 T-03' },
+      { at: ms - 38 * min, from: 'coder-03', kind: 'reply', task: 'F-101 T-03', exit: 0, text: 'Đã thêm giới hạn 5 lần thử mỗi 15 phút cho POST /otp/verify.\n- service: đếm số lần sai theo số điện thoại (Redis, TTL 15 phút)\n- trả 429 kèm retryAfter khi quá giới hạn\nTest xanh (12 ca mới). Chuyển T-03 sang in_test cho tester-01.' },
+      { at: ms - 20 * min, from: 'owner', via: 'monitor', text: 'Giới hạn 5 lần có áp dụng cho cả gửi lại mã không?' },
+      { at: ms - 20 * min, from: 'system', kind: 'start', task: 'F-101 T-03', text: 'Bắt đầu F-101 T-03' },
+      { at: ms - 18 * min, from: 'coder-03', kind: 'reply', task: 'F-101 T-03', exit: 1, text: 'Chưa: gửi lại mã đang dùng giới hạn riêng (3 lần/giờ). Em hỏi Master để chốt (D-02).' },
+    ].map(line).join(''));
+    put('.run/master-01.listen', Math.floor(ms / 1000) + ' 1\n');
+    put('.run/chat/master-01.jsonl', [
+      { at: ms - 9 * min, from: 'owner', via: 'monitor', kind: 'ask', text: 'F-103 xuất CSV cần những cột nào thì hỏi anh trước khi viết SPEC nhé' },
+      { at: ms - 9 * min, from: 'system', kind: 'delivered', text: 'Đã chuyển 1 tin vào phiên chat của master-01' },
+      { at: ms - 7 * min, from: 'master-01', kind: 'reply', via: 'chat', text: 'Dạ Đại ca. Em đang làm rõ F-103: em sẽ đưa 2 phương án cột (tối thiểu / đầy đủ) trong phiên chat để Đại ca chọn.' },
+    ].map(line).join(''));
   };
   let step = 0;
   const next = () => { try { scene(step % 5); } catch (e) { console.error(e.message); } step++; };
@@ -274,6 +289,39 @@ function readAgentSession(id) {
   }
 }
 
+// ---------- Khung trò chuyện ----------
+// .run/chat/<ID>.jsonl (agent.js ghi câu trả lời mỗi lượt, lệnh say, monitor ghi tin Đại ca gửi Master). Chỉ đọc phần
+// cuối file: trang làm mới 3 giây một lần
+const CHAT_TAIL_BYTES = 96 * 1024;
+const CHAT_TAIL_ITEMS = 60;
+const MAX_CHAT_TEXT = 4000;
+const LISTEN_STALE_MS = 60 * 1000;
+function readChat(id) {
+  const file = path.join(RUNDIR, 'chat', id + '.jsonl');
+  let text = '';
+  try {
+    const size = fs.statSync(file).size, fd = fs.openSync(file, 'r');
+    const len = Math.min(size, CHAT_TAIL_BYTES), buf = Buffer.alloc(len);
+    fs.readSync(fd, buf, 0, len, size - len); fs.closeSync(fd);
+    text = buf.toString('utf8');
+    if (len < size) text = text.slice(text.indexOf('\n') + 1);
+  } catch { return []; }
+  return text.split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return null; } })
+    .filter(m => m && typeof m.text === 'string').slice(-CHAT_TAIL_ITEMS)
+    .map(m => ({ at: Number(m.at) || 0, from: String(m.from || ''), kind: m.kind || '', via: m.via || '', task: m.task || '',
+      exit: typeof m.exit === 'number' ? m.exit : null, text: m.text }));
+}
+function appendChatLine(id, entry) {
+  const dir = path.join(RUNDIR, 'chat');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.appendFileSync(path.join(dir, id + '.jsonl'), JSON.stringify({ at: Date.now(), ...entry }) + '\n', 'utf8');
+}
+// Master đang tự canh hộp thư (agent.sh inbox): nhịp tim .run/<ID>.listen "<giây epoch> <pid>" còn mới
+function isListening(id) {
+  const sec = Number(read(path.join(RUNDIR, id + '.listen')).trim().split(/\s+/)[0]);
+  return Number.isFinite(sec) && sec > 0 && Date.now() - sec * 1000 < LISTEN_STALE_MS;
+}
+
 function state() {
   const agents = readAgents();
   // Chỉ Master ghi .now. Coder, Tester (subagent cũng nạp CLAUDE.md) lỡ ghi thì bỏ qua, kẻo "Chờ bạn:" của họ
@@ -305,6 +353,10 @@ function state() {
     // Lịch sử các lần Master gọi subagent: .run/<id>.hist, mỗi dòng "<bắt đầu> <xong> <F-NNN> <T-xx> <kết quả>"
     a.hist = read(path.join(W, '.run', a.id + '.hist')).split(/\r?\n/).filter(l => l.trim()).slice(-6).reverse()
       .map(l => { const p = l.trim().split(/\s+/); return { start: p[0] || '', end: p[1] || '', what: p.slice(2).join(' ') }; });
+    // Khung trò chuyện: tin gần đây; Master: có đang canh không, còn bao nhiêu tin Đại ca chưa chuyển vào phiên chat
+    a.chat = readChat(a.id);
+    a.listening = a.role === 'master' && isListening(a.id);
+    a.asks = a.role === 'master' ? read(path.join(RUNDIR, a.id + '.ask')).split('\n').filter(l => l.trim()).length : 0;
   }
   const features = readFeatures();
   const owner = [];
@@ -525,6 +577,29 @@ async function handleApiPost(req, res, url) {
       if (body.newSession) args.push('--new');
       if (typeof body.msg === 'string' && body.msg.trim()) args.push('--msg', body.msg.trim());
       if (typeof body.files === 'string' && body.files.trim()) args.push('--files', body.files.trim());
+      const out = await runAgentScript(args);
+      return sendJson(res, 200, { ok: true, result: JSON.parse(out), state: state() });
+    }
+    if (url === '/api/agent/chat') {
+      // Đại ca nhắn từ khung trò chuyện. Master trong phiên chat (manual, không có CLI): xếp tin vào .run/<ID>.ask,
+      // lệnh canh inbox của Master giao vào đúng phiên đó. Agent có CLI: đánh thức kèm lời nhắn (agent.js tự ghi tin
+      // và câu trả lời vào khung).
+      const id = String(body.id || '').trim();
+      const text = typeof body.text === 'string' ? body.text.trim() : '';
+      if (!validId(id)) return sendJson(res, 400, { error: 'ID không hợp lệ.' });
+      if (!text) return sendJson(res, 400, { error: 'Tin nhắn rỗng.' });
+      if (text.length > MAX_CHAT_TEXT) return sendJson(res, 400, { error: `Tin nhắn dài quá ${MAX_CHAT_TEXT} ký tự.` });
+      const a = state().agents.find(x => x.id === id);
+      if (!a) return sendJson(res, 404, { error: `Không có '${id}' trong workflow/agents.txt.` });
+      if (a.role === 'master' && !a.cliTool) {
+        fs.appendFileSync(path.join(RUNDIR, id + '.ask'), JSON.stringify({ at: Date.now(), text }) + '\n', 'utf8');
+        appendChatLine(id, { from: 'owner', via: 'monitor', kind: 'ask', text });
+        return sendJson(res, 200, { ok: true, queued: true, listening: isListening(id), state: state() });
+      }
+      if (!a.cliTool) return sendJson(res, 400, { error: `${id} không chạy qua agent.js (chế độ ${a.mode}): nhắn trong công cụ của nó.` });
+      if (a.running) return sendJson(res, 409, { error: `${id} đang chạy: nhắn được khi lượt này xong.` });
+      const args = ['wake', id, '--json', '--msg', text, '--from', 'Đại ca (monitor)'];
+      if (body.newSession) args.push('--new');
       const out = await runAgentScript(args);
       return sendJson(res, 200, { ok: true, result: JSON.parse(out), state: state() });
     }

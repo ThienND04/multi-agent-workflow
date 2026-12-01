@@ -105,16 +105,76 @@ table{border-collapse:collapse;width:100%;font-size:13px;margin-top:4px}
 td{padding:3px 6px;border-top:1px dashed var(--line);vertical-align:top}
 td:last-child{white-space:nowrap}
 .sq{display:inline-block;width:10px;height:10px;border:2px solid var(--ink);margin-right:8px;vertical-align:-1px;box-shadow:2px 2px 0 rgba(0,0,0,.25)}
-#detail{position:fixed;right:20px;bottom:20px;width:min(480px,calc(100% - 40px));max-height:min(76vh,calc(100vh - 40px));overflow:auto;display:none;z-index:5}
+/* Bảng chi tiết agent (08-panels.js showDetail): cột dọc gồm thanh tiêu đề gỗ, hàng tab, phần nội dung (chỉ phần này cuộn),
+   ô soạn tin ở đáy. Tiêu đề, nút ✕, tab và ô soạn luôn thấy dù nội dung dài. Tab Trò chuyện cao cố định (ô soạn không nhảy) */
+#detail{position:fixed;right:20px;bottom:20px;width:min(540px,calc(100% - 40px));max-height:min(78vh,calc(100vh - 40px));display:none;
+ flex-direction:column;overflow:hidden;padding:4px;z-index:5}
+#detail.chat{height:min(78vh,680px)}
 #detail pre{white-space:pre-wrap;font-size:12px;background:var(--paper2);border:2px solid var(--line);padding:8px;max-height:280px;overflow:auto}
-/* Thanh tiêu đề gỗ dính ở đầu khung chi tiết: tên agent và nút đóng luôn thấy được khi cuộn nội dung dài. Phủ hết bề
-   ngang trong khung (chừa viền 4px), gạch dưới 4px màu khung như vách gỗ */
-#detail{padding-top:0}
-#detail>.detailHead{position:sticky;top:0;z-index:2;display:flex;align-items:center;gap:8px;margin:0 -16px 12px;padding:8px 12px 8px 16px;
+#detail>.detailHead{flex:none;display:flex;align-items:center;gap:10px;padding:8px 10px 8px 14px;
  background:var(--title);color:var(--onwood);box-shadow:0 4px 0 0 var(--frame)}
-#detail>.detailHead h2{margin:0;flex:1;min-width:0;color:var(--onwood);text-shadow:2px 2px 0 var(--ink);overflow-wrap:anywhere}
+.dtTitles{flex:1;min-width:0}
+#detail>.detailHead h2{margin:0;color:var(--onwood);text-shadow:2px 2px 0 var(--ink);overflow-wrap:anywhere}
+.dtSub{margin:2px 0 0;font:12px var(--mono);letter-spacing:.02em;color:var(--onwood);opacity:.85;overflow-wrap:anywhere}
 #detail>.detailHead .close{flex:none;min-width:36px;font-size:16px;line-height:1}
 #detail h2:focus{outline:none}
+/* Chip trạng thái: chữ luôn có, màu chỉ là phụ */
+.dtChip{flex:none;max-width:42%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:700 12px var(--mono);letter-spacing:.02em;padding:3px 8px;
+ background:var(--paper2);color:var(--fg);box-shadow:0 -2px 0 0 var(--frame),0 2px 0 0 var(--frame),-2px 0 0 0 var(--frame),2px 0 0 0 var(--frame)}
+.dtChip::before{content:"";display:inline-block;width:8px;height:8px;margin-right:6px;background:var(--fg2)}
+.dtChip.run{background:var(--runbg);color:var(--run)}.dtChip.run::before{background:var(--run)}
+.dtChip.wait{background:var(--waitbg);color:var(--wait)}.dtChip.wait::before{background:var(--wait)}
+.dtChip.bad{background:var(--badbg);color:var(--bad)}.dtChip.bad::before{background:var(--bad)}
+/* Hàng tab: thẻ giấy, tab đang mở nhô lên liền với phần nội dung */
+.dtTabs{flex:none;display:flex;gap:6px;padding:10px 12px 0;border-bottom:4px solid var(--frame)}
+.dtTabs[hidden]{display:none}
+.dtTab{font:700 12px var(--mono);letter-spacing:.04em;padding:6px 12px 4px;border:0;background:var(--paper2);color:var(--fg2);cursor:pointer;
+ box-shadow:0 -2px 0 0 var(--frame),-2px 0 0 0 var(--frame),2px 0 0 0 var(--frame)}
+.dtTab.on{background:var(--title);color:var(--onwood);text-shadow:2px 2px 0 var(--ink)}
+.dtTab:hover:not(.on){color:var(--fg)}
+.dtTab:focus-visible{outline:3px solid #ffe066;outline-offset:2px}
+.dtPane{flex:1 1 auto;min-height:0;overflow:auto;padding:12px 14px}
+.dtPane:focus{outline:none}
+.dtNow{margin:0 0 8px;padding:6px 10px;font-size:13px;background:var(--paper2);box-shadow:inset 4px 0 0 0 var(--run)}
+.dtNow.wait{background:var(--waitbg);color:var(--wait);box-shadow:inset 4px 0 0 0 var(--wait)}
+/* Khung trò chuyện: tin của bạn bên phải (nền gỗ nhạt), tin của agent bên trái (nền giấy), mốc hệ thống ở giữa */
+.cLog{display:flex;flex-direction:column}
+.cMsg{max-width:88%;margin:6px 4px 8px;padding:6px 10px 8px;background:var(--paper2);
+ box-shadow:0 -2px 0 0 var(--frame),0 2px 0 0 var(--frame),-2px 0 0 0 var(--frame),2px 0 0 0 var(--frame),4px 4px 0 0 rgba(20,10,4,.2)}
+.cMsg.them{align-self:flex-start}
+.cMsg.me{align-self:flex-end;background:color-mix(in srgb,var(--title) 24%,var(--paper2))}
+.cMsg.fail{box-shadow:0 -2px 0 0 var(--bad),0 2px 0 0 var(--bad),-2px 0 0 0 var(--bad),2px 0 0 0 var(--bad),4px 4px 0 0 rgba(20,10,4,.2)}
+.cMeta{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;margin:0 0 4px;font:11px var(--mono);letter-spacing:.02em;color:var(--fg2)}
+.cMeta b{color:var(--fg)}
+.cExit,.cAsk{font-weight:700;padding:0 6px;box-shadow:inset 0 0 0 2px currentColor}
+.cExit{color:var(--bad)}.cAsk{color:var(--wait)}.cAsk.ok{color:var(--run)}
+.cText{white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px;line-height:1.45}
+.cText.clamp{max-height:calc(1.45em * 8);overflow:hidden;border-bottom:2px dashed var(--line)}
+.cMsg .more{min-height:26px;padding:2px 8px;margin:6px 0 0;font-size:11px}
+.cSys{align-self:center;margin:8px 0;padding:1px 8px;font:11px var(--mono);color:var(--fg2);background:var(--paper2);box-shadow:inset 0 0 0 2px var(--line)}
+.cEmpty{margin:24px 8px;text-align:center;color:var(--fg2);font-size:13px}
+/* Ô soạn tin: đáy bảng, ngăn với nội dung bằng vách 4px */
+.composer{flex:none;padding:10px 12px 12px;background:var(--paper2);box-shadow:0 -4px 0 0 var(--frame)}
+.composer[hidden],.qchips[hidden],.newSess[hidden]{display:none}
+.composer textarea{display:block;width:100%;min-height:44px;max-height:180px;resize:none;font:14px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+ padding:6px 8px;border:0;background:var(--paper);color:var(--fg);
+ box-shadow:0 -2px 0 0 var(--ink),0 2px 0 0 var(--ink),-2px 0 0 0 var(--ink),2px 0 0 0 var(--ink),inset 2px 2px 0 0 rgba(0,0,0,.12)}
+.composer textarea:focus-visible{outline:3px solid #ffe066;outline-offset:3px}
+.composer textarea:disabled{opacity:.6}
+.composeRow{display:flex;align-items:center;gap:8px;margin-top:8px}
+.composeNote{flex:1;min-width:0;margin:0;font:12px var(--mono);color:var(--fg2)}
+.composeNote.ok{color:var(--run)}
+.newSess{flex:none;font:12px var(--mono);color:var(--fg2);white-space:nowrap;cursor:pointer}
+.qchips{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 8px}
+.qchip{min-height:26px;padding:2px 10px;font-size:12px;text-transform:none}
+.composer .msgStatus{margin:6px 0 0}
+/* Các lần chạy: giờ, việc, chip xong / lỗi */
+ul.runs{list-style:none;padding:0;margin:4px 0 8px}
+ul.runs li{font-size:13px;margin:3px 0}
+.runExit{font:700 11px var(--mono);padding:0 6px;color:var(--bad);box-shadow:inset 0 0 0 2px currentColor}
+.runExit.ok{color:var(--run)}
+.cmdLine{font:12px var(--mono)}
+.sessPick select{flex:1 1 200px;min-width:0;max-width:100%}
 /* Nút pixel: viền 2px ghép, bóng cứng; bấm thì lún xuống 2px */
 .btn{font:700 12px var(--mono);letter-spacing:.04em;padding:5px 10px;margin:2px;min-height:32px;border:0;background:var(--paper2);color:var(--fg);cursor:pointer;
  box-shadow:0 -2px 0 0 var(--frame),0 2px 0 0 var(--frame),-2px 0 0 0 var(--frame),2px 0 0 0 var(--frame),inset 0 -2px 0 0 rgba(0,0,0,.15),4px 4px 0 0 rgba(20,10,4,.35)}
@@ -164,7 +224,9 @@ td:last-child{white-space:nowrap}
 .scopeSel select{font:700 12px var(--mono);color:var(--fg)}
 .repoTag{display:inline-block;margin-left:8px;padding:0 6px;border:2px solid currentColor;font:700 11px var(--mono);opacity:.85}
 @media (max-width:600px){
- #detail{left:8px;right:8px;bottom:8px;width:auto;max-height:45vh}
+ #detail{left:8px;right:8px;bottom:8px;width:auto;max-height:72vh}
+ #detail.chat{height:72vh}
+ .dtChip{max-width:38%}
  #help{left:8px;right:8px;bottom:8px;width:auto;max-height:60vh}
  .banner{font-size:16px}.banner.owner{font-size:17px}.banner .small{font-size:13px}
 }

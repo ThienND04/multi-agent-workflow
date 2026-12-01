@@ -24,7 +24,7 @@
 
 Giữa chừng phát sinh câu hỏi thì quay lại bước 3–6.
 
-**Tự làm tiếp:** sau mỗi bước bạn đổi `to:` sang Coder, Reviewer, Tester (2, 4, 7, 10c mở lại, 12 chưa đạt), cuối lượt chạy `sh workflow/agent.sh inbox <ID của bạn>` ở nền (`master.md` mục 3, "Tự làm tiếp khi agent xong"). Họ xong thì bạn được gọi lại và đi tiếp tới bước 11 mà Đại ca không phải nhắc; chỉ dừng ở bước cần Đại ca (1–2 duyệt, 5 câu hỏi không nguồn, 12 nghiệm thu).
+**Tự làm tiếp:** sau mỗi bước bạn đổi `to:` sang Coder, Reviewer, Tester (2, 4, 7, 10c mở lại, 12 chưa đạt), và cuối mọi lượt, chạy `sh workflow/agent.sh inbox <ID của bạn> --stay` ở nền (`master.md` mục 3, "Tự làm tiếp khi agent xong"). Họ xong thì bạn được gọi lại và đi tiếp tới bước 11 mà Đại ca không phải nhắc; chỉ dừng ở bước cần Đại ca (1–2 duyệt, 5 câu hỏi không nguồn, 12 nghiệm thu).
 
 Chạy từng việc một (`mode: sequential`) thì đọc thêm `master-sequential.md`: nó đổi bước 1, 7, 10c, 11, 12.
 

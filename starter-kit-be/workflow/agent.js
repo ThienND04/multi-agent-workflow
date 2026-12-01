@@ -35,6 +35,10 @@ const LISTEN_STALE_SECONDS = 60;
 // agent.js đặt biến này cho mọi phiên nó chạy ngầm (Coder, Tester, Master qua Telegram hay monitor): không ai gọi lại
 // các phiên đó khi một lệnh nền xong, nên inbox từ chối chạy trong đó.
 const HEADLESS_ENV = 'WORKFLOW_HEADLESS';
+// Khung trò chuyện của monitor: mỗi agent một file .run/chat/<ID>.jsonl, mỗi dòng một tin (Đại ca, agent, mốc hệ thống)
+const MAX_CHAT_TEXT = 4000;
+const CHAT_MAX_BYTES = 256 * 1024;
+const CHAT_KEEP_LINES = 300;
 
 const ROOT = resolveRoot();
 const WORKFLOW_DIR = path.join(ROOT, 'workflow');
@@ -316,6 +320,29 @@ function scanWaitingFiles(agentId) {
     }
   }
   return results;
+}
+
+// ---------- Khung trò chuyện (monitor đọc .run/chat/<ID>.jsonl) ----------
+// entry: { from: 'owner' | <ID agent> | 'system', kind?: 'start' | 'reply' | 'delivered', via?, task?, exit?, text }.
+// File quá lớn thì chỉ giữ CHAT_KEEP_LINES dòng cuối. Lỗi ghi không làm hỏng lượt chạy (chỉ là phần hiển thị).
+function appendChat(id, entry) {
+  try {
+    const dir = path.join(RUN_DIR, 'chat');
+    fs.mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, `${id}.jsonl`);
+    const text = String(entry.text || '').slice(0, MAX_CHAT_TEXT);
+    fs.appendFileSync(file, `${JSON.stringify({ at: Date.now(), ...entry, text })}\n`, 'utf8');
+    if (fs.statSync(file).size > CHAT_MAX_BYTES) {
+      const lines = readText(file).split('\n').filter(Boolean);
+      fs.writeFileSync(file, `${lines.slice(-CHAT_KEEP_LINES).join('\n')}\n`, 'utf8');
+    }
+  } catch {}
+}
+
+// "Đại ca (Telegram)" → 'telegram'; "Đại ca (monitor)" → 'monitor'. Không phải Đại ca thì '' (Master gọi, watch.sh)
+function ownerVia(from) {
+  if (!/^Đại ca/.test(from || '')) return '';
+  return /telegram/i.test(from) ? 'telegram' : /monitor/i.test(from) ? 'monitor' : 'khác';
 }
 
 // Đường dẫn tương đối với workflow/, luôn dấu "/" (Windows cũng vậy) để so được với watch.sh và .run/<ID>.inbox
@@ -864,6 +891,10 @@ async function executeWorker(payload) {
 
   fs.writeFileSync(pidFile, `${process.pid}\n`, 'utf8');
   if (jobLabel) fs.writeFileSync(jobFile, `${jobLabel}\n`, 'utf8');
+  // Khung trò chuyện: lời nhắn của Đại ca (monitor, Telegram) và mốc bắt đầu lượt
+  const via = ownerVia(payload.from);
+  if (payload.msg && via) appendChat(id, { from: 'owner', via, text: payload.msg });
+  appendChat(id, { from: 'system', kind: 'start', task: jobLabel || '', text: jobLabel ? `Bắt đầu ${jobLabel}` : 'Bắt đầu lượt' });
 
   const logStream = fs.createWriteStream(logPath, { flags: 'a', encoding: 'utf8' });
   logStream.write(`[bắt đầu ${startIso}, id=${id}, tool=${tool}, mode=${isResume ? 'resume' : 'new'}, session=${assignedSessionId || '(chờ init)'}]\n`);
@@ -959,6 +990,16 @@ async function executeWorker(payload) {
 
   logStream.write(`\n[kết thúc, mã ${finalCode}]\n`);
   await new Promise(resolve => logStream.end(resolve));
+
+  // Khung trò chuyện: câu trả lời cuối của lượt (vai nào cũng trả lời ngắn khi xong)
+  const reply = ((capturedResult && capturedResult.response) || streamedText).trim();
+  appendChat(id, {
+    from: id,
+    kind: 'reply',
+    task: jobLabel || '',
+    exit: finalCode,
+    text: reply || (timedOut ? `Hết giờ (${timeoutMin} phút), bị dừng.` : '(không có câu trả lời, xem log)'),
+  });
 
   const prev = loadSession(id) || {};
   const activeSid = finalSessionId || prev.sessionId || null;
@@ -1107,6 +1148,8 @@ function preparePayload(opts) {
     assignedSessionId: invocation.assignedSessionId,
     files: waitingFiles,
     jobLabel,
+    msg,
+    from: opts.from,
     timeoutMin: opts.timeoutMin,
     logPath,
     repo,
@@ -1493,10 +1536,11 @@ async function cmdWait(argv) {
 // nhịp tim .run/<ID>.listen báo watch.sh đừng báo Đại ca; .run/<ID>.inbox nhớ những gì đã giao cho Master.
 
 function parseInboxFlags(argv) {
-  const opts = { id: '', timeoutMin: DEFAULT_INBOX_TIMEOUT_MINUTES, pollMs: INBOX_POLL_MS };
+  const opts = { id: '', timeoutMin: DEFAULT_INBOX_TIMEOUT_MINUTES, pollMs: INBOX_POLL_MS, stay: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (a === '--timeout') {
+    if (a === '--stay') opts.stay = true;
+    else if (a === '--timeout') {
       opts.timeoutMin = Number(argv[++i]);
       if (!Number.isFinite(opts.timeoutMin) || opts.timeoutMin < 0) fail('--timeout phải là số phút >= 0 (0 là không giới hạn).');
     } else if (a === '--poll-ms') {
@@ -1615,6 +1659,26 @@ function printInboxPrompt(id, alerts, known) {
   }
 }
 
+// Lời nhắn Đại ca gửi Master từ monitor: monitor ghi thêm từng dòng JSON { at, text } vào .run/<ID>.ask. Đổi tên file
+// trước khi đọc, để tin monitor ghi thêm đúng lúc này vào file mới, không mất. Trả mảng tin (rỗng nếu không có).
+function takeAsks(id) {
+  const askFile = path.join(RUN_DIR, `${id}.ask`);
+  if (!readText(askFile).trim()) return [];
+  const taking = `${askFile}.${process.pid}.taking`;
+  try { fs.renameSync(askFile, taking); } catch { return []; }
+  const asks = readText(taking).split('\n').filter(Boolean).map(line => {
+    try { return JSON.parse(line); } catch { return null; }
+  }).filter(a => a && typeof a.text === 'string' && a.text.trim());
+  try { fs.unlinkSync(taking); } catch {}
+  return asks;
+}
+
+function printAsks(id, asks) {
+  const hhmm = at => { const d = new Date(Number(at) || Date.now()); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
+  for (const a of asks) console.log(`Lời nhắn từ Đại ca (monitor) lúc ${hhmm(a.at)}: ${a.text.trim()}`);
+  console.log(`Trả lời như Đại ca gõ trong phiên chat, rồi ghi câu trả lời ngắn vào khung chat của monitor: sh workflow/agent.sh say ${id} --text '<câu trả lời>'`);
+}
+
 // Master đã làm gì đó (ghi .now) sau lần lệnh canh giao việc gần nhất
 function masterActedSince(id, inboxFile) {
   try {
@@ -1658,6 +1722,17 @@ async function cmdInbox(argv) {
     let alerts = alertsOf(agent.id, files, teams);
     // Bỏ khỏi "đã báo" những file đã rời hộp thư: lần sau quay về (kể cả đúng trạng thái cũ) là việc mới
     known = new Map([...known].filter(([rel]) => alerts.has(rel)));
+    // Đại ca nhắn từ monitor: giao ngay (kèm việc mới về nếu có), không chờ thêm nhịp
+    const asks = takeAsks(agent.id);
+    if (asks.length) {
+      if (freshEntries(alerts, known).length) {
+        writeKnownInbox(inboxFile, alerts);
+        printInboxPrompt(agent.id, alerts, known);
+      }
+      printAsks(agent.id, asks);
+      appendChat(agent.id, { from: 'system', kind: 'delivered', text: `Đã chuyển ${asks.length} tin vào phiên chat của ${agent.id}` });
+      return;
+    }
     if (freshEntries(alerts, known).length) {
       // Chờ thêm một nhịp: việc đổi trạng thái và câu hỏi đi kèm thường tới sát nhau, gom một lần gọi Master
       await sleepMs(opts.pollMs);
@@ -1671,7 +1746,8 @@ async function cmdInbox(argv) {
       }
     }
     idlePolls = outWithAgents(agent.id, files, teams).length || busyAgentsFor(agent.id, files).length ? 0 : idlePolls + 1;
-    if (idlePolls >= 2) {
+    // --stay: Master canh cả khi không còn việc ở agent khác, để tin Đại ca nhắn từ monitor tới được phiên chat
+    if (idlePolls >= 2 && !opts.stay) {
       // Không còn ai làm cho Master mà hộp thư vẫn có việc đã báo, và từ lần báo đó Master chưa làm gì (chưa ghi .now):
       // phiên trước có thể đã chết giữa lượt, giao lại một lần. Master đã làm rồi (việc để đó có chủ ý) thì không giao
       // lại, kẻo mỗi lần chạy inbox lại tốn một lượt cho đúng việc đó. Không ghi .inbox: ghi là báo watch.sh "vừa giao
@@ -1688,13 +1764,35 @@ async function cmdInbox(argv) {
     }
     if (Date.now() >= deadline) {
       const open = outWithAgents(agent.id, files, teams).map(f => `${f.rel} (to: ${f.fm.to}, status: ${f.fm.status || '-'})`);
-      console.log(`Hết ${opts.timeoutMin} phút canh, chưa có gì về ${agent.id}. Còn ở agent khác: ${open.join(', ')}. Chạy lại inbox để canh tiếp.`);
+      console.log(`Hết ${opts.timeoutMin} phút canh, chưa có gì về ${agent.id}. Còn ở agent khác: ${open.join(', ') || '-'}. Chạy lại inbox để canh tiếp.`);
       process.exitCode = EXIT_STATE;
       return;
     }
     await sleepMs(opts.pollMs);
     beat();
   }
+}
+
+// say <ID> --text "…" | --file <đường dẫn>: ghi một câu trả lời của agent vào khung trò chuyện của monitor. Master
+// (phiên chat trong ứng dụng) dùng để trả lời tin Đại ca nhắn từ monitor; agent chạy qua agent.js thì tự ghi.
+function cmdSay(argv) {
+  let id = '';
+  let text = '';
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === '--text') text = argv[++i] ?? fail('--text thiếu nội dung.');
+    else if (a === '--file') {
+      const file = argv[++i] ?? fail('--file thiếu đường dẫn.');
+      text = readText(path.resolve(ROOT, file));
+    } else if (a.startsWith('-')) fail(`Tham số không hiểu: ${a}`);
+    else if (!id) id = a;
+    else fail(`Dư tham số: ${a}`);
+  }
+  const agent = findAgentOrFail(id);
+  if (!text.trim()) fail('Câu trả lời rỗng: dùng --text "…" hay --file <đường dẫn>.');
+  ensureDirs();
+  appendChat(agent.id, { from: agent.id, kind: 'reply', via: 'chat', text: text.trim() });
+  console.log(`Đã ghi câu trả lời của ${agent.id} vào khung trò chuyện của monitor.`);
 }
 
 function printHelp() {
@@ -1717,11 +1815,14 @@ Các lệnh:
       Chuyển session hoạt động của agent về một session ID cũ đã lưu.
   wait <id...> [--timeout <phút>]
       Chờ một hoặc nhiều agent đang chạy ngầm hoàn thành.
-  inbox <ID của Master> [--timeout <phút>]
-      Master chạy ở nền (Bash run_in_background) khi còn việc ở agent khác: chờ tới khi có file to: <ID> mới hay
-      đổi trạng thái, in "Xử lý việc đang chờ …" rồi thoát để công cụ gọi lại Master. Mặc định canh ${DEFAULT_INBOX_TIMEOUT_MINUTES} phút
-      (0 là không giới hạn). Mã thoát: 0 có việc (hay không còn gì để canh), 3 hết giờ (chạy lại), 5 đừng chạy lại
-      (phiên khác đang canh, hay đây là phiên chạy ngầm).
+  inbox <ID của Master> [--stay] [--timeout <phút>]
+      Master chạy ở nền (Bash run_in_background) cuối mỗi lượt: chờ tới khi có file to: <ID> mới hay đổi trạng thái,
+      hay Đại ca nhắn từ monitor, in "Xử lý việc đang chờ …" / "Lời nhắn từ Đại ca …" rồi thoát để công cụ gọi lại
+      Master. --stay: canh cả khi không còn việc ở agent khác. Mặc định canh ${DEFAULT_INBOX_TIMEOUT_MINUTES} phút (0 là không giới hạn).
+      Mã thoát: 0 có việc (hay không còn gì để canh), 3 hết giờ (chạy lại), 5 đừng chạy lại (phiên khác đang canh,
+      hay đây là phiên chạy ngầm).
+  say <ID> --text "…" | --file <đường dẫn>
+      Ghi câu trả lời của agent vào khung trò chuyện của monitor (Master trả lời tin Đại ca nhắn từ monitor).
   Agent thuộc đội của một Master (dòng "#team master-01: coder-01 tester-01" trong agents.txt) chỉ nhận việc của
   tính năng Master đó cầm; wake/run --task file của đội khác thì thoát mã ${EXIT_TEAM}.
   status [id] [--json]
@@ -1748,6 +1849,7 @@ async function main() {
   else if (cmd === 'status') cmdStatus(rest);
   else if (cmd === 'wait') await cmdWait(rest);
   else if (cmd === 'inbox') await cmdInbox(rest);
+  else if (cmd === 'say') cmdSay(rest);
   else fail(`Lệnh không hợp lệ: '${cmd}'. Chạy 'sh workflow/agent.sh --help' để xem cách dùng.`);
 }
 

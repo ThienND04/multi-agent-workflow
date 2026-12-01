@@ -195,7 +195,7 @@ test('monitor-ui: bảng chi tiết của Master (tính năng phụ trách kể 
     masters:[{id:'master-02',text:'Chờ bạn: nghiệm thu F-102',waitOwner:true,at:Date.now()-50*60e3}],
     owner:[Object.assign({feature:'F-102',featureTitle:'Sửa lỗi bảng VOD',sections:[]},f102.items[0])],
     features:[f102],_all:[f102,f104,fOld]};
-   SCOPE='s:auth';openId='master-02';KEY_DETAIL='';showDetail()})()`);
+   SCOPE='s:auth';openId='master-02';KEY_DETAIL='';OPEN.set('tab:master-02','info');showDetail()})()`);
   const text = textOf(app.el('#detail'));
   assert.match(text, /Đang làm\nChờ bạn: nghiệm thu F-102\nĐã chờ bạn 50 phút/);
   assert.match(text, /Đang chờ bạn \(1\)\nF-102 · Đã làm xong, chờ bạn nghiệm thu/);
@@ -209,6 +209,43 @@ test('monitor-ui: bảng chi tiết của Master (tính năng phụ trách kể 
   assert.ok(!text.includes('D-02'), 'câu hỏi đã đóng không hiện');
   assert.match(text, /Đang chạy: coder-03 \(coder: F-104 T-02\)/);
   assert.ok(!text.includes('Log gần nhất'), 'Master không có log: bỏ mục log');
+});
+
+test('monitor-ui: tab Trò chuyện (Master và coder): tin hai phía, mốc hệ thống, trạng thái chuyển tin, lỗi mã, nút nói nhanh, ô soạn giữ nguyên khi làm mới', () => {
+  const app = loadApp();
+  app.run(`(()=>{
+   const f={dir:'F-102-vod',id:'F-102',title:'VOD',status:'acceptance',to:'owner',master:'master-02',lane:'quick',stream:'',repos:[],
+    items:[{kind:'spec',path:'F-102-vod/SPEC.md',file:'SPEC.md',id:'F-102',title:'VOD',status:'acceptance',to:'owner'}]};
+   const base={note:'',pending:[],hist:[],lastLog:null,running:false,paused:false,session:null,sub:'',job:'',runIn:[],asks:0};
+   S={project:'du-an',features:[f],_all:[f],masters:[],owner:[Object.assign({feature:'F-102',featureTitle:'VOD',sections:[]},f.items[0])],agents:[
+    Object.assign({},base,{id:'master-02',role:'master',mode:'manual',cliTool:'',now:'Chờ bạn: nghiệm thu F-102',nowWait:true,nowAt:Date.now(),listening:true,
+     chat:[{at:1,from:'owner',via:'monitor',kind:'ask',text:'Xong F-102 chưa?'},{at:2,from:'system',kind:'delivered',text:'Đã chuyển 1 tin vào phiên chat của master-02'},
+      {at:3,from:'master-02',kind:'reply',text:'Dạ xong, chờ Đại ca nghiệm thu.'},{at:4,from:'owner',via:'monitor',kind:'ask',text:'OK để anh thử'}]}),
+    Object.assign({},base,{id:'coder-03',role:'coder',mode:'auto',cliTool:'claude',now:'',nowWait:false,listening:false,
+     chat:[{at:5,from:'system',kind:'start',task:'F-101 T-03',text:'Bắt đầu F-101 T-03'},{at:6,from:'coder-03',kind:'reply',task:'F-101 T-03',exit:1,text:'Lỗi test'}]})]};
+   openId='master-02';KEY_DETAIL='';showDetail()})()`);
+  const master = textOf(app.el('#detail'));
+  assert.match(master, /master-02\nmaster · phiên chat\nChờ bạn/, 'thanh tiêu đề: tên, vai, chip trạng thái');
+  assert.match(master, /Trò chuyện\nTính năng/, 'hai tab của Master');
+  assert.match(master, /Đang làm: Chờ bạn: nghiệm thu F-102/);
+  assert.match(master, /Bạn\n.*\nMaster đã nhận\nXong F-102 chưa\?/, 'tin đã được lệnh canh chuyển vào phiên chat');
+  assert.match(master, /Đã chuyển 1 tin vào phiên chat của master-02/);
+  assert.match(master, /master-02\n.*\nDạ xong, chờ Đại ca nghiệm thu\./);
+  assert.match(master, /chờ Master nhận\nOK để anh thử/, 'tin sau mốc chuyển: còn chờ');
+  assert.match(master, /đạt\nXử lý việc đang chờ/, 'nút nói nhanh lấy từ việc chờ Đại ca');
+  assert.match(master, /● Master đang canh/);
+
+  // Làm mới: ô soạn tin (đang gõ dở) không bị dựng lại
+  app.run(`DETAIL.ta.value='đang gõ dở';S.agents[0].chat=S.agents[0].chat.concat([{at:9,from:'master-02',kind:'reply',text:'Tin mới'}]);showDetail()`);
+  assert.equal(app.run('DETAIL.ta.value'), 'đang gõ dở');
+  assert.match(textOf(app.el('#detail')), /Tin mới/);
+
+  app.run(`openId='coder-03';KEY_DETAIL='';showDetail()`);
+  const coder = textOf(app.el('#detail'));
+  assert.match(coder, /Trò chuyện\nViệc\nPhiên & log/);
+  assert.match(coder, /· Bắt đầu F-101 T-03/);
+  assert.match(coder, /coder-03\n.*· F-101 T-03\nlỗi mã 1\nLỗi test/);
+  assert.equal(app.run('DETAIL.newWrap.hidden'), false, 'coder có CLI: được chọn phiên mới');
 });
 
 test('monitor-ui: v đổi thì tải lại trang (hoãn khi đang gõ), ghi chỗ đang xem; máy chủ không gửi v thì bỏ qua', () => {
