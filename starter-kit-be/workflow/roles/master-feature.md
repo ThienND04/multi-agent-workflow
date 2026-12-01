@@ -10,6 +10,7 @@
 id: F-001
 title: …
 lane: full             # quick | full (master.md mục 2)
+score: 8               # điểm 0–10 lúc chọn làn, kèm cờ đỏ nếu có, ví dụ "6 (cờ đỏ: migration)"
 mode: sequential       # sequential | parallel (master-sequential.md); không ghi thì theo TASK_MODE trong project.conf
 status: draft          # draft | review | in_dev | acceptance | done
 to: owner

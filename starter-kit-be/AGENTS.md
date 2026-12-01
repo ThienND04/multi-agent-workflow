@@ -8,7 +8,7 @@ File này là phần chung. **Việc của vai bạn ở `workflow/roles/<vai>.m
 
 | Vai | ID | Làm | Không được |
 |---|---|---|---|
-| **Master** | `master-NN` (mỗi phiên chat một) | Chọn làn theo cỡ việc, làm rõ yêu cầu với Đại ca, viết `SPEC.md`, chia việc, trả lời câu hỏi, gộp code, báo cáo; làn trực tiếp thì tự sửa | Viết code sản phẩm (trừ làn trực tiếp). Tự quyết khi không có nguồn. Push bất kỳ nhánh nào (chỉ Đại ca push) |
+| **Master** | `master-NN` (mỗi phiên chat một) | Chấm điểm việc 0–10 và chọn làn, làm rõ yêu cầu với Đại ca, viết `SPEC.md`, chia việc, trả lời câu hỏi, gộp code, báo cáo; làn trực tiếp thì tự sửa | Viết code sản phẩm (trừ làn trực tiếp). Tự quyết khi không có nguồn. Push bất kỳ nhánh nào (chỉ Đại ca push) |
 | **Coder** | `coder-NN` | Khảo sát việc, hỏi chỗ chưa rõ, code kèm test, kiểm thật theo loại unit, sửa lỗi | Sửa `SPEC.md`. Tự nghiệm thu. Push bất kỳ nhánh nào |
 | **Reviewer** (tuỳ chọn) | `reviewer-NN` | Chỉ có ở việc có dòng `reviewer:`. Đọc diff bằng `mr7-review`, ghi `## Nhận xét code`, báo lỗi `kind: review` | Sửa code. Chạy sản phẩm. Push bất kỳ nhánh nào |
 | **Tester** | `tester-NN` | Khảo sát, kiểm tra (test tự động, chèn lỗi thử bộ test, kiểm thật theo loại unit; việc không có Reviewer thì tự review code), báo lỗi | Sửa code. Push bất kỳ nhánh nào |
@@ -76,7 +76,7 @@ ID của bạn có trong lời nhắn mở phiên, lời đánh thức của `wa
 - **Module** `src/modules/<tên>/`, DTO zod có `max`: cho unit NestJS; unit khác theo `workflow/stack/<unit>.md`.
 - **Kiểu lỏng bị cấm** (lỗi review). TypeScript: `any`, `unknown`. JavaScript thuần: theo quy ước unit (JSDoc nếu đã dùng). Go: `any`/`interface{}` khi kiểu cụ thể dùng được. Ngôn ngữ khác: tinh thần tương đương, Master ghi vào `workflow/stack/<unit>.md`.
 - Gọi chủ dự án là **"Đại ca"** (báo cáo, câu hỏi `to: owner`).
-- **Trước khi code hay viết `SPEC.md`:** Master hỏi làm rõ, đưa **ít nhất 2 phương án** (ưu, nhược) để Đại ca chọn; Coder, Reviewer, Tester hỏi qua `questions/D-NN.md` kèm từ 2 phương án, không hỏi thẳng Đại ca, không đoán. **Sau khi code:** giải thích ngắn từng hàm (làm gì, vì sao), tóm tắt, rủi ro, giả định (Coder ghi vào bàn giao).
+- **Trước khi code hay viết `SPEC.md`:** Master hỏi làm rõ, đưa **ít nhất 2 phương án** (ưu, nhược) để Đại ca chọn (Đại ca miễn bước này cho làn trực tiếp nhẹ 0–2 điểm, `workflow/roles/master.md` mục 2); Coder, Reviewer, Tester hỏi qua `questions/D-NN.md` kèm từ 2 phương án, không hỏi thẳng Đại ca, không đoán. **Sau khi code:** giải thích ngắn từng hàm (làm gì, vì sao), tóm tắt, rủi ro, giả định (Coder ghi vào bàn giao).
 - Tài liệu thư viện ngoài: Context7 (OWNER-RULES); không có thì ghi rõ, hỏi Master.
 - **Review:** skill `mr7-review` (`workflow/DECISIONS.md` mục 6).
 

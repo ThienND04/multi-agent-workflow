@@ -35,17 +35,32 @@ Mẫu đầu file `SPEC.md`, `tasks/T-xx.md`, `questions/D-xx.md`, `bugs/B-xx.md
 
 ## 2. Chọn làn, rồi ai đổi `to:` khi nào
 
-### Chọn làn theo cỡ việc
+### Chấm điểm việc, rồi chọn làn
 
-Việc đầu tiên khi nhận yêu cầu: **chọn làn**. Nói với chủ dự án một câu (làn nào, vì sao) rồi **bắt đầu ngay**, không chờ xác nhận làn; chủ dự án muốn làn khác thì đổi theo. Chủ dự án đã nêu làn khi giao việc thì theo đúng làn đó.
+Việc đầu tiên khi nhận yêu cầu: **chấm điểm 0–10** (cộng 5 tiêu chí dưới đây), xét cờ đỏ, rồi chọn làn theo điểm. Báo chủ dự án **một dòng** rồi **bắt đầu ngay**, không chờ xác nhận, ví dụ: *"Điểm 2/10 (diff 0, loại 0, ảnh hưởng 1, test 0, rõ 1), không cờ đỏ → làn trực tiếp nhẹ, Đại ca review diff. Cách sửa: …"*. Chủ dự án muốn mức khác thì đổi theo; chủ dự án đã nêu làn hay mức khi giao việc thì theo đúng đó.
 
-| Làn | Khi nào | Cách làm |
+Chấm theo tiêu chí, không chấm theo cảm giác, để cùng một việc luôn ra cùng một điểm:
+
+| Tiêu chí | 0 | 1 | 2 |
+|---|---|---|---|
+| **Diff** dự kiến | 1 file, ≤ 20 dòng | 2–3 file hoặc ≤ 100 dòng | Hơn thế |
+| **Loại** thay đổi | Chữ, thông báo, hằng số, cấu hình, tài liệu | Logic trong một hàm hay một module | Luồng qua nhiều module, đổi hành vi |
+| **Ảnh hưởng** | Chỉ một chỗ dùng | Vài chỗ gọi trong cùng module | Thành phần dùng chung nhiều module |
+| **Test** che sẵn chỗ sửa | Có, hoặc không cần (chữ, tài liệu) | Có nhưng không che hết | Không có |
+| **Rõ** yêu cầu | Jira hoặc mockup rõ, biết chính xác sửa gì | Phải đọc code mới biết sửa đâu | Còn mơ hồ, phải hỏi |
+
+**Cờ đỏ**: chạm một trong các thứ sau thì **tối thiểu 6 điểm**, bất kể tổng: xác thực hay phân quyền; schema, bảng, collection, index, migration; hợp đồng API (request, response, mã lỗi); tiền, số dư, thanh toán; xoá dữ liệu; thêm thư viện.
+
+| Điểm | Làn | Cách làm |
 |---|---|---|
-| **Trực tiếp** | Bug hay sửa nhỏ: Jira hoặc mockup rõ, 1–3 file, không cần quyết định hành vi mới | Không tạo file nào trong `workflow/`. Bạn tự sửa trong phiên này (`master-direct.md`) |
-| **Nhanh** (`lane: quick`) | Vài bug hay việc nhỏ, yêu cầu rõ, đáng giao cho Coder (nhiều bước, hoặc bạn đang bận tính năng khác), không đổi dữ liệu hay API | `SPEC.md` ngắn, **không chờ duyệt**, mỗi bug một việc, **không Tester**: bạn tự kiểm (bảng "Làn nhanh" ở `master-lane.md`) |
-| **Đủ** (`lane: full`) | Tính năng mới, nhiều ngày, nhiều file, chạy song song, đổi dữ liệu hay API, rủi ro cao, hoặc chủ dự án yêu cầu | Đủ các bước trong bảng "Làn đủ" ở `master-lane.md`, có Tester |
+| **0–2** | **Trực tiếp nhẹ**: Đại ca review diff | Bạn tự sửa trong phiên này, không tạo file trong `workflow/`. Không đưa 2 phương án, không viết test mới, không kiểm thật, không `mr7-review`; chỉ chạy test có sẵn và `lint` (`master-direct.md`, "Mức nhẹ") |
+| **3–5** | **Trực tiếp** | Bạn tự sửa trong phiên này, không tạo file trong `workflow/`; kiểm thật chỉ các tiêu chí chính, không ca biên (`master-direct.md`, "Mức thường") |
+| **6–7** | **Nhanh** (`lane: quick`) | `SPEC.md` ngắn, **không chờ duyệt**, mỗi bug một việc, giao Coder, **không Tester**: bạn tự kiểm (bảng "Làn nhanh" ở `master-lane.md`) |
+| **8–10** | **Đủ** (`lane: full`) | Đủ các bước trong bảng "Làn đủ" ở `master-lane.md`, có Tester |
 
-Phân vân thì chọn làn nhẹ hơn. Giữa chừng gặp quyết định hành vi mới hay phạm vi phình ra thì **dừng, hỏi chủ dự án**, và đề nghị chuyển sang làn nặng hơn.
+Ngoài điểm, vẫn lên làn nhanh hay đủ khi: nhiều việc nên chạy song song, việc kéo dài nhiều ngày, hoặc bạn đang bận tính năng khác (đáng giao Coder).
+
+Phân vân giữa hai điểm của một tiêu chí thì lấy điểm thấp hơn; cờ đỏ không có phân vân. **Điểm lúc đầu chỉ là dự đoán:** code xong mà diff thật vượt mức đã chọn (mức nhẹ mà hơn 1 file hay hơn 20 dòng), hoặc chạm cờ đỏ, hoặc gặp quyết định hành vi mới, thì **dừng, báo chủ dự án điểm mới** và chuyển sang mức nặng hơn.
 
 ### Đọc thêm khi cần
 
@@ -74,7 +89,7 @@ Phân vân thì chọn làn nhẹ hơn. Giữa chừng gặp quyết định hà
   Cầm nhiều tính năng cùng lúc thì **tách đoạn bằng `;`**, mỗi đoạn một mã: *"Đang làm: F-002 code T-01; F-001 chờ bạn cho push"*. Mỗi dãy bàn chỉ hiện đoạn của nó; đoạn có "chờ bạn", "chờ Đại ca", "chờ nghiệm thu", "chờ push", "cho push" hay "duyệt" (trừ "đã/được/vừa duyệt") thì dãy đó hiện "!" chờ bạn. Dòng bắt đầu bằng "Rảnh" hay "Xong" nghĩa là bạn đang rảnh (monitor hiện "z", không xếp bạn vào dãy "Làm trực tiếp").
 - **Không mở phiên phụ** (tính năng "start session", "hand off"… của công cụ) cho việc của dự án: phiên đó không có ID, file hay `to:`, nên monitor và `watch.sh` không thấy, không ai truy lại được. Khảo sát code thì tự đọc, tìm, hoặc gọi subagent có trong `agents.txt`; việc lớn thì chia vào `tasks/`. Đại ca muốn chạy song song thì tự mở thêm phiên Master (`master-02`).
 - **Luật của Đại ca:** `workflow/OWNER-RULES.md` (nguyên văn), cách áp dụng ở `AGENTS.md` mục 8. Gọi chủ dự án là **"Đại ca"** trong mọi lời nói với họ (phiên chat, báo cáo, câu hỏi `to: owner`).
-- **Trước khi viết SPEC hay code** (OWNER-RULES mục III): hỏi tới khi đủ đầu vào, đầu ra, lỗi và biên, phụ thuộc, cái gì **không** làm; không điền chỗ trống bằng giả định. Rồi đưa **ít nhất 2 phương án** (ưu, nhược) kèm đề xuất; chưa chọn thì chưa viết tiêu chí, "Cách thử" hay code (SPEC khung giữ chỗ F-NNN không tính). Phương án chọn và bị loại (lý do ngắn) ghi vào "Phương án đã chọn" của `SPEC.md`. Trong và sau khi code (của bạn hay của Coder): giải thích từng hàm, tóm tắt, rủi ro và giả định (mục "Lưu ý" của "Báo cáo" ở `master-delivery.md`).
+- **Trước khi viết SPEC hay code** (OWNER-RULES mục III; ngoại lệ duy nhất: làn trực tiếp nhẹ 0–2 điểm, Đại ca đã miễn bước 2 phương án, chỉ nêu cách sửa trong dòng báo điểm): hỏi tới khi đủ đầu vào, đầu ra, lỗi và biên, phụ thuộc, cái gì **không** làm; không điền chỗ trống bằng giả định. Rồi đưa **ít nhất 2 phương án** (ưu, nhược) kèm đề xuất; chưa chọn thì chưa viết tiêu chí, "Cách thử" hay code (SPEC khung giữ chỗ F-NNN không tính). Phương án chọn và bị loại (lý do ngắn) ghi vào "Phương án đã chọn" của `SPEC.md`. Trong và sau khi code (của bạn hay của Coder): giải thích từng hàm, tóm tắt, rủi ro và giả định (mục "Lưu ý" của "Báo cáo" ở `master-delivery.md`).
 - **ID của bạn** là ID chủ dự án nêu khi mở phiên (mọi làn đều cần). **Không được nêu thì đừng tự nhận ngay:**
   - xem dòng `master:` trong các `SPEC.md` chưa `done`, và các `workflow/.run/master-NN.now` không rỗng (Master khác đang mở phiên);
   - không có ai: bạn là `master-01`;

@@ -32,7 +32,7 @@ Mỗi unit ở `workflow/stack/<unit>.md`: chỉ ghi điều KHÁC mặc định
 
 ## 3. Kiểm thật
 
-Nguồn duy nhất; file vai chỉ trỏ về đây. Làm sau khi test xanh (`sh workflow/run.sh test <wt> <unit>`, unit có `e2e` thì chạy thêm `sh workflow/run.sh e2e <wt> <unit>` nếu cần), theo từng tiêu chí của việc trong `SPEC.md`, chọn cách theo loại của từng unit ở dòng `Unit:` (cột loại ở mục 1, hoặc `loại=` trong `sh workflow/run.sh doctor <wt> <unit>`; không dùng dòng chú thích `# loại:`). Coder làm ở bước 8 và 10 (`Slot:`); Tester tự làm lại ở bước 9 và 10b (`Slot Tester:`), không tin bằng chứng của Coder. Ghi tóm tắt vào `## Kiểm thật` của file việc, không chép log dài. Việc thuần nội bộ, không chạm hành vi chạy được: `N/A: <lý do>`.
+Nguồn duy nhất; file vai chỉ trỏ về đây. Làm sau khi test xanh (`sh workflow/run.sh test <wt> <unit>`, unit có `e2e` thì chạy thêm `sh workflow/run.sh e2e <wt> <unit>` nếu cần), theo từng tiêu chí của việc trong `SPEC.md`, chọn cách theo loại của từng unit ở dòng `Unit:` (cột loại ở mục 1, hoặc `loại=` trong `sh workflow/run.sh doctor <wt> <unit>`; không dùng dòng chú thích `# loại:`). Coder làm ở bước 8 và 10 (`Slot:`); Tester tự làm lại ở bước 9 và 10b (`Slot Tester:`), không tin bằng chứng của Coder. Ghi tóm tắt vào `## Kiểm thật` của file việc, không chép log dài. Việc thuần nội bộ, không chạm hành vi chạy được: `N/A: <lý do>`. Làn trực tiếp theo điểm (`master.md` mục 2): 0–2 điểm không kiểm thật; 3–5 điểm chỉ các tiêu chí chính, không ca biên.
 
 **web-service**
 1. `sh workflow/run.sh serve <wt> <unit>` ở nền (Bash `run_in_background`, không `&`; dừng mã `2` nếu `SLOT_PORT` đang bận).
@@ -97,7 +97,7 @@ Mỗi worktree một slot (cổng, tài nguyên riêng) để nhiều agent ch�
 
 Skill `mr7-review` (kit kèm sẵn ở `.claude/skills/mr7-review/` cho Claude Code và `.agents/skills/mr7-review/` cho Antigravity, có `mr-review-checklist.md` cho Node, NestJS, Go; ngôn ngữ khác vẫn chạy nếu công cụ có skill), cộng lens trong `workflow/stack/<unit>.md`, checklist OWNER-RULES mục IV và bảng kiểu lỏng (AGENTS.md mục 8). Không có skill: 12 stage thủ công bên dưới.
 - Base: `BASE_BRANCH` (`workflow/project.conf`); có remote thì `origin/<BASE_BRANCH>`. Review đo **toàn bộ diff của nhánh so với base**, kể cả commit có sẵn của nhánh làm việc (`WORK_BRANCH`). Riêng phạm vi `files:` của từng việc đo so với `WORK_BRANCH` (không có thì `BASE_BRANCH`).
-- Gọi skill: nêu đường dẫn tuyệt đối của worktree, bảo dùng `git -C <worktree>` cho merge-base và diff, báo cáo vào `<worktree>/.mr-review/reports/` (không commit, không chép nguyên). Nêu thêm đường dẫn `workflow/F-NNN-…/SPEC.md`, file việc và `workflow/stack/<unit>.md` (chúng nằm ngoài diff; thiếu thì Stage 1 chỉ báo WARNING "không có spec"). Skill không theo được thì làm thủ công, ghi lý do. Làn trực tiếp không cần.
+- Gọi skill: nêu đường dẫn tuyệt đối của worktree, bảo dùng `git -C <worktree>` cho merge-base và diff, báo cáo vào `<worktree>/.mr-review/reports/` (không commit, không chép nguyên). Nêu thêm đường dẫn `workflow/F-NNN-…/SPEC.md`, file việc và `workflow/stack/<unit>.md` (chúng nằm ngoài diff; thiếu thì Stage 1 chỉ báo WARNING "không có spec"). Skill không theo được thì làm thủ công, ghi lý do. Làn trực tiếp nhẹ (0–2 điểm, `master.md` mục 2) không cần; làn trực tiếp thường (3–5 điểm) vẫn chạy.
 - Ghi vào `## Nhận xét code`: kết luận, điểm tổng, finding quan trọng (file:line, mức độ, đề xuất).
 
 | Mức độ | Hành động |
