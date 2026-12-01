@@ -18,13 +18,13 @@
 
 Coder, Tester, Reviewer xong phần của họ thì đổi `to:` về bạn (dòng `master:` của `SPEC.md`). Phiên chat của bạn không tự biết điều đó; lệnh `inbox` canh hộ:
 - **Khi nào chạy:** cuối mỗi lượt mà còn việc của bạn ở agent khác (sau khi giao việc, mở cho làm, trả lời câu hỏi, mở lại việc). Chạy **một** lệnh `sh workflow/agent.sh inbox <ID của bạn>` bằng Bash `run_in_background`, không chờ. Agent chế độ `subagent` thì không cần: bạn gọi và chờ nó ngay trong lượt.
-- **Nó làm gì:** mỗi 5 giây đọc các file `to: <ID của bạn>`. Có file mới, hay file cũ đổi `status` so với lần báo trước (`.run/<ID>.inbox`), thì in *"Xử lý việc đang chờ (to: <ID>): …"* kèm từng file (mới hay đã báo) rồi thoát; Claude Code gọi lại bạn ngay trong phiên chat. Trong lúc canh nó ghi nhịp tim `.run/<ID>.listen`, nên `watch.sh` không báo Đại ca, không chép clipboard.
+- **Nó làm gì:** mỗi 5 giây đọc các file `to: <ID của bạn>`. Có file mới, hay file cũ đổi `status` so với lần báo trước (`.run/<ID>.inbox`), hay việc của bạn bị luật đội giữ lại (giao nhầm người đội khác: không ai đánh thức, phải giao lại), thì in *"Xử lý việc đang chờ (to: <ID>): …"* kèm từng file (mới hay đã báo) rồi thoát; Claude Code gọi lại bạn ngay trong phiên chat. Trong lúc canh nó ghi nhịp tim `.run/<ID>.listen`, nên `watch.sh` không báo Đại ca, không chép clipboard.
 - **Mã thoát:**
 
   | Mã | Nghĩa | Bạn làm |
   |---|---|---|
   | `0` + "Xử lý việc đang chờ …" | Có việc về | Làm như Đại ca gõ câu đó (`master.md` mục 3), cuối lượt còn việc ở agent khác thì chạy lại `inbox` |
-  | `0` + "Không còn việc nào …" | Không còn việc của bạn ở agent khác | Không chạy lại |
+  | `0` + "Không còn việc nào …" | Không còn việc của bạn ở agent khác. Nếu kèm "Xử lý việc đang chờ" (đã báo): từ lần báo trước bạn chưa ghi `.now`, có thể phiên trước chết giữa lượt, nên giao lại một lần | Xử lý (nếu có), không chạy lại |
   | `3` | Hết giờ canh (mặc định 120 phút, `--timeout <phút>`, `0` là không giới hạn) | Còn việc ở agent khác thì chạy lại |
   | `5` | Đã có lệnh canh khác cho ID này, hay bạn đang chạy ngầm (Telegram, monitor) | **Không** chạy lại |
 

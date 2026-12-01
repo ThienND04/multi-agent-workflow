@@ -1544,11 +1544,27 @@ function inboxOf(id, files) {
   return new Map(files.filter(f => (f.fm.to || 'none') === id).map(f => [f.rel, f.fm.status || '']));
 }
 
-// Việc của Master đang nằm ở agent khác: file trong tính năng Master cầm mà to: không phải none, owner hay chính nó.
-// Hết việc như vậy thì không còn gì để canh (việc chờ Đại ca thì Đại ca trả lời trong phiên chat).
-function outWithAgents(id, files) {
+// Việc của Master bị luật đội giữ lại: file trong tính năng Master cầm mà to: là người thuộc đội Master khác. watch.sh,
+// agent.sh không đánh thức người đó cho việc này, nên nó không bao giờ tự về: phải báo Master giao lại
+function heldByTeams(id, files, teams) {
   const owned = new Set(files.filter(f => f.rel.endsWith('/SPEC.md') && f.fm.master === id).map(f => f.dir));
-  return files.filter(f => owned.has(f.dir) && !['none', 'owner', id].includes(f.fm.to || 'none'));
+  return files.filter(f => owned.has(f.dir) && teams.has(f.fm.to || '') && teams.get(f.fm.to) !== id);
+}
+
+// Việc của Master đang nằm ở agent khác: file trong tính năng Master cầm mà to: không phải none, owner hay chính nó
+// (trừ việc bị luật đội giữ lại: không ai làm). Hết việc như vậy thì không còn gì để canh (việc chờ Đại ca thì Đại ca
+// trả lời trong phiên chat).
+function outWithAgents(id, files, teams) {
+  const owned = new Set(files.filter(f => f.rel.endsWith('/SPEC.md') && f.fm.master === id).map(f => f.dir));
+  const held = new Set(heldByTeams(id, files, teams).map(f => f.rel));
+  return files.filter(f => owned.has(f.dir) && !held.has(f.rel) && !['none', 'owner', id].includes(f.fm.to || 'none'));
+}
+
+// Những gì cần báo Master: file to: Master (trạng thái của nó) và việc bị luật đội giữ lại ("held:<người được giao>")
+function alertsOf(id, files, teams) {
+  const alerts = inboxOf(id, files);
+  for (const f of heldByTeams(id, files, teams)) alerts.set(f.rel, `held:${f.fm.to}`);
+  return alerts;
 }
 
 // Agent đang chạy cho tính năng Master cầm (nhãn .run/<agent>.job có mã F-NNN đó). Agent đang làm dở có thể đã đặt việc
@@ -1588,9 +1604,24 @@ function freshEntries(inbox, known) {
   return [...inbox].filter(([rel, st]) => known.get(rel) !== st);
 }
 
-function printInboxPrompt(id, inbox, known) {
-  console.log(`Xử lý việc đang chờ (to: ${id}): ${[...inbox.keys()].join(' ')}`);
-  for (const [rel, st] of inbox) console.log(`- ${rel}: status ${st || '-'} (${known.get(rel) === st ? 'đã báo' : 'mới'})`);
+function printInboxPrompt(id, alerts, known) {
+  console.log(`Xử lý việc đang chờ (to: ${id}): ${[...alerts.keys()].join(' ')}`);
+  for (const [rel, st] of alerts) {
+    const seen = known.get(rel) === st ? 'đã báo' : 'mới';
+    if (st.startsWith('held:')) {
+      const who = st.slice('held:'.length);
+      console.log(`- ${rel}: giao nhầm đội, ${who} không thuộc đội ${id} nên không ai đánh thức; giao lại người trong đội bạn hay người chung (${seen})`);
+    } else console.log(`- ${rel}: status ${st || '-'} (${seen})`);
+  }
+}
+
+// Master đã làm gì đó (ghi .now) sau lần lệnh canh giao việc gần nhất
+function masterActedSince(id, inboxFile) {
+  try {
+    return fs.statSync(path.join(RUN_DIR, `${id}.now`)).mtimeMs > fs.statSync(inboxFile).mtimeMs;
+  } catch {
+    return false;
+  }
 }
 
 async function cmdInbox(argv) {
@@ -1623,36 +1654,40 @@ async function cmdInbox(argv) {
   let idlePolls = 0;
   while (true) {
     let files = listExchangeFiles();
-    let inbox = inboxOf(agent.id, files);
+    let teams = readTeams();
+    let alerts = alertsOf(agent.id, files, teams);
     // Bỏ khỏi "đã báo" những file đã rời hộp thư: lần sau quay về (kể cả đúng trạng thái cũ) là việc mới
-    known = new Map([...known].filter(([rel]) => inbox.has(rel)));
-    if (freshEntries(inbox, known).length) {
+    known = new Map([...known].filter(([rel]) => alerts.has(rel)));
+    if (freshEntries(alerts, known).length) {
       // Chờ thêm một nhịp: việc đổi trạng thái và câu hỏi đi kèm thường tới sát nhau, gom một lần gọi Master
       await sleepMs(opts.pollMs);
       files = listExchangeFiles();
-      inbox = inboxOf(agent.id, files);
-      if (freshEntries(inbox, known).length) {
-        writeKnownInbox(inboxFile, inbox);
-        printInboxPrompt(agent.id, inbox, known);
+      teams = readTeams();
+      alerts = alertsOf(agent.id, files, teams);
+      if (freshEntries(alerts, known).length) {
+        writeKnownInbox(inboxFile, alerts);
+        printInboxPrompt(agent.id, alerts, known);
         return;
       }
     }
-    idlePolls = outWithAgents(agent.id, files).length || busyAgentsFor(agent.id, files).length ? 0 : idlePolls + 1;
+    idlePolls = outWithAgents(agent.id, files, teams).length || busyAgentsFor(agent.id, files).length ? 0 : idlePolls + 1;
     if (idlePolls >= 2) {
-      if (inbox.size) {
-        // Không còn ai làm cho Master mà hộp thư vẫn có việc (đã báo một lần, phiên trước có thể đã chết giữa lượt):
-        // giao lại cho Master xem, không bỏ im
-        writeKnownInbox(inboxFile, inbox);
-        printInboxPrompt(agent.id, inbox, known);
+      // Không còn ai làm cho Master mà hộp thư vẫn có việc đã báo, và từ lần báo đó Master chưa làm gì (chưa ghi .now):
+      // phiên trước có thể đã chết giữa lượt, giao lại một lần. Master đã làm rồi (việc để đó có chủ ý) thì không giao
+      // lại, kẻo mỗi lần chạy inbox lại tốn một lượt cho đúng việc đó. Không ghi .inbox: ghi là báo watch.sh "vừa giao
+      // việc cho Master", nó sẽ im thêm MASTER_GRACE_MIN phút
+      if (alerts.size && !masterActedSince(agent.id, inboxFile)) {
+        // Chưa từng giao (chưa có .inbox): ghi lại lần giao này, để sau khi Master làm (.now mới hơn) thì thôi giao lại
+        if (!fs.existsSync(inboxFile)) writeKnownInbox(inboxFile, alerts);
+        printInboxPrompt(agent.id, alerts, known);
         console.log(`Không còn việc nào của ${agent.id} ở agent khác: xử lý xong thì không cần chạy lại inbox.`);
         return;
       }
-      // Không ghi .inbox: ghi là báo watch.sh "vừa giao việc cho Master", nó sẽ im thêm MASTER_GRACE_MIN phút
       console.log(`Không còn việc nào của ${agent.id} đang ở agent khác: không cần chạy lại inbox.`);
       return;
     }
     if (Date.now() >= deadline) {
-      const open = outWithAgents(agent.id, files).map(f => `${f.rel} (to: ${f.fm.to}, status: ${f.fm.status || '-'})`);
+      const open = outWithAgents(agent.id, files, teams).map(f => `${f.rel} (to: ${f.fm.to}, status: ${f.fm.status || '-'})`);
       console.log(`Hết ${opts.timeoutMin} phút canh, chưa có gì về ${agent.id}. Còn ở agent khác: ${open.join(', ')}. Chạy lại inbox để canh tiếp.`);
       process.exitCode = EXIT_STATE;
       return;

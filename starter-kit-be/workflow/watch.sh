@@ -191,9 +191,12 @@ narrow_files() {
     NARROWED=$(printf '%s\n' "$_nf_all" | awk -v h="$_nf_head" 'NF && ($1 == "-" || $1 == h) { print $2 }')
     return 0
   fi
-  _nf_masters=$(printf '%s\n' "$_nf_all" | awk 'NF && $1 != "-" { print $1 }' | sort -u)
+  # LC_ALL=C: thứ tự byte, khớp phép so ">" của awk dưới và sort() của agent.js
+  _nf_masters=$(printf '%s\n' "$_nf_all" | awk 'NF && $1 != "-" { print $1 }' | LC_ALL=C sort -u)
   if [ "$(printf '%s\n' "$_nf_masters" | grep -c .)" -le 1 ]; then
+    # Chỉ một Master (hay chưa ghi master:): làm hết, vẫn ghi là lượt của Master đó để vòng luân phiên tính đúng
     NARROWED=$2
+    PICK=$_nf_masters
     return 0
   fi
   _nf_last=$(cat "$RUN/$1.lastm" 2>/dev/null)
@@ -893,7 +896,7 @@ tick() {
     # Dọn dấu "đang chạy" của tiến trình đã chết (ví dụ cửa sổ bị đóng bằng nút X)
     [ -f "$RUN/$id.pid" ] && ! running "$id" && rm -f "$RUN/$id.pid"
     files=$(echo "$data" | awk -F'|' -v a="$id" '$1==a {print $3}')
-    [ -n "$files" ] || { rm -f "$RUN/$id.sig" "$RUN/$id.queued"; continue; }
+    [ -n "$files" ] || { rm -f "$RUN/$id.sig" "$RUN/$id.queued" "$RUN/$id.served"; continue; }
     [ "$mode" = "auto" ] && running "$id" && continue
     # Chữ ký tính trên MỌI file đang chờ agent, trước khi lọc theo đội: người chung luân phiên Master nên danh sách đã
     # lọc đổi mỗi vòng, tính trên đó thì vòng nào cũng "có gì mới" và agent bị đánh thức, bị báo lặp mãi. Tính trên cả
@@ -908,7 +911,7 @@ tick() {
       # Luật đội: chỉ việc của đúng Master; người chung mỗi lượt làm cho một Master
       narrow_files "$id" "$files"
       files=$NARROWED
-      [ -n "$files" ] || { rm -f "$RUN/$id.sig" "$RUN/$id.queued"; continue; }
+      [ -n "$files" ] || { rm -f "$RUN/$id.sig" "$RUN/$id.queued" "$RUN/$id.served"; continue; }
     fi
     if [ "$mode" = "window" ] && running "$id"; then
       # Cửa sổ đang mở: agent tự sửa file của nó là bình thường; chỉ báo khi có FILE MỚI chờ nó
@@ -920,7 +923,15 @@ tick() {
       continue
     fi
     s=$(sig_of "$all_files")
-    [ -f "$RUN/$id.sig" ] && [ "$s" = "$(cat "$RUN/$id.sig")" ] && continue
+    if [ -f "$RUN/$id.sig" ] && [ "$s" = "$(cat "$RUN/$id.sig")" ]; then
+      # Không file nào đổi. Người chung có việc của nhiều Master: lượt trước chỉ làm cho một Master, Master còn lại chưa
+      # được giao lần nào ở trạng thái này (kể cả khi lượt trước hỏng, không đổi file) thì giao; mỗi Master một lần
+      # mỗi trạng thái (.run/<id>.served), hết thì thôi như cũ. Không có Master để chọn thì thôi luôn.
+      [ -n "$PICK" ] || continue
+      grep -qxF "$PICK" "$RUN/$id.served" 2>/dev/null && continue
+    else
+      rm -f "$RUN/$id.served"
+    fi
     # Đủ trần agent chạy cùng lúc: chờ lượt sau, không ghi chữ ký nên vòng quét tới vẫn thấy việc này.
     if [ "$mode" = "auto" ] && [ "$MAX_RUNNING" -gt 0 ] && [ "$(running_auto_count)" -ge "$MAX_RUNNING" ]; then
       if [ ! -f "$RUN/$id.queued" ]; then
@@ -956,7 +967,7 @@ tick() {
         esac
         notify "Có việc cho $id ($role): $(echo $files). Lời nhắn $where." ;;
     esac
-    [ -n "$PICK" ] && echo "$PICK" > "$RUN/$id.lastm"
+    [ -n "$PICK" ] && { echo "$PICK" > "$RUN/$id.lastm"; echo "$PICK" >> "$RUN/$id.served"; }
   done
   # Việc chờ chủ dự án
   ofiles=$(echo "$data" | awk -F'|' '$1=="owner" {print $3}')
