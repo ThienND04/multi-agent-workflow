@@ -361,11 +361,13 @@ function featureMasterOf(rel, cache) {
 // (không thuộc đội nào) mỗi lượt chỉ làm cho một Master, luân phiên, để một phiên CLI không lẫn hai tính năng.
 // Trả { files, held }: held là file của đội khác bị giữ lại (vẫn to: agent, lint báo cho Master và Đại ca).
 // File truyền tường minh (--task, --files) mà thuộc đội khác thì từ chối hẳn: Master đang giao nhầm người.
-function applyTeamRules(agent, files, isExplicit) {
+// rotate = false (Đại ca nhắn thẳng qua Telegram, monitor mà không chỉ file): người chung được thấy mọi việc đang chờ,
+// lời nhắn có thể nói về việc của bất kỳ Master nào; không tính là lượt của ai.
+function applyTeamRules(agent, files, isExplicit, rotate) {
   if (agent.role === 'master' || !files.length) return { files, held: [] };
   const cache = new Map();
   const head = readTeams().get(agent.id);
-  if (!head) return { files: narrowToOneMaster(agent.id, files, cache), held: [] };
+  if (!head) return { files: rotate ? narrowToOneMaster(agent.id, files, cache) : files, held: [] };
   const held = files.filter(f => {
     const owner = featureMasterOf(f, cache);
     return owner && owner !== head;
@@ -1065,7 +1067,7 @@ function preparePayload(opts) {
   // watch.sh truyền mọi file chờ qua --files: cũng phải tách theo đội, theo repo
   const splitByRepo = HOME_MODE && agent.role !== 'master' && !opts.repo;
   const isExplicit = opts.files.length > 0;
-  const team = applyTeamRules(agent, isExplicit ? opts.files : scanWaitingFiles(agent.id), isExplicit);
+  const team = applyTeamRules(agent, isExplicit ? opts.files : scanWaitingFiles(agent.id), isExplicit, isExplicit || !msg);
   const waitingFiles = splitByRepo ? narrowToOneRepo(team.files) : team.files;
   if (!waitingFiles.length && !msg) {
     if (team.held.length) {
@@ -1549,6 +1551,18 @@ function outWithAgents(id, files) {
   return files.filter(f => owned.has(f.dir) && !['none', 'owner', id].includes(f.fm.to || 'none'));
 }
 
+// Agent đang chạy cho tính năng Master cầm (nhãn .run/<agent>.job có mã F-NNN đó). Agent đang làm dở có thể đã đặt việc
+// to: none giữa chừng (hỏi câu, vừa đóng câu hỏi), nên không có file nào trỏ tới nó mà việc vẫn chưa về Master.
+function busyAgentsFor(id, files) {
+  const owned = new Set(
+    files.filter(f => f.rel.endsWith('/SPEC.md') && f.fm.master === id).map(f => (f.dir.match(/^F-\d+/) || [''])[0])
+  );
+  return readAgents()
+    .filter(a => a.role !== 'master' && isAgentRunning(a.id))
+    .filter(a => (readText(path.join(RUN_DIR, `${a.id}.job`)).match(/F-\d+/g) || []).some(f => owned.has(f)))
+    .map(a => a.id);
+}
+
 // Lần báo trước (.run/<ID>.inbox, mỗi dòng "<đường dẫn> <trạng thái>"). File sửa sau lần báo đó (việc bị mở lại rồi
 // quay về đúng trạng thái cũ) không còn tính là đã báo, để Master không lỡ việc quay lại.
 function readKnownInbox(inboxFile) {
@@ -1605,6 +1619,8 @@ async function cmdInbox(argv) {
 
   let known = readKnownInbox(inboxFile);
   const deadline = opts.timeoutMin > 0 ? Date.now() + opts.timeoutMin * 60 * 1000 : Infinity;
+  // Số nhịp liền nhau không còn việc nào ở agent khác: một nhịp có thể rơi đúng lúc agent đang chuyển to: giữa hai file
+  let idlePolls = 0;
   while (true) {
     let files = listExchangeFiles();
     let inbox = inboxOf(agent.id, files);
@@ -1621,7 +1637,16 @@ async function cmdInbox(argv) {
         return;
       }
     }
-    if (!outWithAgents(agent.id, files).length) {
+    idlePolls = outWithAgents(agent.id, files).length || busyAgentsFor(agent.id, files).length ? 0 : idlePolls + 1;
+    if (idlePolls >= 2) {
+      if (inbox.size) {
+        // Không còn ai làm cho Master mà hộp thư vẫn có việc (đã báo một lần, phiên trước có thể đã chết giữa lượt):
+        // giao lại cho Master xem, không bỏ im
+        writeKnownInbox(inboxFile, inbox);
+        printInboxPrompt(agent.id, inbox, known);
+        console.log(`Không còn việc nào của ${agent.id} ở agent khác: xử lý xong thì không cần chạy lại inbox.`);
+        return;
+      }
       // Không ghi .inbox: ghi là báo watch.sh "vừa giao việc cho Master", nó sẽ im thêm MASTER_GRACE_MIN phút
       console.log(`Không còn việc nào của ${agent.id} đang ở agent khác: không cần chạy lại inbox.`);
       return;

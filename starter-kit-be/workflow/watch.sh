@@ -208,22 +208,17 @@ LISTEN_STALE_SECS=60
 # Lệnh canh vừa giao việc cho Master (ghi .run/<Master>.inbox): chờ Master chừng này phút rồi mới coi là lỡ.
 MASTER_GRACE_MIN=10
 
-# master_listening <id> <danh sách "đường dẫn trạng thái" đang chờ Master>: 0 nếu không cần báo Đại ca vì Master tự
-# nhận: lệnh canh còn sống, hay vừa giao việc cho Master chưa quá MASTER_GRACE_MIN phút. Quá hạn mà mọi việc đang chờ
-# đã có trong lần giao đó và Master đã ghi .now sau lần giao (đã làm, đang để đó có chủ ý) thì cũng không báo.
-# Còn lại (không canh, việc mới chưa ai giao, Master không phản hồi) thì báo như cũ.
+# master_listening <id>: 0 nếu chưa cần báo Đại ca vì Master tự nhận việc: lệnh canh còn sống (nhịp tim mới), hay lệnh
+# canh vừa giao việc cho Master chưa quá MASTER_GRACE_MIN phút (Master đang làm lượt đó, sẽ canh lại). Quá hạn mà không
+# có lệnh canh nào sống thì báo như cũ: phiên chat có thể đã đóng hay chết giữa lượt. Chữ ký .sig giữ cho chỉ báo một
+# lần mỗi khi việc chờ Master thay đổi, nên việc Master cố ý để đó (việc verified chờ việc khác) không bị báo lặp.
 master_listening() {
   _ml_listen="$RUN/$1.listen"; _ml_inbox="$RUN/$1.inbox"
   if [ -f "$_ml_listen" ]; then
     _ml_epoch=$(awk 'NR == 1 { print $1 }' "$_ml_listen" 2>/dev/null)
     case "$_ml_epoch" in ''|*[!0-9]*) ;; *) [ $(( $(date +%s) - _ml_epoch )) -lt "$LISTEN_STALE_SECS" ] && return 0 ;; esac
   fi
-  [ -f "$_ml_inbox" ] || return 1
-  [ -n "$(find "$_ml_inbox" -mmin -"$MASTER_GRACE_MIN" 2>/dev/null)" ] && return 0
-  # .inbox rỗng: awk dưới sẽ hiểu nhầm stdin là file đầu (NR == FNR), nên coi là chưa giao gì
-  [ -s "$_ml_inbox" ] || return 1
-  printf '%s\n' "$2" | awk 'NR == FNR { k[$0] = 1; next } NF && !($0 in k) { bad = 1 } END { exit bad }' "$_ml_inbox" - || return 1
-  [ -f "$RUN/$1.now" ] && [ "$RUN/$1.now" -nt "$_ml_inbox" ]
+  [ -f "$_ml_inbox" ] && [ -n "$(find "$_ml_inbox" -mmin -"$MASTER_GRACE_MIN" 2>/dev/null)" ]
 }
 
 # job_of <danh sách file>: "F-001 T-01, F-001 B-02" để monitor biết agent đang chạy cho tính năng nào
@@ -754,21 +749,22 @@ wake() { # wake <id> <vai> <lệnh> <danh sách file>
             0) return 0 ;;
             3)
               # Agent đang chạy hay đang được khởi chạy (Master vừa tự gọi): KHÔNG chạy lệnh thô bên dưới, vì sẽ có
-              # hai phiên làm cùng một việc. Xoá chữ ký và mốc đánh thức vừa ghi để vòng quét sau thử lại.
-              rm -f "$RUN/$id.sig" "$RUN/$id.job"
+              # hai phiên làm cùng một việc. Xoá chữ ký và mốc đánh thức vừa ghi để vòng quét sau thử lại. Không đụng
+              # .job: đó là nhãn của lượt đang chạy.
+              rm -f "$RUN/$id.sig"
               [ -f "$RUN/$id.wakes" ] && sed '$d' "$RUN/$id.wakes" > "$RUN/$id.wakes.tmp" && mv "$RUN/$id.wakes.tmp" "$RUN/$id.wakes"
               say "$id đang chạy hay đang được khởi chạy, vòng sau thử lại."
-              return 0 ;;
+              return 1 ;;
             6)
               # Việc của Master khác đội (agents.txt vừa đổi giữa lúc quét và lúc gọi): giữ chữ ký, lint báo Master
-              rm -f "$RUN/$id.job"
               say "$id không nhận việc của tính năng do Master khác đội cầm (xem Bất thường)."
-              return 0 ;;
+              return 1 ;;
           esac
           break ;;
       esac
     done
   fi
+  job_of "$files" > "$RUN/$id.job"
   prompt=$(make_prompt "$id" "$role" "$files")
   log="$LOGS/$(date '+%Y%m%d-%H%M%S')-$id.log"
   tcmd=""
@@ -898,18 +894,22 @@ tick() {
     [ -f "$RUN/$id.pid" ] && ! running "$id" && rm -f "$RUN/$id.pid"
     files=$(echo "$data" | awk -F'|' -v a="$id" '$1==a {print $3}')
     [ -n "$files" ] || { rm -f "$RUN/$id.sig" "$RUN/$id.queued"; continue; }
+    [ "$mode" = "auto" ] && running "$id" && continue
+    # Chữ ký tính trên MỌI file đang chờ agent, trước khi lọc theo đội: người chung luân phiên Master nên danh sách đã
+    # lọc đổi mỗi vòng, tính trên đó thì vòng nào cũng "có gì mới" và agent bị đánh thức, bị báo lặp mãi. Tính trên cả
+    # danh sách thì chỉ đánh thức lại khi có file đổi thật (làm xong việc của Master này là tới lượt Master kia).
+    all_files=$files
     PICK=""
     if [ "$role" = "master" ]; then
       # Master đang tự canh hộp thư (agent.sh inbox) thì nó tự nhận việc: không báo Đại ca, không chép clipboard.
       # Không ghi .sig, để vòng sau vẫn xét lại (lệnh canh chết hay Master không phản hồi thì báo như cũ).
-      master_listening "$id" "$(echo "$data" | awk -F'|' -v a="$id" '$1==a {print $3 " " $2}')" && continue
+      master_listening "$id" && continue
     else
       # Luật đội: chỉ việc của đúng Master; người chung mỗi lượt làm cho một Master
       narrow_files "$id" "$files"
       files=$NARROWED
       [ -n "$files" ] || { rm -f "$RUN/$id.sig" "$RUN/$id.queued"; continue; }
     fi
-    [ "$mode" = "auto" ] && running "$id" && continue
     if [ "$mode" = "window" ] && running "$id"; then
       # Cửa sổ đang mở: agent tự sửa file của nó là bình thường; chỉ báo khi có FILE MỚI chờ nó
       new=$(echo "$files" | while read -r f; do grep -qxF "$f" "$RUN/$id.list" 2>/dev/null || echo "$f"; done)
@@ -919,7 +919,7 @@ tick() {
       fi
       continue
     fi
-    s=$(sig_of "$files")
+    s=$(sig_of "$all_files")
     [ -f "$RUN/$id.sig" ] && [ "$s" = "$(cat "$RUN/$id.sig")" ] && continue
     # Đủ trần agent chạy cùng lúc: chờ lượt sau, không ghi chữ ký nên vòng quét tới vẫn thấy việc này.
     if [ "$mode" = "auto" ] && [ "$MAX_RUNNING" -gt 0 ] && [ "$(running_auto_count)" -ge "$MAX_RUNNING" ]; then
@@ -941,11 +941,11 @@ tick() {
       date +%s >> "$RUN/$id.wakes"
     fi
     echo "$s" > "$RUN/$id.sig"
-    [ -n "$PICK" ] && echo "$PICK" > "$RUN/$id.lastm"
-    case "$mode" in auto|window) job_of "$files" > "$RUN/$id.job" ;; esac
     case "$mode" in
-      auto) wake "$id" "$role" "$cmd" "$files" ;;
-      window) echo "$files" > "$RUN/$id.list"; open_window "$id" "$role" "$cmd" "$files" ;;
+      # .job của lượt chạy qua agent.js do agent.js ghi; wake ghi khi phải chạy lệnh thô. Không đánh thức được (mã 3, 6)
+      # thì không tính là lượt của Master nào (không ghi .lastm)
+      auto) wake "$id" "$role" "$cmd" "$files" || continue ;;
+      window) job_of "$files" > "$RUN/$id.job"; echo "$files" > "$RUN/$id.list"; open_window "$id" "$role" "$cmd" "$files" ;;
       *)
         make_prompt "$id" "$role" "$files" > "$RUN/$id.prompt"
         to_clipboard < "$RUN/$id.prompt"
@@ -956,6 +956,7 @@ tick() {
         esac
         notify "Có việc cho $id ($role): $(echo $files). Lời nhắn $where." ;;
     esac
+    [ -n "$PICK" ] && echo "$PICK" > "$RUN/$id.lastm"
   done
   # Việc chờ chủ dự án
   ofiles=$(echo "$data" | awk -F'|' '$1=="owner" {print $3}')

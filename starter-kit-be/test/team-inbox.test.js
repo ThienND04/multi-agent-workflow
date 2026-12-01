@@ -278,7 +278,7 @@ test('watch.sh: Master đang canh (nhịp tim .listen) thì không báo Đại c
   assert.match(loud.stdout, /Có việc cho master-01 \(master\): F-001-a\/questions\/D-01\.md/);
 });
 
-test('watch.sh: vừa giao việc cho Master (.inbox mới) thì im; quá hạn mà Master chưa phản hồi thì báo, đã ghi .now thì thôi', t => {
+test('watch.sh: vừa giao việc cho Master (.inbox mới) thì im; quá hạn mà không lệnh canh nào chạy lại thì báo một lần', t => {
   const p = createProject(t);
   p.write({ 'F-001-a/SPEC.md': spec('F-001', 'master-01'), 'F-001-a/questions/D-01.md': question('master-01') });
   fs.mkdirSync(p.runDir, { recursive: true });
@@ -286,15 +286,82 @@ test('watch.sh: vừa giao việc cho Master (.inbox mới) thì im; quá hạn 
   fs.writeFileSync(inbox, 'F-001-a/questions/D-01.md open\n');
   assert.doesNotMatch(p.watchSh('--once', '--no-monitor', '--no-telegram').stdout, /Có việc cho master-01/);
 
+  // Phiên chat chết giữa lượt (đã ghi .now, rồi không canh lại): quá hạn thì vẫn báo, kể cả .now mới hơn .inbox
   const old = new Date(Date.now() - 20 * 60_000);
   fs.utimesSync(inbox, old, old);
-  const now = path.join(p.runDir, 'master-01.now');
-  fs.writeFileSync(now, 'Đang làm: F-001 trả lời D-01\n');
-  assert.doesNotMatch(p.watchSh('--once', '--no-monitor', '--no-telegram').stdout, /Có việc cho master-01/, 'Master đã ghi .now sau lần giao');
+  fs.writeFileSync(path.join(p.runDir, 'master-01.now'), 'Đang làm: F-001 trả lời D-01\n');
+  assert.match(p.watchSh('--once', '--no-monitor', '--no-telegram').stdout, /Có việc cho master-01/, 'lệnh canh giao rồi mà không ai canh lại: báo Đại ca');
+  assert.doesNotMatch(p.watchSh('--once', '--no-monitor', '--no-telegram').stdout, /Có việc cho master-01/, 'việc không đổi thì không báo lặp');
+});
 
-  const older = new Date(Date.now() - 30 * 60_000);
-  fs.utimesSync(now, older, older);
-  assert.match(p.watchSh('--once', '--no-monitor', '--no-telegram').stdout, /Có việc cho master-01/, 'lệnh canh giao rồi mà Master im: báo Đại ca');
+test('watch.sh: người chung có việc của hai Master mà lượt chạy không đổi gì thì không bị đánh thức lặp; xong việc một Master thì tới Master kia', t => {
+  const p = createProject(t);
+  const review = (to, extra = {}) => task({ to, status: 'in_review', extra: 'reviewer: reviewer-01\n', ...extra });
+  p.write({
+    'F-001-a/SPEC.md': spec('F-001', 'master-01'),
+    'F-001-a/tasks/T-01.md': review('reviewer-01'),
+    'F-002-b/SPEC.md': spec('F-002', 'master-02'),
+    'F-002-b/tasks/T-01.md': review('reviewer-01', { assignee: 'coder-02', tester: 'master-02' }),
+  });
+  const tick = () => {
+    const r = p.watchSh('--once', '--no-monitor', '--no-telegram');
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(p.agentSh('wait', 'reviewer-01').status, 0);
+  };
+  tick();
+  tick();
+  tick();
+  assert.equal(p.calls().length, 1, 'CLI giả không đổi file nào: chỉ đánh thức một lần');
+  assert.match(p.calls()[0].prompt, /F-001-a/);
+  assert.match(fs.readFileSync(path.join(p.wf, 'STATUS.md'), 'utf8'), /reviewer-01 .*⚠ đã đánh thức nhưng chưa xử lý xong/, 'STATUS.md vẫn cảnh báo lượt chưa xong');
+
+  // reviewer-01 xong việc của master-01 (chuyển cho tester-01, cũng được đánh thức): tới lượt master-02
+  p.write({ 'F-001-a/tasks/T-01.md': task({ to: 'tester-01', status: 'in_test', extra: 'reviewer: reviewer-01\n' }) });
+  tick();
+  assert.equal(p.agentSh('wait', 'tester-01').status, 0);
+  const reviewerCalls = p.calls().filter(c => /\(to: reviewer-01\)/.test(c.prompt));
+  assert.equal(reviewerCalls.length, 2);
+  assert.match(reviewerCalls[1].prompt, /F-002-b/);
+});
+
+test('agent.js: Đại ca nhắn thẳng người chung (--msg, không chỉ file) thì lời nhắn liệt kê mọi việc đang chờ, không luân phiên', t => {
+  const p = createProject(t);
+  const review = (extra = {}) => task({ to: 'reviewer-01', status: 'in_review', extra: 'reviewer: reviewer-01\n', ...extra });
+  p.write({
+    'F-001-a/SPEC.md': spec('F-001', 'master-01'),
+    'F-001-a/tasks/T-01.md': review(),
+    'F-002-b/SPEC.md': spec('F-002', 'master-02'),
+    'F-002-b/tasks/T-01.md': review({ assignee: 'coder-02', tester: 'master-02' }),
+  });
+  assert.equal(p.agentSh('run', 'reviewer-01', '--msg', 'review F-002 T-01 ngay').status, 0);
+  assert.match(p.calls()[0].prompt, /F-001-a\/tasks\/T-01\.md F-002-b\/tasks\/T-01\.md/);
+  assert.equal(fs.existsSync(path.join(p.runDir, 'reviewer-01.lastm')), false, 'không tính là lượt của Master nào');
+});
+
+test('inbox: agent đang chạy cho tính năng (dù việc tạm to: none) thì chưa coi là hết việc; hết việc mà hộp thư còn file thì giao lại', t => {
+  const p = createProject(t);
+  p.write({
+    'F-001-a/SPEC.md': spec('F-001', 'master-01'),
+    'F-001-a/tasks/T-01.md': task({ to: 'none', status: 'review', extra: 'blocked_by: [D-01]\n' }),
+    'F-001-a/tasks/T-02.md': task({ id: 'T-02', to: 'master-01', status: 'verified' }),
+  });
+  fs.mkdirSync(p.runDir, { recursive: true });
+  fs.writeFileSync(path.join(p.runDir, 'master-01.inbox'), 'F-001-a/tasks/T-02.md verified\n');
+  const past = new Date(Date.now() - 60_000);
+  fs.utimesSync(path.join(p.wf, 'F-001-a/tasks/T-02.md'), past, past);
+  // coder-01 đang chạy cho F-001 (đóng câu hỏi xong, đang làm tiếp T-01 với to: none)
+  fs.writeFileSync(path.join(p.runDir, 'coder-01.pid'), `${process.pid}\n`);
+  fs.writeFileSync(path.join(p.runDir, 'coder-01.job'), 'F-001 T-01\n');
+  const busy = p.agentSh('inbox', 'master-01', '--poll-ms', FAST_POLL_MS, '--timeout', '0.01');
+  assert.equal(busy.status, EXIT_STATE, `agent còn chạy cho F-001 thì canh tiếp tới hết giờ: ${busy.stdout}`);
+
+  // coder-01 dừng: không còn ai làm cho master-01, hộp thư còn T-02 (đã báo, phiên trước có thể đã chết): giao lại
+  fs.rmSync(path.join(p.runDir, 'coder-01.pid'));
+  const handover = p.agentSh('inbox', 'master-01', '--poll-ms', FAST_POLL_MS);
+  assert.equal(handover.status, 0, handover.stderr);
+  assert.match(handover.stdout, /^Xử lý việc đang chờ \(to: master-01\): F-001-a\/tasks\/T-02\.md$/m);
+  assert.match(handover.stdout, /T-02\.md: status verified \(đã báo\)/);
+  assert.match(handover.stdout, /không cần chạy lại inbox/);
 });
 
 test('watch.sh: không đánh thức người trong đội cho việc của Master khác; người chung mỗi lượt một Master (.lastm)', t => {

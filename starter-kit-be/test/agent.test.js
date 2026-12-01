@@ -769,6 +769,19 @@ test('monitor.js UI API: thêm agent, đánh thức, tạo phiên mới, đổi 
   const del = await httpReq(port, 'POST', '/api/agents/delete', { id: 'coder-03' }, { 'X-UI-Token': uiToken });
   assert.equal(del.status, 200, del.body);
   assert.ok(!JSON.parse(del.body).state.agents.some(a => a.id === 'coder-03'));
+
+  // Dòng đội (#team) còn nguyên khi thêm, sửa agent; xoá agent thì gỡ nó khỏi đội, xoá Master thì bỏ cả dòng đội
+  const agentsPath = path.join(repoDir, 'workflow', 'agents.txt');
+  assert.match(fs.readFileSync(agentsPath, 'utf8'), /^#team master-02: coder-02 tester-02$/m);
+  const delCoder = await httpReq(port, 'POST', '/api/agents/delete', { id: 'coder-02' }, { 'X-UI-Token': uiToken });
+  assert.equal(delCoder.status, 200, delCoder.body);
+  assert.match(fs.readFileSync(agentsPath, 'utf8'), /^#team master-02: tester-02$/m);
+  const delMaster = await httpReq(port, 'POST', '/api/agents/delete', { id: 'master-02' }, { 'X-UI-Token': uiToken });
+  assert.equal(delMaster.status, 200, delMaster.body);
+  const after = fs.readFileSync(agentsPath, 'utf8');
+  assert.doesNotMatch(after, /^#team master-02/m);
+  assert.match(after, /^#team master-01: coder-01 tester-01$/m);
+  assert.equal(run('sh', ['workflow/watch.sh', '--lint'], { cwd: repoDir, env }).stdout.includes('#team'), false, 'lint không còn báo dòng đội');
 });
 
 async function startMonitor(t, repoDir, env, extraArgs = []) {

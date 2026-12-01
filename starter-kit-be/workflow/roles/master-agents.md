@@ -28,7 +28,7 @@ Coder, Tester, Reviewer xong phần của họ thì đổi `to:` về bạn (dò
   | `3` | Hết giờ canh (mặc định 120 phút, `--timeout <phút>`, `0` là không giới hạn) | Còn việc ở agent khác thì chạy lại |
   | `5` | Đã có lệnh canh khác cho ID này, hay bạn đang chạy ngầm (Telegram, monitor) | **Không** chạy lại |
 
-- **Lưới an toàn:** lệnh canh chết, phiên chat đã đóng, hay công cụ không gọi lại (Antigravity) thì `watch.sh` báo Đại ca như cũ: ngay khi không có nhịp tim, hay sau 10 phút nếu lệnh canh đã giao việc mà bạn chưa ghi `.now` lần nào.
+- **Lưới an toàn:** lệnh canh chết, phiên chat đã đóng, hay công cụ không gọi lại (Antigravity) thì `watch.sh` báo Đại ca như cũ: ngay khi không có nhịp tim, hay 10 phút sau lần lệnh canh giao việc cho bạn mà chưa có lệnh canh nào chạy lại. Mỗi lần việc chờ bạn đổi thì chỉ báo một lần.
 
 ## Agent chế độ `subagent`
 

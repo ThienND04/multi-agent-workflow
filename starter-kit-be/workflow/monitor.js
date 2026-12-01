@@ -466,7 +466,23 @@ function removeAgentFromFile(id) {
     return true;
   });
   if (!removed) throw new Error(`Không tìm thấy '${id}' trong workflow/agents.txt.`);
-  fs.writeFileSync(agentsPath, kept.join('\n').replace(/\n*$/, '\n'), 'utf8');
+  fs.writeFileSync(agentsPath, dropFromTeams(kept, id).join('\n').replace(/\n*$/, '\n'), 'utf8');
+}
+
+// Xoá agent thì gỡ nó khỏi dòng đội "#team <Master>: <ID> …" (watch.sh --lint báo ID đội không có trong agents.txt);
+// xoá Master thì bỏ cả dòng đội của nó, người trong đội thành người chung.
+function dropFromTeams(lines, id) {
+  const out = [];
+  for (const line of lines) {
+    const tokens = line.replace(/,/g, ' ').trim().split(/\s+/);
+    if (tokens[0] !== '#team' || tokens.length < 2) { out.push(line); continue; }
+    if (tokens[1].replace(/:$/, '') === id) continue;
+    const members = tokens.slice(2).filter(m => m !== ':');
+    if (!members.includes(id)) { out.push(line); continue; }
+    const rest = members.filter(m => m !== id);
+    if (rest.length) out.push(`#team ${tokens[1].replace(/:$/, '')}: ${rest.join(' ')}`);
+  }
+  return out;
 }
 
 function runAgentScript(args) {
