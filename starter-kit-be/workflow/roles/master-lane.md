@@ -24,6 +24,8 @@
 
 Giữa chừng phát sinh câu hỏi thì quay lại bước 3–6.
 
+**Tự làm tiếp:** sau mỗi bước bạn đổi `to:` sang Coder, Reviewer, Tester (2, 4, 7, 10c mở lại, 12 chưa đạt), cuối lượt chạy `sh workflow/agent.sh inbox <ID của bạn>` ở nền (`master.md` mục 3, "Tự làm tiếp khi agent xong"). Họ xong thì bạn được gọi lại và đi tiếp tới bước 11 mà Đại ca không phải nhắc; chỉ dừng ở bước cần Đại ca (1–2 duyệt, 5 câu hỏi không nguồn, 12 nghiệm thu).
+
 Chạy từng việc một (`mode: sequential`) thì đọc thêm `master-sequential.md`: nó đổi bước 1, 7, 10c, 11, 12.
 
 ## Làn nhanh (`lane: quick`)
@@ -37,4 +39,4 @@ Như làn đủ, nhưng bỏ bước 2–7 (duyệt, khảo sát) và không có
 | 9. Kiểm | Master | Việc có `reviewer:` thì đọc `## Nhận xét code` của Reviewer thay vì tự chạy `mr7-review`. Việc không có: `mr7-review` và lens của unit trong worktree của việc (DECISIONS.md mục 6; nêu đường dẫn tuyệt đối, `SPEC.md`, file việc và `workflow/stack/<unit>.md`, bảo skill dùng `git -C <worktree>`; tóm tắt vào "Nhận xét code"), `sh workflow/run.sh test <worktree việc> <unit>` (thiếu `node_modules` thì chạy `setup` trước; unit có `e2e` thì chạy thêm `e2e` sau khi có slot), đối chiếu checklist `tester.md` mục 3, xem mục "Kiểm thật" của Coder (ảnh trong `shots/` nếu có). Cần thì tự kiểm thật bằng slot 0: `sh workflow/run.sh slot <worktree việc> <unit> 0`, `setup` / `migrate` / `seed` (nếu cần), rồi `serve` (nền; dừng mã `2` nếu `SLOT_PORT` bận) hay `smoke`, dừng nền xong `teardown`. Unit `web-service`: kiểm thật bằng `sh workflow/run.sh suite <worktree việc> <unit> F-NNN` (ca Coder đã viết cộng bộ chung), không `curl` lại từng tiêu chí; tiêu chí nào chưa có ca thì trả việc cho Coder viết thêm | Đạt: `status: verified`, `to: none`. Chưa đạt: ghi lý do vào "Ghi chú bàn giao" của việc (hoặc tạo lỗi `kind: review`), việc `status: reopened`, `to: <assignee>` |
 | 10c–12 | | Như làn đủ | |
 
-Coder vẫn hỏi được (câu hỏi `to: <bạn>`, bước 4–6). Câu hỏi cần chủ dự án thì hỏi ngay trong phiên chat.
+Coder vẫn hỏi được (câu hỏi `to: <bạn>`, bước 4–6). Câu hỏi cần chủ dự án thì hỏi ngay trong phiên chat. Sau bước 1 (và mỗi lần trả việc cho Coder ở bước 9) chạy `inbox` ở nền như làn đủ: Coder xong là bạn tự kiểm tiếp.

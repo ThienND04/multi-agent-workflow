@@ -293,7 +293,9 @@ test('wake + wait + status + logs + stop + chặn chạy trùng khi đang chạy
 test('watch.sh --once đánh thức agent auto qua agent.js và dùng lại session cũ giữa các vòng', t => {
   const { repoDir, callLog, env } = createTempProject(t);
   const taskPath = path.join(repoDir, 'workflow', 'F-001-demo', 'tasks', 'T-01.md');
-  fs.writeFileSync(taskPath, '---\nid: T-01\ntitle: Agy watch\nstatus: ready\nto: coder-02\nassignee: coder-02\ntester: tester-01\n---\n', 'utf8');
+  // coder-02 thuộc đội master-02 (dòng #team của agents.txt mẫu): tính năng phải do master-02 cầm
+  fs.writeFileSync(path.join(repoDir, 'workflow', 'F-001-demo', 'SPEC.md'), '---\nid: F-001\ntitle: Demo\nlane: full\nstatus: in_dev\nto: none\nmaster: master-02\n---\n', 'utf8');
+  fs.writeFileSync(taskPath, '---\nid: T-01\ntitle: Agy watch\nstatus: ready\nto: coder-02\nassignee: coder-02\ntester: tester-02\n---\n', 'utf8');
 
   const tick1 = run('sh', ['workflow/watch.sh', '--once'], { cwd: repoDir, env });
   assert.equal(tick1.status, 0, tick1.stderr);
@@ -304,7 +306,7 @@ test('watch.sh --once đánh thức agent auto qua agent.js và dùng lại sess
   assert.ok(sid1);
 
   // Giả lập vòng 2: file việc đổi nội dung nhưng vẫn to: coder-02 → watch.sh đánh thức lại đúng session cũ.
-  fs.writeFileSync(taskPath, '---\nid: T-01\ntitle: Agy watch round 2\nstatus: reopened\nto: coder-02\nassignee: coder-02\ntester: tester-01\n---\n', 'utf8');
+  fs.writeFileSync(taskPath, '---\nid: T-01\ntitle: Agy watch round 2\nstatus: reopened\nto: coder-02\nassignee: coder-02\ntester: tester-02\n---\n', 'utf8');
   const tick2 = run('sh', ['workflow/watch.sh', '--once'], { cwd: repoDir, env });
   assert.equal(tick2.status, 0, tick2.stderr);
 
@@ -365,7 +367,7 @@ test('luồng có Reviewer: ready → in_review → in_test → reopened đánh 
   const taskPath = path.join(repoDir, 'workflow', 'F-001-demo', 'tasks', 'T-01.md');
   const setTask = (status, to) => fs.writeFileSync(
     taskPath,
-    `---\nid: T-01\ntitle: Luong\nstatus: ${status}\nto: ${to}\nassignee: coder-01\nreviewer: reviewer-01\ntester: tester-02\n---\n`,
+    `---\nid: T-01\ntitle: Luong\nstatus: ${status}\nto: ${to}\nassignee: coder-01\nreviewer: reviewer-01\ntester: tester-01\n---\n`,
     'utf8'
   );
   const lintOutput = () => run('sh', ['workflow/watch.sh', '--lint'], { cwd: repoDir, env }).stdout;
@@ -374,7 +376,7 @@ test('luồng có Reviewer: ready → in_review → in_test → reopened đánh 
   const steps = [
     { status: 'ready', to: 'coder-01' },
     { status: 'in_review', to: 'reviewer-01' },
-    { status: 'in_test', to: 'tester-02' },
+    { status: 'in_test', to: 'tester-01' },
     { status: 'reopened', to: 'coder-01' },
   ];
   steps.forEach(({ status, to }, index) => {

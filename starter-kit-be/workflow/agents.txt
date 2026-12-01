@@ -37,8 +37,9 @@
 #   - Coder việc khó (thiết kế, đụng nhiều module) và Tester đọc code: model mạnh (opus, deepseek-r1...).
 #   - Có thể khai nhiều coder cùng vai với model khác nhau, Master giao việc theo độ khó.
 #
-# Master: để manual, vì bạn đang chat với Master trong phiên chính. Khi có việc chờ Master, watch.sh báo bạn;
-# bạn nói với Master "Xử lý việc đang chờ".
+# Master: để manual, vì bạn đang chat với Master trong phiên chính. Giao việc xong, Master (Claude Code) tự canh
+# hộp thư ở nền (sh workflow/agent.sh inbox <ID>) và tự làm tiếp khi Coder, Tester xong. watch.sh chỉ báo bạn khi
+# Master không canh được (Antigravity, đã đóng phiên chat, lệnh canh chết): khi đó bạn nói "Xử lý việc đang chờ".
 # Mỗi phiên chat là một Master. Một phiên làm lần lượt nhiều tính năng vẫn là master-01.
 # Mở thêm phiên để làm song song thì câu đầu tiên nói với phiên mới: "Bạn là master-02." (master-02, master-03
 # đã khai sẵn bên dưới; cần nhiều hơn thì thêm dòng). Không nêu ID mà đang có tính năng dở, Master sẽ hỏi lại.
@@ -46,6 +47,16 @@
 master-01     master  manual    phiên chat chính
 master-02     master  manual    phiên chat song song thứ hai
 master-03     master  manual    phiên chat song song thứ ba
+
+# Đội: mỗi Coder, Tester, Reviewer thuộc một Master. Master chỉ giao việc cho người trong đội mình (và người chung);
+# watch.sh, agent.sh không đánh thức một người cho việc của tính năng do Master khác cầm, lint báo khi giao chéo.
+# Một dòng mỗi đội: "#team <Master>: <ID> <ID> …" (giữ dấu # ở đầu: các công cụ cũ đọc agents.txt bỏ qua dòng này).
+# ID không nằm trong dòng #team nào là NGƯỜI CHUNG: Master nào cũng giao được, mỗi lượt nó làm cho một Master, luân phiên.
+# Chuyển người sang đội khác: dời ID sang dòng của Master kia khi người đó hết việc dở (việc dở của đội cũ sẽ bị giữ lại,
+# lint chỉ ra từng việc). Master chưa có đội (master-03) thì chỉ dùng người chung, thiếu người thì hỏi bạn.
+# Mỗi đội nên có Coder và Tester khác model (Tester kiểm độc lập hơn).
+#team master-01: coder-01 tester-01
+#team master-02: coder-02 tester-02
 
 # Mặc định dùng chế độ auto với claude và agy để Master (dù là Claude hay Antigravity)
 # và watch.sh tự tạo/đánh thức chạy ngầm, tự lưu & dùng lại session ID cố định theo từng ID.

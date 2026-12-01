@@ -2,6 +2,8 @@
 
 Đọc sau `master.md` (lõi) khi cần giao việc cho Coder, Tester qua `agent.sh`, subagent, hay hiểu `watch.sh` lo phần nào.
 
+**Chỉ gọi người trong đội mình** (dòng `#team <ID của bạn>:` trong `agents.txt`) hay người chung (`master.md` mục 3, "Đội của bạn"). `agent.sh run|wake` một file thuộc tính năng của Master khác đội thì thoát mã `6`; gọi không kèm file thì nó bỏ qua việc của đội khác. Gọi người chung thì luôn kèm `--task workflow/F-NNN-…/tasks/T-xx.md`. ID chạy kiểu `subagent` phải nằm trong đúng một đội: subagent không có khoá, hai Master cùng gọi một ID sẽ ghi đè `.run/<ID>.sub` của nhau.
+
 ## Agent chế độ `auto` (`claude` / `agy` / `opencode`): qua `workflow/agent.sh`
 
 - Áp dụng cho **mọi Master** (kể cả Antigravity hay Claude Code): không cần mở cửa sổ tay, không cần chuyển qua `subagent`.
@@ -11,6 +13,22 @@
 - **Kiểm tra / gỡ kẹt:** `sh workflow/agent.sh status`, `sh workflow/agent.sh logs <ID>`, `sh workflow/agent.sh stop <ID>`. `agent.js` tự cập nhật `.run/<ID>.pid`, `.run/<ID>.job`, `.run/<ID>.hist` và `workflow/logs/` để `monitor.js` hiển thị trực tiếp.
 - **Chuyển về session cụ thể trong lịch sử:** `sh workflow/agent.sh use <ID> <sessionId>` — ghi đè session hiện tại của agent bằng `<sessionId>` đã lưu trong history. Khi không nhớ sessionId, chạy `sh workflow/agent.sh status` để xem danh sách, hoặc mở Monitor UI (xem bên dưới).
 - **Quản lý agent & session qua Monitor UI** (`http://localhost:4300`): mục *"Quản lý Agent & Session"* cho phép thêm agent mới (ID, vai, CLI, lệnh), xoá agent, Wake / New Session / Stop từ giao diện, và xem + chọn lại session cũ trong panel chi tiết bên phải — không cần mở terminal cho từng thao tác. Nếu `monitor.js` chưa chạy: `node workflow/monitor.js &`.
+
+## Tự làm tiếp khi agent xong: `agent.sh inbox`
+
+Coder, Tester, Reviewer xong phần của họ thì đổi `to:` về bạn (dòng `master:` của `SPEC.md`). Phiên chat của bạn không tự biết điều đó; lệnh `inbox` canh hộ:
+- **Khi nào chạy:** cuối mỗi lượt mà còn việc của bạn ở agent khác (sau khi giao việc, mở cho làm, trả lời câu hỏi, mở lại việc). Chạy **một** lệnh `sh workflow/agent.sh inbox <ID của bạn>` bằng Bash `run_in_background`, không chờ. Agent chế độ `subagent` thì không cần: bạn gọi và chờ nó ngay trong lượt.
+- **Nó làm gì:** mỗi 5 giây đọc các file `to: <ID của bạn>`. Có file mới, hay file cũ đổi `status` so với lần báo trước (`.run/<ID>.inbox`), thì in *"Xử lý việc đang chờ (to: <ID>): …"* kèm từng file (mới hay đã báo) rồi thoát; Claude Code gọi lại bạn ngay trong phiên chat. Trong lúc canh nó ghi nhịp tim `.run/<ID>.listen`, nên `watch.sh` không báo Đại ca, không chép clipboard.
+- **Mã thoát:**
+
+  | Mã | Nghĩa | Bạn làm |
+  |---|---|---|
+  | `0` + "Xử lý việc đang chờ …" | Có việc về | Làm như Đại ca gõ câu đó (`master.md` mục 3), cuối lượt còn việc ở agent khác thì chạy lại `inbox` |
+  | `0` + "Không còn việc nào …" | Không còn việc của bạn ở agent khác | Không chạy lại |
+  | `3` | Hết giờ canh (mặc định 120 phút, `--timeout <phút>`, `0` là không giới hạn) | Còn việc ở agent khác thì chạy lại |
+  | `5` | Đã có lệnh canh khác cho ID này, hay bạn đang chạy ngầm (Telegram, monitor) | **Không** chạy lại |
+
+- **Lưới an toàn:** lệnh canh chết, phiên chat đã đóng, hay công cụ không gọi lại (Antigravity) thì `watch.sh` báo Đại ca như cũ: ngay khi không có nhịp tim, hay sau 10 phút nếu lệnh canh đã giao việc mà bạn chưa ghi `.now` lần nào.
 
 ## Agent chế độ `subagent`
 

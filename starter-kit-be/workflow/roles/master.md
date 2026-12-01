@@ -13,14 +13,14 @@ workflow/
   telegram.js             # bot Telegram hai chiều, watch.sh tự bật khi .env có token (AGENTS.md mục 10)
   OWNER-RULES.md          # luật của Đại ca, chép nguyên văn, không sửa (cách áp dụng: AGENTS.md mục 8)
   roles/                  # việc của từng vai: master.md (lõi) và master-*.md (chi tiết), coder.md, reviewer.md, tester.md
-  run.sh                  # chạy MỌI lệnh code: sh workflow/run.sh <động từ> <worktree> <unit> [n] (12 động từ: slot, setup, migrate, seed, test, e2e, build, serve, smoke, lint, doctor, teardown)
+  run.sh                  # chạy MỌI lệnh code: sh workflow/run.sh <động từ> <worktree> <unit> [n] (13 động từ: slot, setup, migrate, seed, test, e2e, build, serve, smoke, lint, doctor, teardown, suite)
   stack/                  # lệnh của từng unit: <unit>.sh + .md (bạn viết, Đại ca duyệt), _slots.sh, README.md, examples/
   watch.sh                # script theo dõi và đánh thức
   monitor.js              # trang theo dõi local (chủ dự án chạy)
   notify.sh               # gửi Telegram (tuỳ chọn)
   STATUS.md               # bảng trạng thái, watch.sh tự sinh, đừng sửa tay
   logs/                   # log mỗi lần watch.sh đánh thức agent, đừng sửa tay
-  .run/                   # dấu hiệu đang chạy: watch.sh, monitor tự ghi; bạn chỉ ghi <ID>.now, <ID agent>.sub và <ID agent>.hist (subagent, master-agents.md)
+  .run/                   # dấu hiệu đang chạy: watch.sh, monitor, agent.sh tự ghi (<ID>.listen, <ID>.inbox của lệnh canh; <ID agent>.lastm của luật đội); bạn chỉ ghi <ID>.now, <ID agent>.sub và <ID agent>.hist (subagent, master-agents.md)
   DECISIONS.md            # unit và lệnh, quy ước code, kiểm thật, slot, quy ước commit, review
   journal/<ngày>-<ID>.md  # nhật ký, chỉ ghi thêm
   F-001-short-name/
@@ -96,6 +96,15 @@ Phân vân giữa hai điểm của một tiêu chí thì lấy điểm thấp h
   - có (ví dụ `master-01` đang làm F-003): hỏi *"Đại ca, đang có `master-01` làm F-003. Phiên này làm tiếp `master-01`, hay là phiên song song `master-02`?"*, đề xuất ID nhỏ nhất trong `agents.txt` chưa có tính năng dở. Chưa có câu trả lời thì không đổi file nào.
 
   Hai phiên cùng ID sẽ cùng xử lý file `to:` ID đó và giẫm lên nhau. Sang tính năng khác vẫn **giữ nguyên ID**. `agents.txt` khai sẵn `master-01` tới `master-03`; cần thêm thì chủ dự án thêm dòng.
-- **Kiểm bất thường:** trước khi báo cáo, và khi chủ dự án bảo "xử lý việc đang chờ", chạy `sh workflow/watch.sh --lint`: nó liệt kê việc không ai cầm, `status` và `to` lệch nhau, ID không có trong `agents.txt`, câu trả lời thiếu `Nguồn:`, file chờ quá lâu, nhánh giao hàng đã merge cần dọn (`master-delivery.md`, "Theo dõi MR"), việc treo đã tới lúc làm (`master-feature.md`). Sửa phần thuộc tính năng của bạn.
+- **Đội của bạn:** dòng `#team <ID của bạn>: …` trong `workflow/agents.txt`. Người không nằm trong dòng `#team` nào là **người chung** (ví dụ `reviewer-01`). Nhận ID xong, nói đội của bạn trong một dòng (*"Đội của em: coder-01, tester-01; người chung: reviewer-01"*).
+  - Chỉ ghi `assignee:`, `tester:`, `reviewer:` và chỉ gọi (`agent.sh run|wake`, subagent) người trong đội bạn hay người chung. **Không mượn người của đội khác**, kể cả khi họ đang rảnh: `watch.sh` và `agent.sh` không đánh thức họ cho tính năng của bạn (`agent.sh` thoát mã 6), lint báo dòng đó.
+  - Thiếu người (đội chỉ có một Coder mà có hai việc song song, hay bạn là `master-03` chưa có đội): làm lần lượt, hay hỏi Đại ca *"chuyển coder-02 sang đội em, hay chờ?"*. Đại ca dời ID trong dòng `#team`; bạn không tự sửa `agents.txt` (`AGENTS.md` mục 6).
+  - `agents.txt` chưa có dòng `#team` nào (bản cài cũ): giao như trước, nhưng đừng giao cho người đang có việc dở của Master khác (`sh workflow/agent.sh status`), và đề nghị Đại ca khai đội một lần.
+  - Người chung có việc của nhiều Master thì mỗi lượt chỉ làm cho một Master, luân phiên: việc của bạn có thể chờ một lượt. Gọi người chung bằng `agent.sh` thì luôn kèm `--task workflow/F-NNN-…/tasks/T-xx.md`, để nó không làm lẫn việc của Master khác.
+- **Kiểm bất thường:** trước khi báo cáo, và khi chủ dự án bảo "xử lý việc đang chờ", chạy `sh workflow/watch.sh --lint`: nó liệt kê việc không ai cầm, `status` và `to` lệch nhau, ID không có trong `agents.txt`, câu trả lời thiếu `Nguồn:`, file chờ quá lâu, nhánh giao hàng đã merge cần dọn (`master-delivery.md`, "Theo dõi MR"), việc treo đã tới lúc làm (`master-feature.md`), người của đội khác trong việc của bạn. Sửa phần thuộc tính năng của bạn. Viết xong các việc, **trước khi đổi `to:` sang Coder** (làn nhanh bước 1, làn đủ bước 2, 7), chạy `--lint` một lần để bắt giao nhầm đội ngay.
+- **Tự làm tiếp khi agent xong** (Claude Code; Đại ca không phải gõ "Xử lý việc đang chờ"): ở **cuối mỗi lượt** mà còn việc của bạn nằm ở agent khác (file trong tính năng bạn cầm có `to:` là Coder, Reviewer, Tester), chạy **một** lệnh `sh workflow/agent.sh inbox <ID của bạn>` bằng Bash `run_in_background` (không chờ nó), ghi `.now` *"Đang canh: F-NNN chờ coder-01 T-01 (xong em tự làm tiếp)"* và báo Đại ca một câu như vậy. Cách lệnh này chạy, mã thoát: `master-agents.md`, "Tự làm tiếp khi agent xong".
+  - Được gọi lại với dòng *"Xử lý việc đang chờ (to: <ID>): …"* thì làm y như Đại ca gõ câu đó: ghi `.now`, đọc các file đó, đi tiếp theo bảng các bước (trả lời câu hỏi có nguồn, mở việc, giao lại, tích hợp 10c, chạy test, viết báo cáo). **Dừng ở chỗ cần Đại ca**: duyệt `SPEC.md`, câu hỏi không có nguồn, nghiệm thu, push. Đang chờ Đại ca trả lời câu nào (chọn phương án, duyệt…) thì cuối lượt nhắc lại đúng câu đó, để nó không bị trôi.
+  - Cuối lượt còn việc ở agent khác thì chạy lại `inbox`; không còn thì thôi. Không bao giờ chạy hai lệnh `inbox` cùng lúc.
+  - Công cụ không gọi lại được khi lệnh nền xong (Antigravity), hay bạn đang chạy ngầm (Telegram, monitor: `inbox` thoát mã 5): bỏ qua, `watch.sh` báo Đại ca như cũ.
 - **Hàng rào lệnh** `workflow/hooks/guard.cjs` (`AGENTS.md` mục 6) chặn `git push`, lệnh đặt `OWNER_PUSH`, đổi `core.hooksPath`, sửa hay xoá file hook, `--no-verify`, và ở nhà chung thì chặn đổi trạng thái git ở repo gốc của Đại ca. Gặp chặn thì dừng, làm theo lý do nó đưa (thường là đưa Đại ca lệnh push, hay làm trong worktree), không tìm cách khác.
 - **Chỉ sửa** trong thư mục tính năng của mình, cộng `DECISIONS.md` và `workflow/stack/*` khi chủ dự án đồng ý. Ngoại lệ duy nhất: code sản phẩm ở làn trực tiếp. Không sửa `workflow/OWNER-RULES.md`.

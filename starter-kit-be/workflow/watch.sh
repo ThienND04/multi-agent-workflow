@@ -146,6 +146,86 @@ fm() {
     }' "$1"
 }
 
+# ---------- Đội: mỗi Coder, Tester, Reviewer thuộc một Master ----------
+# Dòng "#team master-01: coder-01 tester-01" trong agents.txt (dạng chú thích nên mọi trình đọc agents.txt cũ bỏ qua).
+# Cùng cách đọc với readTeams() trong agent.js: bỏ dấu phẩy, bỏ ":" cuối tên Master, ID ở hai dòng thì lấy dòng đầu.
+# teams_kv: " coder-01=master-01 tester-01=master-01 " để tra bằng case, không mở tiến trình mỗi lần tra.
+teams_kv() {
+  awk '{ sub(/\r$/, ""); gsub(/,/, " ") }
+       $1 == "#team" && NF >= 3 { h = $2; sub(/:$/, "", h); for (i = 3; i <= NF; i++) if ($i != ":" && !($i in s)) { s[$i] = 1; printf " %s=%s", $i, h } }
+       END { printf " " }' "$AGENTS"
+}
+
+# team_of <id> <teams_kv>: Master của đội chứa id, rỗng nếu id là người chung
+team_of() {
+  case "$2" in
+    *" $1="*) _to_h=${2#*" $1="}; echo "${_to_h%% *}" ;;
+  esac
+}
+
+# feature_masters_kv: " F-001-ten=master-01 F-002-ten=master-02 " (dòng master: trong SPEC.md của từng tính năng)
+feature_masters_kv() {
+  set --
+  for f in "$W"/F-*/SPEC.md; do [ -f "$f" ] && set -- "$@" "$f"; done
+  [ $# -gt 0 ] || { echo " "; return 0; }
+  awk 'FNR == 1 { if (d != "") printf " %s=%s", d, m; d = FILENAME; sub(/\/SPEC\.md$/, "", d); sub(/^.*\//, "", d); m = ""; c = 0 }
+       FNR == 1 && $0 !~ /^---/ { c = 2 }
+       /^---/ { c++; next }
+       c == 1 && index($0, "master:") == 1 { v = substr($0, 8); sub(/[ \t]#([ \t].*)?$/, "", v); gsub(/^[ \t]+|[ \t\r]+$/, "", v); gsub(/^["\047]|["\047]$/, "", v); m = v }
+       END { if (d != "") printf " %s=%s", d, m; printf " " }' "$@"
+}
+
+# narrow_files <id> <danh sách file>: file agent được làm ở lượt này, theo luật đội (cùng luật với applyTeamRules
+# trong agent.js). Thành viên đội: bỏ file của tính năng do Master khác cầm (lint báo cho Master, Đại ca). Người chung có
+# việc của nhiều Master: chỉ giữ việc của một Master, luân phiên theo .run/<id>.lastm. Ghi kết quả vào NARROWED và
+# PICK (Master được chọn cho người chung, rỗng nếu không phải chọn).
+narrow_files() {
+  NARROWED=""; PICK=""
+  _nf_head=$(team_of "$1" "$TEAMS_KV")
+  _nf_all=$(printf '%s\n' "$2" | while IFS= read -r _nf_f; do
+    [ -n "$_nf_f" ] || continue
+    _nf_m=$(team_of "${_nf_f%%/*}" "$FMASTERS_KV")
+    printf '%s %s\n' "${_nf_m:--}" "$_nf_f"
+  done)
+  if [ -n "$_nf_head" ]; then
+    NARROWED=$(printf '%s\n' "$_nf_all" | awk -v h="$_nf_head" 'NF && ($1 == "-" || $1 == h) { print $2 }')
+    return 0
+  fi
+  _nf_masters=$(printf '%s\n' "$_nf_all" | awk 'NF && $1 != "-" { print $1 }' | sort -u)
+  if [ "$(printf '%s\n' "$_nf_masters" | grep -c .)" -le 1 ]; then
+    NARROWED=$2
+    return 0
+  fi
+  _nf_last=$(cat "$RUN/$1.lastm" 2>/dev/null)
+  PICK=$(printf '%s\n' "$_nf_masters" | awk -v l="$_nf_last" '$0 > l { print; exit }')
+  [ -n "$PICK" ] || PICK=$(printf '%s\n' "$_nf_masters" | head -n 1)
+  NARROWED=$(printf '%s\n' "$_nf_all" | awk -v p="$PICK" 'NF && ($1 == "-" || $1 == p) { print $2 }')
+}
+
+# ---------- Master tự canh hộp thư (agent.sh inbox) ----------
+# Lệnh canh ghi nhịp tim "<giây epoch> <pid>" vào .run/<Master>.listen mỗi vài giây; cũ hơn ngưỡng này là đã chết.
+LISTEN_STALE_SECS=60
+# Lệnh canh vừa giao việc cho Master (ghi .run/<Master>.inbox): chờ Master chừng này phút rồi mới coi là lỡ.
+MASTER_GRACE_MIN=10
+
+# master_listening <id> <danh sách "đường dẫn trạng thái" đang chờ Master>: 0 nếu không cần báo Đại ca vì Master tự
+# nhận: lệnh canh còn sống, hay vừa giao việc cho Master chưa quá MASTER_GRACE_MIN phút. Quá hạn mà mọi việc đang chờ
+# đã có trong lần giao đó và Master đã ghi .now sau lần giao (đã làm, đang để đó có chủ ý) thì cũng không báo.
+# Còn lại (không canh, việc mới chưa ai giao, Master không phản hồi) thì báo như cũ.
+master_listening() {
+  _ml_listen="$RUN/$1.listen"; _ml_inbox="$RUN/$1.inbox"
+  if [ -f "$_ml_listen" ]; then
+    _ml_epoch=$(awk 'NR == 1 { print $1 }' "$_ml_listen" 2>/dev/null)
+    case "$_ml_epoch" in ''|*[!0-9]*) ;; *) [ $(( $(date +%s) - _ml_epoch )) -lt "$LISTEN_STALE_SECS" ] && return 0 ;; esac
+  fi
+  [ -f "$_ml_inbox" ] || return 1
+  [ -n "$(find "$_ml_inbox" -mmin -"$MASTER_GRACE_MIN" 2>/dev/null)" ] && return 0
+  # .inbox rỗng: awk dưới sẽ hiểu nhầm stdin là file đầu (NR == FNR), nên coi là chưa giao gì
+  [ -s "$_ml_inbox" ] || return 1
+  printf '%s\n' "$2" | awk 'NR == FNR { k[$0] = 1; next } NF && !($0 in k) { bad = 1 } END { exit bad }' "$_ml_inbox" - || return 1
+  [ -f "$RUN/$1.now" ] && [ "$RUN/$1.now" -nt "$_ml_inbox" ]
+}
+
 # job_of <danh sách file>: "F-001 T-01, F-001 B-02" để monitor biết agent đang chạy cho tính năng nào
 job_of() {
   echo "$1" | sed -n 's#^\(F-[0-9][0-9]*\)[^/]*/[a-z]*/\([^/]*\)\.md$#\1 \2#p' | awk 'NF { printf "%s%s", (n++ ? ", " : ""), $0 }'
@@ -371,6 +451,40 @@ lint_now() {
   done
 }
 
+# lint_teams: dòng #team trong agents.txt phải chỉ đúng: Master có thật, thành viên có thật và không phải Master, mỗi
+# ID chỉ thuộc một đội (agent.js và watch.sh lấy dòng đầu, Master đội sau sẽ tưởng là người của mình)
+lint_teams() {
+  awk -v ids="$ids" -v masters="$masters" '
+    { sub(/\r$/, ""); gsub(/,/, " ") }
+    $1 != "#team" || NF < 3 { next }
+    {
+      h = $2; sub(/:$/, "", h)
+      if (index(masters, " " h " ") == 0) printf "`agents.txt`: dòng #team %s: %s không phải Master trong agents.txt\n", h, h
+      for (i = 3; i <= NF; i++) {
+        m = $i; if (m == ":") continue
+        if (index(masters, " " m " ")) printf "`agents.txt`: dòng #team %s: %s là Master, đội chỉ gồm Coder, Tester, Reviewer\n", h, m
+        else if (index(ids, " " m " ") == 0) printf "`agents.txt`: dòng #team %s: %s không có trong agents.txt\n", h, m
+        if ((m in team) && team[m] != h) printf "`agents.txt`: %s nằm ở cả đội %s và đội %s (mỗi người một đội; người chung thì bỏ khỏi mọi dòng #team)\n", m, team[m], h
+        else team[m] = h
+      }
+    }' "$AGENTS"
+}
+
+# lint_team_value <file> <khoá> <ID> <status>: người trong việc phải thuộc đội của Master cầm tính năng ($sm), hay là
+# người chung. Master khác thì luôn sai (làn nhanh: tester là chính Master cầm tính năng). Việc đã xong thì bỏ qua.
+lint_team_value() {
+  [ -n "$sm" ] || return 0
+  case "$3" in ''|none|owner) return 0 ;; esac
+  [ "$2" = to ] || case "$4" in verified|done) return 0 ;; esac
+  case "$masters" in
+    *" $3 "*) [ "$3" = "$sm" ] || echo "\`$1\`: $2: $3 là Master khác, tính năng do $sm cầm" ; return 0 ;;
+  esac
+  _ltv_head=$(team_of "$3" "$TEAMS_KV")
+  if [ -n "$_ltv_head" ] && [ "$_ltv_head" != "$sm" ]; then
+    echo "\`$1\`: $2: $3 thuộc đội $_ltv_head, tính năng do $sm cầm (giao người trong đội $sm hay người chung, hoặc nhờ Đại ca chuyển $3 sang đội $sm trong agents.txt); watch.sh không đánh thức $3 cho việc này"
+  fi
+}
+
 # lint: in các trạng thái bất thường, mỗi dòng một chỗ (không in gì là ổn).
 # Cách chuyền lượt bằng to: hỏng nhất ở chỗ một việc không còn ai cầm; hàm này tìm những chỗ đó.
 lint() {
@@ -381,10 +495,14 @@ lint() {
     echo "hook chặn git push chưa cài (hay bản cũ, trỏ sai nhà chung): Đại ca chạy sh workflow/hooks/install.sh --check để xem, rồi sh workflow/hooks/install.sh (agent không tự cài)"
   fi
   ids=" owner none $(grep -v '^[[:space:]]*#' "$AGENTS" | awk 'NF {printf "%s ", $1}')"
+  masters=" $(awk '{ sub(/\r$/, "") } $0 !~ /^[[:space:]]*#/ && $2 == "master" { printf "%s ", $1 }' "$AGENTS")"
+  TEAMS_KV=$(teams_kv)
+  lint_teams
   for fd in "$W"/F-*/; do
     [ -d "$fd" ] || continue
     fd=${fd%/}
-    sst=""; [ -f "$fd/SPEC.md" ] && sst=$(fm "$fd/SPEC.md" status)
+    sst=""; sm=""
+    [ -f "$fd/SPEC.md" ] && { sst=$(fm "$fd/SPEC.md" status); sm=$(fm "$fd/SPEC.md" master); }
     # Tính năng đã xong: không còn gì để kiểm, bỏ qua cả thư mục. Phần lớn thư mục là tính năng cũ, mỗi file mấy lệnh
     # fm: kiểm cả chúng làm mỗi lần lint chậm thêm hàng chục giây trên Windows
     [ "$sst" = "done" ] && continue
@@ -396,11 +514,16 @@ lint() {
       st=$(fm "$f" status)
       # Người được giao (assignee, reviewer, tester, master) phải có trong agents.txt, kể cả khi chưa đến lượt họ:
       # bắt lỗi ngay lúc Master viết file việc, trước khi to: chuyển tới một ID không ai đánh thức được
+      people=" "
       for k in assignee reviewer tester master; do
         v=$(fm "$f" "$k")
         [ -n "$v" ] || continue
         case "$ids" in *" $v "*) ;; *) echo "\`$rel\`: $k: $v không có trong agents.txt" ;; esac
+        # Đội: kiểm cả lúc tính năng còn draft (Master đang viết việc), trước khi to: chuyển sang người của đội khác
+        [ "$k" = master ] || { lint_team_value "$rel" "$k" "$v" "$st"; people="$people$v "; }
       done
+      # to: là một người đã kiểm ở trên thì thôi, khỏi báo hai lần
+      case "$people" in *" $to "*) ;; *) [ "$to" = "$sm" ] || lint_team_value "$rel" to "$to" "$st" ;; esac
       case "$ids" in
         *" $to "*) ;;
         *) echo "\`$rel\`: to: $to không có trong agents.txt"; continue ;;
@@ -625,9 +748,23 @@ wake() { # wake <id> <vai> <lệnh> <danh sách file>
       case "$(basename "$tok" 2>/dev/null)" in
         claude|agy|opencode)
           file_csv=$(printf '%s\n' "$files" | awk 'NF { printf "%s%s", (n++ ? "," : ""), $0 }')
-          if node "$W/agent.js" wake "$id" --files "$file_csv" --timeout "$TIMEOUT"; then
-            return 0
-          fi
+          node "$W/agent.js" wake "$id" --files "$file_csv" --timeout "$TIMEOUT"
+          _wk_rc=$?
+          case $_wk_rc in
+            0) return 0 ;;
+            3)
+              # Agent đang chạy hay đang được khởi chạy (Master vừa tự gọi): KHÔNG chạy lệnh thô bên dưới, vì sẽ có
+              # hai phiên làm cùng một việc. Xoá chữ ký và mốc đánh thức vừa ghi để vòng quét sau thử lại.
+              rm -f "$RUN/$id.sig" "$RUN/$id.job"
+              [ -f "$RUN/$id.wakes" ] && sed '$d' "$RUN/$id.wakes" > "$RUN/$id.wakes.tmp" && mv "$RUN/$id.wakes.tmp" "$RUN/$id.wakes"
+              say "$id đang chạy hay đang được khởi chạy, vòng sau thử lại."
+              return 0 ;;
+            6)
+              # Việc của Master khác đội (agents.txt vừa đổi giữa lúc quét và lúc gọi): giữ chữ ký, lint báo Master
+              rm -f "$RUN/$id.job"
+              say "$id không nhận việc của tính năng do Master khác đội cầm (xem Bất thường)."
+              return 0 ;;
+          esac
           break ;;
       esac
     done
@@ -750,6 +887,8 @@ lint_sig() {
 
 tick() {
   data=$(scan)
+  # Đội và Master của từng tính năng: đọc một lần mỗi vòng, tra trong vòng lặp bằng case
+  TEAMS_KV=$(teams_kv); FMASTERS_KV=$(feature_masters_kv)
   beat
   # Agent trong agents.txt
   grep -v '^[[:space:]]*#' "$AGENTS" | grep -v '^[[:space:]]*$' | while read -r id role mode cmd; do
@@ -759,6 +898,17 @@ tick() {
     [ -f "$RUN/$id.pid" ] && ! running "$id" && rm -f "$RUN/$id.pid"
     files=$(echo "$data" | awk -F'|' -v a="$id" '$1==a {print $3}')
     [ -n "$files" ] || { rm -f "$RUN/$id.sig" "$RUN/$id.queued"; continue; }
+    PICK=""
+    if [ "$role" = "master" ]; then
+      # Master đang tự canh hộp thư (agent.sh inbox) thì nó tự nhận việc: không báo Đại ca, không chép clipboard.
+      # Không ghi .sig, để vòng sau vẫn xét lại (lệnh canh chết hay Master không phản hồi thì báo như cũ).
+      master_listening "$id" "$(echo "$data" | awk -F'|' -v a="$id" '$1==a {print $3 " " $2}')" && continue
+    else
+      # Luật đội: chỉ việc của đúng Master; người chung mỗi lượt làm cho một Master
+      narrow_files "$id" "$files"
+      files=$NARROWED
+      [ -n "$files" ] || { rm -f "$RUN/$id.sig" "$RUN/$id.queued"; continue; }
+    fi
     [ "$mode" = "auto" ] && running "$id" && continue
     if [ "$mode" = "window" ] && running "$id"; then
       # Cửa sổ đang mở: agent tự sửa file của nó là bình thường; chỉ báo khi có FILE MỚI chờ nó
@@ -791,6 +941,7 @@ tick() {
       date +%s >> "$RUN/$id.wakes"
     fi
     echo "$s" > "$RUN/$id.sig"
+    [ -n "$PICK" ] && echo "$PICK" > "$RUN/$id.lastm"
     case "$mode" in auto|window) job_of "$files" > "$RUN/$id.job" ;; esac
     case "$mode" in
       auto) wake "$id" "$role" "$cmd" "$files" ;;

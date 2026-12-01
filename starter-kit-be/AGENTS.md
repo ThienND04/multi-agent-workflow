@@ -15,6 +15,8 @@ File này là phần chung. **Việc của vai bạn ở `workflow/roles/<vai>.m
 
 ID của bạn có trong lời nhắn mở phiên, lời đánh thức của `watch.sh` hoặc lời gọi của Master. Danh sách: `workflow/agents.txt`.
 
+**Đội:** mỗi Coder, Tester, Reviewer thuộc đội của một Master (dòng `#team <Master>: <ID> …` trong `agents.txt`); ID không thuộc đội nào là người chung. Master chỉ giao việc cho người trong đội mình hay người chung; `watch.sh`, `agent.sh` không đánh thức một người cho việc của tính năng do Master khác cầm.
+
 ## 2. Kênh trao đổi: trường `to:`
 
 **Quy tắc duy nhất:** file cần ai làm gì thì có dòng `to:` ở đầu file.

@@ -1,0 +1,330 @@
+'use strict';
+
+// Kiểm luật đội (dòng #team trong agents.txt) và lệnh Master tự canh hộp thư (agent.sh inbox):
+// - agent.js: --task "workflow/F-…" được chuẩn hoá; người trong đội không nhận việc của Master khác (mã 6), người chung
+//   mỗi lượt làm cho một Master, luân phiên;
+// - inbox: chỉ Master, không chạy trong phiên chạy ngầm, người đến trước giữ, báo việc mới hay đổi trạng thái, không báo
+//   lại việc đã báo, báo lại việc bị sửa sau lần báo;
+// - watch.sh: lint báo giao chéo đội, không báo Đại ca khi Master đang canh, lọc file theo đội khi đánh thức, agent.js
+//   thoát mã 3 thì không chạy lệnh thô (hai phiên làm cùng một việc).
+// Mọi thứ chạy trong dự án tạm cài kit thật, CLI claude giả ghi lại lời nhắn.
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const os = require('node:os');
+const cp = require('node:child_process');
+
+const KIT_DIR = path.resolve(__dirname, '..');
+const EXIT_STATE = 3;
+const EXIT_NO_LISTEN = 5;
+const EXIT_TEAM = 6;
+const FAST_POLL_MS = '100';
+
+const MOCK_CLAUDE = `#!/usr/bin/env node
+const fs = require('fs');
+const crypto = require('crypto');
+const args = process.argv.slice(2);
+const i = args.indexOf('--resume');
+const sessionId = i >= 0 ? args[i + 1] : crypto.randomUUID();
+const prompt = args[args.length - 1];
+fs.appendFileSync(process.env.MOCK_CALL_LOG, JSON.stringify({ prompt, headless: process.env.WORKFLOW_HEADLESS || null }) + '\\n');
+setTimeout(() => {
+  console.log(JSON.stringify({ type: 'system', subtype: 'init', session_id: sessionId }));
+  console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'ok', session_id: sessionId }));
+}, Number(process.env.MOCK_SLEEP_MS || 0));
+`;
+
+const AGENTS_TXT = [
+  'master-01    master    manual  phiên chat chính',
+  'master-02    master    manual  phiên chat thứ hai',
+  'coder-01     coder     auto    claude --permission-mode acceptEdits',
+  'coder-02     coder     auto    claude --permission-mode acceptEdits',
+  'tester-01    tester    auto    claude --permission-mode acceptEdits',
+  'reviewer-01  reviewer  auto    claude --permission-mode acceptEdits',
+  '#team master-01: coder-01 tester-01',
+  '#team master-02: coder-02',
+].join('\n') + '\n';
+
+function run(cmd, args, opts = {}) {
+  return cp.spawnSync(cmd, args, { encoding: 'utf8', ...opts });
+}
+
+const spec = (id, master) => `---\nid: ${id}\ntitle: Tính năng ${id}\nlane: full\nstatus: in_dev\nto: none\nmaster: ${master}\n---\n`;
+const task = ({ id = 'T-01', to, status = 'ready', assignee = 'coder-01', tester = 'tester-01', extra = '' }) =>
+  `---\nid: ${id}\ntitle: Việc ${id}\nstatus: ${status}\nto: ${to}\nassignee: ${assignee}\ntester: ${tester}\n${extra}---\n`;
+const question = (to, status = 'open') => `---\nid: D-01\ntitle: Hỏi\nfrom: coder-01\nto: ${to}\nstatus: ${status}\n---\n`;
+
+function createProject(t) {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'ag-be-team-test-'));
+  t.after(() => fs.rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+  const repo = path.join(base, 'repo');
+  const bin = path.join(base, 'bin');
+  fs.mkdirSync(repo);
+  fs.mkdirSync(bin);
+  for (const args of [['init', '-q', '-b', 'main'], ['config', 'user.email', 't@example.com'], ['config', 'user.name', 'T']]) {
+    assert.equal(run('git', ['-C', repo, ...args]).status, 0);
+  }
+  fs.writeFileSync(path.join(repo, 'README.md'), '# repo\n');
+  assert.equal(run('git', ['-C', repo, 'add', 'README.md']).status, 0);
+  assert.equal(run('git', ['-C', repo, 'commit', '-q', '-m', 'init']).status, 0);
+  const inst = run('sh', [path.join(KIT_DIR, 'install-kit.sh'), repo]);
+  assert.equal(inst.status, 0, inst.stderr || inst.stdout);
+  fs.writeFileSync(path.join(bin, 'claude'), MOCK_CLAUDE, { mode: 0o755 });
+  const wf = path.join(repo, 'workflow');
+  fs.writeFileSync(path.join(wf, 'agents.txt'), AGENTS_TXT);
+  const callLog = path.join(base, 'calls.jsonl');
+  const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, MOCK_CALL_LOG: callLog, MOCK_SLEEP_MS: '0' };
+  delete env.WORKFLOW_HEADLESS;
+  const write = files => {
+    for (const [rel, content] of Object.entries(files)) {
+      const abs = path.join(wf, rel);
+      fs.mkdirSync(path.dirname(abs), { recursive: true });
+      fs.writeFileSync(abs, content);
+    }
+  };
+  const agentSh = (...args) => run('sh', ['workflow/agent.sh', ...args], { cwd: repo, env });
+  const watchSh = (...args) => run('sh', ['workflow/watch.sh', ...args], { cwd: repo, env });
+  const calls = () => (fs.existsSync(callLog) ? fs.readFileSync(callLog, 'utf8').trim().split('\n').filter(Boolean).map(l => JSON.parse(l)) : []);
+  return { repo, wf, runDir: path.join(wf, '.run'), env, write, agentSh, watchSh, calls };
+}
+
+// inbox chạy nền: trả promise kết quả (status, stdout, stderr) để test ghi file trong lúc nó canh
+function startInbox(p, id, extraArgs = [], env = p.env) {
+  return new Promise(resolve => {
+    const child = cp.spawn('sh', ['workflow/agent.sh', 'inbox', id, '--poll-ms', FAST_POLL_MS, ...extraArgs], { cwd: p.repo, env });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', d => { stdout += d; });
+    child.stderr.on('data', d => { stderr += d; });
+    child.on('close', status => resolve({ status, stdout, stderr }));
+  });
+}
+
+async function waitFor(fn, what, ms = 10000) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    if (fn()) return;
+    await new Promise(r => setTimeout(r, 50));
+  }
+  throw new Error(`hết giờ chờ: ${what}`);
+}
+
+// ---------- agent.js: luật đội ----------
+
+test('agent.js: --task "workflow/F-…" được chuẩn hoá (nhãn .job, lastTask); phiên chạy ngầm có WORKFLOW_HEADLESS', t => {
+  const p = createProject(t);
+  p.write({ 'F-001-a/SPEC.md': spec('F-001', 'master-01'), 'F-001-a/tasks/T-01.md': task({ to: 'coder-01' }) });
+  const r = p.agentSh('run', 'coder-01', '--task', 'workflow/F-001-a/tasks/T-01.md', '--json');
+  assert.equal(r.status, 0, r.stderr);
+  const session = JSON.parse(fs.readFileSync(path.join(p.runDir, 'sessions', 'coder-01.json'), 'utf8'));
+  assert.equal(session.lastTask, 'F-001 T-01', 'nhãn việc phải ghi được dù --task có tiền tố workflow/');
+  assert.match(p.calls()[0].prompt, /\(to: coder-01\): F-001-a\/tasks\/T-01\.md/);
+  assert.equal(p.calls()[0].headless, '1', 'phiên agent.js chạy ngầm phải có WORKFLOW_HEADLESS=1');
+});
+
+test('agent.js: người trong đội không nhận việc của Master khác (mã 6), gọi không kèm file thì bỏ qua việc đó', t => {
+  const p = createProject(t);
+  p.write({
+    'F-001-a/SPEC.md': spec('F-001', 'master-01'),
+    'F-001-a/tasks/T-01.md': task({ to: 'coder-01' }),
+    'F-002-b/SPEC.md': spec('F-002', 'master-02'),
+    'F-002-b/tasks/T-01.md': task({ to: 'coder-01' }),
+  });
+  const explicit = p.agentSh('run', 'coder-01', '--task', 'workflow/F-002-b/tasks/T-01.md');
+  assert.equal(explicit.status, EXIT_TEAM);
+  assert.match(explicit.stderr, /coder-01 thuộc đội master-01, không nhận việc .*F-002-b\/tasks\/T-01\.md/);
+
+  const scanned = p.agentSh('run', 'coder-01', '--json');
+  assert.equal(scanned.status, 0, scanned.stderr);
+  const prompt = p.calls()[0].prompt;
+  assert.match(prompt, /F-001-a\/tasks\/T-01\.md/);
+  assert.doesNotMatch(prompt, /F-002-b/, 'việc của đội khác không lọt vào lời nhắn');
+
+  p.write({ 'F-001-a/tasks/T-01.md': task({ to: 'none', status: 'in_test' }) });
+  const onlyForeign = p.agentSh('run', 'coder-01');
+  assert.equal(onlyForeign.status, EXIT_TEAM);
+  assert.match(onlyForeign.stderr, /chỉ còn việc của tính năng do Master khác đội cầm/);
+});
+
+test('agent.js: người chung có việc của hai Master thì mỗi lượt làm cho một Master, luân phiên', t => {
+  const p = createProject(t);
+  const review = to => task({ to, status: 'in_review', extra: 'reviewer: reviewer-01\n' });
+  p.write({
+    'F-001-a/SPEC.md': spec('F-001', 'master-01'),
+    'F-001-a/tasks/T-01.md': review('reviewer-01'),
+    'F-002-b/SPEC.md': spec('F-002', 'master-02'),
+    'F-002-b/tasks/T-01.md': task({ to: 'reviewer-01', status: 'in_review', assignee: 'coder-02', tester: 'master-02', extra: 'reviewer: reviewer-01\n' }),
+  });
+  assert.equal(p.agentSh('run', 'reviewer-01').status, 0);
+  assert.equal(p.agentSh('run', 'reviewer-01').status, 0);
+  assert.equal(p.agentSh('run', 'reviewer-01').status, 0);
+  const prompts = p.calls().map(c => c.prompt);
+  assert.match(prompts[0], /F-001-a/);
+  assert.doesNotMatch(prompts[0], /F-002-b/);
+  assert.match(prompts[1], /F-002-b/);
+  assert.doesNotMatch(prompts[1], /F-001-a/);
+  assert.match(prompts[2], /F-001-a/, 'hết vòng thì quay về Master đầu');
+});
+
+// ---------- agent.js: inbox ----------
+
+test('inbox: chỉ Master; phiên chạy ngầm thì mã 5; không còn việc ở agent khác thì thoát ngay', t => {
+  const p = createProject(t);
+  p.write({ 'F-001-a/SPEC.md': spec('F-001', 'master-01'), 'F-001-a/tasks/T-01.md': task({ to: 'none', status: 'in_test' }) });
+  assert.equal(p.agentSh('inbox', 'coder-01').status, 1);
+  const headless = run('sh', ['workflow/agent.sh', 'inbox', 'master-01'], { cwd: p.repo, env: { ...p.env, WORKFLOW_HEADLESS: '1' } });
+  assert.equal(headless.status, EXIT_NO_LISTEN);
+  const idle = p.agentSh('inbox', 'master-01', '--poll-ms', FAST_POLL_MS);
+  assert.equal(idle.status, 0, idle.stderr);
+  assert.match(idle.stdout, /Không còn việc nào của master-01 đang ở agent khác/);
+  assert.equal(fs.existsSync(path.join(p.runDir, 'master-01.listen')), false, 'thoát thì xoá nhịp tim');
+});
+
+test('inbox: báo khi việc về, không báo lại việc đã báo, báo lại khi đổi trạng thái; người đến trước giữ (mã 5)', async t => {
+  const p = createProject(t);
+  p.write({ 'F-001-a/SPEC.md': spec('F-001', 'master-01'), 'F-001-a/tasks/T-01.md': task({ to: 'coder-01' }) });
+
+  const first = startInbox(p, 'master-01');
+  await waitFor(() => fs.existsSync(path.join(p.runDir, 'master-01.listen')), 'nhịp tim .listen');
+  const second = p.agentSh('inbox', 'master-01', '--poll-ms', FAST_POLL_MS);
+  assert.equal(second.status, EXIT_NO_LISTEN, 'đã có lệnh canh thì lệnh sau không giành');
+  p.write({ 'F-001-a/questions/D-01.md': question('master-01') });
+  const got = await first;
+  assert.equal(got.status, 0, got.stderr);
+  assert.match(got.stdout, /^Xử lý việc đang chờ \(to: master-01\): F-001-a\/questions\/D-01\.md$/m);
+  assert.match(got.stdout, /D-01\.md: status open \(mới\)/);
+  assert.equal(fs.readFileSync(path.join(p.runDir, 'master-01.inbox'), 'utf8'), 'F-001-a/questions/D-01.md open\n');
+  assert.equal(fs.existsSync(path.join(p.runDir, 'master-01.listen')), false);
+
+  // Master để D-01 đó (chưa trả lời): canh lại thì không báo lại, hết giờ thì mã 3
+  const quiet = p.agentSh('inbox', 'master-01', '--poll-ms', FAST_POLL_MS, '--timeout', '0.01');
+  assert.equal(quiet.status, EXIT_STATE, quiet.stdout);
+  assert.match(quiet.stdout, /Còn ở agent khác: F-001-a\/tasks\/T-01\.md \(to: coder-01/);
+
+  // Coder xong: T-01 về master-01 với trạng thái mới
+  const back = startInbox(p, 'master-01');
+  await waitFor(() => fs.existsSync(path.join(p.runDir, 'master-01.listen')), 'nhịp tim lần 2');
+  p.write({ 'F-001-a/tasks/T-01.md': task({ to: 'master-01', status: 'verified' }) });
+  const got2 = await back;
+  assert.equal(got2.status, 0, got2.stderr);
+  assert.match(got2.stdout, /T-01\.md: status verified \(mới\)/);
+  assert.match(got2.stdout, /D-01\.md: status open \(đã báo\)/);
+});
+
+test('inbox: việc đã báo mà bị sửa sau lần báo (mở lại rồi quay về đúng trạng thái cũ) thì báo lại', async t => {
+  const p = createProject(t);
+  p.write({
+    'F-001-a/SPEC.md': spec('F-001', 'master-01'),
+    'F-001-a/tasks/T-01.md': task({ to: 'master-01', status: 'verified' }),
+    'F-001-a/tasks/T-02.md': task({ id: 'T-02', to: 'coder-01' }),
+  });
+  const inboxFile = path.join(p.runDir, 'master-01.inbox');
+  fs.mkdirSync(p.runDir, { recursive: true });
+  fs.writeFileSync(inboxFile, 'F-001-a/tasks/T-01.md verified\n');
+  const past = new Date(Date.now() - 60_000);
+  fs.utimesSync(path.join(p.wf, 'F-001-a/tasks/T-01.md'), past, past);
+  const quiet = p.agentSh('inbox', 'master-01', '--poll-ms', FAST_POLL_MS, '--timeout', '0.01');
+  assert.equal(quiet.status, EXIT_STATE, 'T-01 đã báo, chưa sửa: không báo lại');
+
+  const later = new Date(Date.now() + 60_000);
+  fs.utimesSync(path.join(p.wf, 'F-001-a/tasks/T-01.md'), later, later);
+  const again = p.agentSh('inbox', 'master-01', '--poll-ms', FAST_POLL_MS, '--timeout', '0.05');
+  assert.equal(again.status, 0, again.stdout);
+  assert.match(again.stdout, /T-01\.md: status verified \(mới\)/);
+});
+
+// ---------- watch.sh ----------
+
+test('watch.sh --lint: báo người của đội khác, Master khác, dòng #team sai; làn nhanh và việc đã xong thì không', t => {
+  const p = createProject(t);
+  fs.appendFileSync(path.join(p.wf, 'agents.txt'), '#team master-02: tester-01 ghost-01 master-01\n#team boss-01: reviewer-01\n');
+  p.write({
+    'F-001-a/SPEC.md': spec('F-001', 'master-01'),
+    'F-001-a/tasks/T-01.md': task({ to: 'coder-02', assignee: 'coder-02' }),
+    'F-001-a/tasks/T-02.md': task({ id: 'T-02', to: 'none', status: 'in_test', tester: 'master-02' }),
+    'F-001-a/tasks/T-03.md': task({ id: 'T-03', to: 'none', status: 'done', assignee: 'coder-02' }),
+    'F-001-a/tasks/T-04.md': task({ id: 'T-04', to: 'master-01', status: 'in_test', tester: 'master-01' }),
+    'F-001-a/questions/D-01.md': question('master-02'),
+  });
+  const out = p.watchSh('--lint').stdout;
+  assert.match(out, /T-01\.md`: assignee: coder-02 thuộc đội master-02, tính năng do master-01 cầm/);
+  assert.equal((out.match(/T-01\.md`: .*coder-02 thuộc đội/g) || []).length, 1, 'to: trùng assignee thì không báo hai lần');
+  assert.match(out, /T-02\.md`: tester: master-02 là Master khác, tính năng do master-01 cầm/);
+  assert.match(out, /D-01\.md`: to: master-02 là Master khác/);
+  assert.doesNotMatch(out, /T-03\.md`: assignee/, 'việc đã xong không báo');
+  assert.doesNotMatch(out, /T-04\.md`: tester/, 'làn nhanh: tester là chính Master cầm tính năng');
+  assert.match(out, /tester-01 nằm ở cả đội master-01 và đội master-02/);
+  assert.match(out, /dòng #team master-02: ghost-01 không có trong agents\.txt/);
+  assert.match(out, /dòng #team master-02: master-01 là Master/);
+  assert.match(out, /dòng #team boss-01: boss-01 không phải Master/);
+});
+
+test('watch.sh: Master đang canh (nhịp tim .listen) thì không báo Đại ca; nhịp tim cũ thì báo như cũ', t => {
+  const p = createProject(t);
+  p.write({ 'F-001-a/SPEC.md': spec('F-001', 'master-01'), 'F-001-a/questions/D-01.md': question('master-01') });
+  fs.mkdirSync(p.runDir, { recursive: true });
+  const listen = path.join(p.runDir, 'master-01.listen');
+  const nowSec = Math.floor(Date.now() / 1000);
+  fs.writeFileSync(listen, `${nowSec} 999999\n`);
+  const quiet = p.watchSh('--once', '--no-monitor', '--no-telegram');
+  assert.equal(quiet.status, 0, quiet.stderr);
+  assert.doesNotMatch(quiet.stdout, /Có việc cho master-01/);
+  assert.equal(fs.existsSync(path.join(p.runDir, 'master-01.sig')), false, 'không ghi chữ ký để vòng sau xét lại');
+
+  fs.writeFileSync(listen, `${nowSec - 600} 999999\n`);
+  const loud = p.watchSh('--once', '--no-monitor', '--no-telegram');
+  assert.match(loud.stdout, /Có việc cho master-01 \(master\): F-001-a\/questions\/D-01\.md/);
+});
+
+test('watch.sh: vừa giao việc cho Master (.inbox mới) thì im; quá hạn mà Master chưa phản hồi thì báo, đã ghi .now thì thôi', t => {
+  const p = createProject(t);
+  p.write({ 'F-001-a/SPEC.md': spec('F-001', 'master-01'), 'F-001-a/questions/D-01.md': question('master-01') });
+  fs.mkdirSync(p.runDir, { recursive: true });
+  const inbox = path.join(p.runDir, 'master-01.inbox');
+  fs.writeFileSync(inbox, 'F-001-a/questions/D-01.md open\n');
+  assert.doesNotMatch(p.watchSh('--once', '--no-monitor', '--no-telegram').stdout, /Có việc cho master-01/);
+
+  const old = new Date(Date.now() - 20 * 60_000);
+  fs.utimesSync(inbox, old, old);
+  const now = path.join(p.runDir, 'master-01.now');
+  fs.writeFileSync(now, 'Đang làm: F-001 trả lời D-01\n');
+  assert.doesNotMatch(p.watchSh('--once', '--no-monitor', '--no-telegram').stdout, /Có việc cho master-01/, 'Master đã ghi .now sau lần giao');
+
+  const older = new Date(Date.now() - 30 * 60_000);
+  fs.utimesSync(now, older, older);
+  assert.match(p.watchSh('--once', '--no-monitor', '--no-telegram').stdout, /Có việc cho master-01/, 'lệnh canh giao rồi mà Master im: báo Đại ca');
+});
+
+test('watch.sh: không đánh thức người trong đội cho việc của Master khác; người chung mỗi lượt một Master (.lastm)', t => {
+  const p = createProject(t);
+  p.write({
+    'F-001-a/SPEC.md': spec('F-001', 'master-01'),
+    'F-001-a/tasks/T-01.md': task({ to: 'reviewer-01', status: 'in_review', extra: 'reviewer: reviewer-01\n' }),
+    'F-002-b/SPEC.md': spec('F-002', 'master-02'),
+    'F-002-b/tasks/T-01.md': task({ to: 'coder-01', assignee: 'coder-01' }),
+    'F-002-b/tasks/T-02.md': task({ id: 'T-02', to: 'reviewer-01', status: 'in_review', assignee: 'coder-02', tester: 'master-02', extra: 'reviewer: reviewer-01\n' }),
+  });
+  const r = p.watchSh('--once', '--no-monitor', '--no-telegram');
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(p.agentSh('wait', 'reviewer-01', 'coder-01').status, 0);
+  const prompts = p.calls().map(c => c.prompt);
+  assert.equal(prompts.length, 1, 'chỉ reviewer-01 được đánh thức; coder-01 chỉ có việc của đội master-02');
+  assert.match(prompts[0], /F-001-a\/tasks\/T-01\.md/);
+  assert.doesNotMatch(prompts[0], /F-002-b/);
+  assert.equal(fs.readFileSync(path.join(p.runDir, 'reviewer-01.lastm'), 'utf8').trim(), 'master-01');
+});
+
+test('watch.sh: agent.js thoát mã 3 (khoá đang bị giữ) thì không chạy lệnh thô, xoá chữ ký để vòng sau thử lại', t => {
+  const p = createProject(t);
+  p.write({ 'F-001-a/SPEC.md': spec('F-001', 'master-01'), 'F-001-a/tasks/T-01.md': task({ to: 'coder-01' }) });
+  fs.mkdirSync(p.runDir, { recursive: true });
+  fs.writeFileSync(path.join(p.runDir, 'coder-01.lock'), JSON.stringify({ pid: process.pid, at: 'x' }));
+  const r = p.watchSh('--once', '--no-monitor', '--no-telegram');
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /coder-01 đang chạy hay đang được khởi chạy, vòng sau thử lại/);
+  assert.equal(p.calls().length, 0, 'không có phiên claude thứ hai chạy bằng lệnh thô');
+  assert.equal(fs.existsSync(path.join(p.runDir, 'coder-01.sig')), false);
+  assert.equal(fs.readFileSync(path.join(p.runDir, 'coder-01.wakes'), 'utf8').trim(), '', 'mốc đánh thức vừa ghi được gỡ');
+});

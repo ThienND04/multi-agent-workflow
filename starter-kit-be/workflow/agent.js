@@ -14,6 +14,10 @@ const EXIT_OK = 0;
 const EXIT_ARGS = 1;
 const EXIT_STATE = 3;
 const EXIT_ENV = 4;
+// inbox: phiên khác đang canh ID này, hay đây là phiên chạy ngầm không ai gọi lại: Master đừng chạy lại inbox
+const EXIT_NO_LISTEN = 5;
+// wake/run: file thuộc tính năng của Master khác đội (dòng #team trong agents.txt)
+const EXIT_TEAM = 6;
 
 const DEFAULT_TIMEOUT_MINUTES = 60;
 const DEFAULT_WAIT_POLL_MS = 2000;
@@ -23,6 +27,14 @@ const WAKE_INIT_POLL_MS = 150;
 const WAKE_INIT_WAIT_MS = 3500;
 const MAX_RESPONSE_PREVIEW_CHARS = 4000;
 const MAX_SESSION_HISTORY = 20;
+const DEFAULT_INBOX_TIMEOUT_MINUTES = 120;
+const INBOX_POLL_MS = 5000;
+const MIN_INBOX_POLL_MS = 50;
+// Nhịp tim .run/<Master>.listen cũ hơn chừng này giây là lệnh canh đã chết (watch.sh dùng cùng ngưỡng)
+const LISTEN_STALE_SECONDS = 60;
+// agent.js đặt biến này cho mọi phiên nó chạy ngầm (Coder, Tester, Master qua Telegram hay monitor): không ai gọi lại
+// các phiên đó khi một lệnh nền xong, nên inbox từ chối chạy trong đó.
+const HEADLESS_ENV = 'WORKFLOW_HEADLESS';
 
 const ROOT = resolveRoot();
 const WORKFLOW_DIR = path.join(ROOT, 'workflow');
@@ -299,11 +311,91 @@ function scanWaitingFiles(agentId) {
       if (!fs.existsSync(filePath)) continue;
       const fm = frontmatter(readText(filePath));
       if ((fm.to || 'none') === agentId) {
-        results.push(path.relative(WORKFLOW_DIR, filePath));
+        results.push(toWorkflowRel(filePath));
       }
     }
   }
   return results;
+}
+
+// Đường dẫn tương đối với workflow/, luôn dấu "/" (Windows cũng vậy) để so được với watch.sh và .run/<ID>.inbox
+function toWorkflowRel(absPath) {
+  return path.relative(WORKFLOW_DIR, absPath).split(path.sep).join('/');
+}
+
+// File trao đổi Master hay watch.sh truyền vào (--task, --files): "workflow/F-…", "./workflow/F-…", đường dẫn tuyệt
+// đối, dấu \ của Windows đều về dạng "F-…/tasks/T-01.md" như scanWaitingFiles trả. Không chuẩn hoá thì nhãn .job
+// không ghi được (monitor không biết agent làm tính năng nào) và nhà chung không đoán được repo của lượt.
+function normalizeWorkflowRel(p) {
+  let rel = String(p).replace(/\\/g, '/');
+  const wfAbs = `${WORKFLOW_DIR.replace(/\\/g, '/')}/`;
+  if (rel.startsWith(wfAbs)) rel = rel.slice(wfAbs.length);
+  rel = rel.replace(/^(\.\/)+/, '');
+  if (rel.startsWith('workflow/')) rel = rel.slice('workflow/'.length);
+  return rel;
+}
+
+// Đội của Master: dòng "#team master-01: coder-01 tester-01" trong agents.txt. Dòng bắt đầu bằng # nên mọi trình đọc
+// agents.txt cũ bỏ qua, định dạng không đổi. Trả Map thành viên → Master; ID ở hai dòng thì lấy dòng đầu (lint báo).
+function readTeams() {
+  const teams = new Map();
+  for (const raw of readText(AGENTS_FILE).split(/\r?\n/)) {
+    const tokens = raw.replace(/,/g, ' ').trim().split(/\s+/);
+    if (tokens[0] !== '#team' || tokens.length < 3) continue;
+    const head = tokens[1].replace(/:$/, '');
+    for (const member of tokens.slice(2)) {
+      if (member !== ':' && !teams.has(member)) teams.set(member, head);
+    }
+  }
+  return teams;
+}
+
+// Master cầm tính năng chứa file (dòng master: trong SPEC.md của thư mục F-…); '' nếu chưa ghi
+function featureMasterOf(rel, cache) {
+  const dir = rel.split('/')[0];
+  if (!cache.has(dir)) cache.set(dir, frontmatter(readText(path.join(WORKFLOW_DIR, dir, 'SPEC.md'))).master || '');
+  return cache.get(dir);
+}
+
+// Luật đội: Coder, Tester, Reviewer trong đội của một Master chỉ làm việc của tính năng Master đó cầm. Người chung
+// (không thuộc đội nào) mỗi lượt chỉ làm cho một Master, luân phiên, để một phiên CLI không lẫn hai tính năng.
+// Trả { files, held }: held là file của đội khác bị giữ lại (vẫn to: agent, lint báo cho Master và Đại ca).
+// File truyền tường minh (--task, --files) mà thuộc đội khác thì từ chối hẳn: Master đang giao nhầm người.
+function applyTeamRules(agent, files, isExplicit) {
+  if (agent.role === 'master' || !files.length) return { files, held: [] };
+  const cache = new Map();
+  const head = readTeams().get(agent.id);
+  if (!head) return { files: narrowToOneMaster(agent.id, files, cache), held: [] };
+  const held = files.filter(f => {
+    const owner = featureMasterOf(f, cache);
+    return owner && owner !== head;
+  });
+  if (held.length && isExplicit) {
+    fail(
+      `${agent.id} thuộc đội ${head}, không nhận việc của tính năng do Master khác cầm: ${held.join(', ')}. ` +
+        `Giao người trong đội của Master đó, hay nhờ Đại ca chuyển ${agent.id} sang đội khác (dòng #team trong workflow/agents.txt).`,
+      EXIT_TEAM
+    );
+  }
+  return { files: files.filter(f => !held.includes(f)), held };
+}
+
+// Người chung có việc của nhiều Master: lượt này làm cho Master đứng sau Master lượt trước (.run/<ID>.lastm, watch.sh
+// ghi cùng file), hết vòng thì quay về đầu. File của tính năng chưa ghi master: đi cùng lượt nào cũng được.
+function narrowToOneMaster(id, files, cache) {
+  const byMaster = new Map();
+  for (const f of files) {
+    const owner = featureMasterOf(f, cache);
+    if (!byMaster.has(owner)) byMaster.set(owner, []);
+    byMaster.get(owner).push(f);
+  }
+  const masters = [...byMaster.keys()].filter(Boolean).sort();
+  if (masters.length <= 1) return files;
+  const lastFile = path.join(RUN_DIR, `${id}.lastm`);
+  const last = readText(lastFile).trim();
+  const pick = masters.find(m => m > last) || masters[0];
+  fs.writeFileSync(lastFile, `${pick}\n`, 'utf8');
+  return [...byMaster.get(pick), ...(byMaster.get('') || [])];
 }
 
 function jobLabelOf(files) {
@@ -810,6 +902,7 @@ async function executeWorker(payload) {
   // OWNER_PUSH=1 là cách duy nhất để Đại ca lách hook chặn push (workflow/hooks/pre-push). Agent không bao giờ
   // được thừa hưởng nó, dù shell của Đại ca có export sẵn hay agents.txt có khai.
   delete childEnv.OWNER_PUSH;
+  childEnv[HEADLESS_ENV] = '1';
   const child = cp.spawn(bin, args, {
     cwd: ROOT,
     env: childEnv,
@@ -935,10 +1028,10 @@ function parseActionFlags(argv) {
     else if (a === '--msg-file') opts.msgFile = argv[++i] ?? fail('--msg-file thiếu đường dẫn.');
     else if (a === '--files') {
       const val = argv[++i] ?? fail('--files thiếu danh sách.');
-      opts.files.push(...val.split(/[\s,]+/).filter(Boolean));
+      opts.files.push(...val.split(/[\s,]+/).filter(Boolean).map(normalizeWorkflowRel));
     } else if (a === '--task') {
       const val = argv[++i] ?? fail('--task thiếu đường dẫn.');
-      opts.files.push(val);
+      opts.files.push(normalizeWorkflowRel(val));
     } else if (a === '--timeout') {
       const n = Number(argv[++i]);
       if (!Number.isInteger(n) || n < 0) fail('--timeout phải là số nguyên >= 0.');
@@ -969,11 +1062,15 @@ function preparePayload(opts) {
     msg = msg ? `${msg}\n${fileContent}` : fileContent;
   }
 
-  // watch.sh truyền mọi file chờ qua --files: cũng phải tách theo repo
+  // watch.sh truyền mọi file chờ qua --files: cũng phải tách theo đội, theo repo
   const splitByRepo = HOME_MODE && agent.role !== 'master' && !opts.repo;
-  const allFiles = opts.files.length ? opts.files : scanWaitingFiles(agent.id);
-  const waitingFiles = splitByRepo ? narrowToOneRepo(allFiles) : allFiles;
+  const isExplicit = opts.files.length > 0;
+  const team = applyTeamRules(agent, isExplicit ? opts.files : scanWaitingFiles(agent.id), isExplicit);
+  const waitingFiles = splitByRepo ? narrowToOneRepo(team.files) : team.files;
   if (!waitingFiles.length && !msg) {
+    if (team.held.length) {
+      fail(`${agent.id} chỉ còn việc của tính năng do Master khác đội cầm, không đánh thức: ${team.held.join(', ')}.`, EXIT_TEAM);
+    }
     fail(`Không có file nào đang có 'to: ${agent.id}' và cũng không có --msg.`, EXIT_ARGS);
   }
 
@@ -1387,6 +1484,159 @@ async function cmdWait(argv) {
   if (hasFailed) process.exit(1);
 }
 
+// ---------- inbox: Master tự làm tiếp khi agent xong ----------
+// Master chạy `sh workflow/agent.sh inbox <ID>` bằng Bash run_in_background ở cuối lượt còn việc ở agent khác. Lệnh chờ
+// tới khi có file `to: <ID>` mới, hay đổi trạng thái so với lần báo trước, thì in lời nhắn "Xử lý việc đang chờ …" và
+// thoát: Claude Code gọi lại Master ngay trong phiên chat, Master làm tiếp mà Đại ca không phải gõ. Trong lúc canh,
+// nhịp tim .run/<ID>.listen báo watch.sh đừng báo Đại ca; .run/<ID>.inbox nhớ những gì đã giao cho Master.
+
+function parseInboxFlags(argv) {
+  const opts = { id: '', timeoutMin: DEFAULT_INBOX_TIMEOUT_MINUTES, pollMs: INBOX_POLL_MS };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === '--timeout') {
+      opts.timeoutMin = Number(argv[++i]);
+      if (!Number.isFinite(opts.timeoutMin) || opts.timeoutMin < 0) fail('--timeout phải là số phút >= 0 (0 là không giới hạn).');
+    } else if (a === '--poll-ms') {
+      opts.pollMs = Number(argv[++i]);
+      if (!Number.isInteger(opts.pollMs) || opts.pollMs < MIN_INBOX_POLL_MS) fail(`--poll-ms phải là số nguyên >= ${MIN_INBOX_POLL_MS}.`);
+    } else if (a.startsWith('-')) fail(`Tham số không hiểu: ${a}`);
+    else if (!opts.id) opts.id = a;
+    else fail(`Dư tham số: ${a}`);
+  }
+  if (!opts.id) fail('Thiếu <ID của Master> cho lệnh inbox.');
+  return opts;
+}
+
+const nowEpochSec = () => Math.floor(Date.now() / 1000);
+const sleepMs = ms => new Promise(r => setTimeout(r, ms));
+
+// .run/<ID>.listen: "<giây epoch> <pid>" của lệnh canh đang chạy, null nếu không có hay hỏng
+function readListen(listenFile) {
+  const [epoch, pid] = readText(listenFile).trim().split(/\s+/).map(Number);
+  return Number.isInteger(epoch) && Number.isInteger(pid) ? { epoch, pid } : null;
+}
+
+// Mọi file trao đổi của các tính năng: [{ rel, fm, dir }], đọc phần đầu một lần
+function listExchangeFiles() {
+  if (!fs.existsSync(WORKFLOW_DIR)) return [];
+  const out = [];
+  for (const dir of fs.readdirSync(WORKFLOW_DIR).filter(n => /^F-\d+/.test(n)).sort()) {
+    const featureDir = path.join(WORKFLOW_DIR, dir);
+    const candidates = [path.join(featureDir, 'SPEC.md')];
+    for (const sub of ['tasks', 'questions', 'bugs']) {
+      const subDir = path.join(featureDir, sub);
+      if (!fs.existsSync(subDir)) continue;
+      for (const f of fs.readdirSync(subDir).filter(n => n.endsWith('.md')).sort()) candidates.push(path.join(subDir, f));
+    }
+    for (const filePath of candidates) {
+      if (!fs.existsSync(filePath)) continue;
+      out.push({ rel: toWorkflowRel(filePath), fm: frontmatter(readText(filePath)), dir });
+    }
+  }
+  return out;
+}
+
+// Hộp thư của Master: Map đường dẫn → trạng thái của mọi file đang `to: <ID>`
+function inboxOf(id, files) {
+  return new Map(files.filter(f => (f.fm.to || 'none') === id).map(f => [f.rel, f.fm.status || '']));
+}
+
+// Việc của Master đang nằm ở agent khác: file trong tính năng Master cầm mà to: không phải none, owner hay chính nó.
+// Hết việc như vậy thì không còn gì để canh (việc chờ Đại ca thì Đại ca trả lời trong phiên chat).
+function outWithAgents(id, files) {
+  const owned = new Set(files.filter(f => f.rel.endsWith('/SPEC.md') && f.fm.master === id).map(f => f.dir));
+  return files.filter(f => owned.has(f.dir) && !['none', 'owner', id].includes(f.fm.to || 'none'));
+}
+
+// Lần báo trước (.run/<ID>.inbox, mỗi dòng "<đường dẫn> <trạng thái>"). File sửa sau lần báo đó (việc bị mở lại rồi
+// quay về đúng trạng thái cũ) không còn tính là đã báo, để Master không lỡ việc quay lại.
+function readKnownInbox(inboxFile) {
+  const known = new Map();
+  let reportedAt = 0;
+  try { reportedAt = fs.statSync(inboxFile).mtimeMs; } catch { return known; }
+  for (const line of readText(inboxFile).split(/\r?\n/)) {
+    const m = line.match(/^(\S+)\s+(\S*)$/);
+    if (!m) continue;
+    let changedAt = Infinity;
+    try { changedAt = fs.statSync(path.join(WORKFLOW_DIR, m[1])).mtimeMs; } catch {}
+    if (changedAt <= reportedAt) known.set(m[1], m[2]);
+  }
+  return known;
+}
+
+function writeKnownInbox(inboxFile, inbox) {
+  fs.writeFileSync(inboxFile, [...inbox].map(([rel, st]) => `${rel} ${st}\n`).join(''), 'utf8');
+}
+
+// Mục mới so với lần báo trước: file mới tới, hay cùng file mà trạng thái khác
+function freshEntries(inbox, known) {
+  return [...inbox].filter(([rel, st]) => known.get(rel) !== st);
+}
+
+function printInboxPrompt(id, inbox, known) {
+  console.log(`Xử lý việc đang chờ (to: ${id}): ${[...inbox.keys()].join(' ')}`);
+  for (const [rel, st] of inbox) console.log(`- ${rel}: status ${st || '-'} (${known.get(rel) === st ? 'đã báo' : 'mới'})`);
+}
+
+async function cmdInbox(argv) {
+  const opts = parseInboxFlags(argv);
+  const agent = findAgentOrFail(opts.id);
+  if (agent.role !== 'master') fail(`inbox chỉ dành cho Master; ${agent.id} là ${agent.role}.`);
+  if (process.env[HEADLESS_ENV] === '1') {
+    fail('Phiên chạy ngầm (Telegram, monitor, agent.sh) không canh hộp thư: không ai gọi lại phiên này khi lệnh xong. Đừng chạy lại inbox.', EXIT_NO_LISTEN);
+  }
+  ensureDirs();
+  const listenFile = path.join(RUN_DIR, `${agent.id}.listen`);
+  const inboxFile = path.join(RUN_DIR, `${agent.id}.inbox`);
+  const holder = readListen(listenFile);
+  if (holder && holder.pid !== process.pid && nowEpochSec() - holder.epoch < LISTEN_STALE_SECONDS && isPidAlive(holder.pid)) {
+    // Người đến trước giữ: hai phiên cùng ID mà thay nhau giành thì sẽ gọi nhau dậy mãi
+    fail(`Đã có lệnh canh cho ${agent.id} đang chạy (pid ${holder.pid}): đừng chạy thêm, đừng chạy lại.`, EXIT_NO_LISTEN);
+  }
+  const beat = () => fs.writeFileSync(listenFile, `${nowEpochSec()} ${process.pid}\n`, 'utf8');
+  const stopListening = () => {
+    const h = readListen(listenFile);
+    if (h && h.pid === process.pid) { try { fs.unlinkSync(listenFile); } catch {} }
+  };
+  process.on('exit', stopListening);
+  for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(sig, () => process.exit(EXIT_STATE));
+  beat();
+
+  let known = readKnownInbox(inboxFile);
+  const deadline = opts.timeoutMin > 0 ? Date.now() + opts.timeoutMin * 60 * 1000 : Infinity;
+  while (true) {
+    let files = listExchangeFiles();
+    let inbox = inboxOf(agent.id, files);
+    // Bỏ khỏi "đã báo" những file đã rời hộp thư: lần sau quay về (kể cả đúng trạng thái cũ) là việc mới
+    known = new Map([...known].filter(([rel]) => inbox.has(rel)));
+    if (freshEntries(inbox, known).length) {
+      // Chờ thêm một nhịp: việc đổi trạng thái và câu hỏi đi kèm thường tới sát nhau, gom một lần gọi Master
+      await sleepMs(opts.pollMs);
+      files = listExchangeFiles();
+      inbox = inboxOf(agent.id, files);
+      if (freshEntries(inbox, known).length) {
+        writeKnownInbox(inboxFile, inbox);
+        printInboxPrompt(agent.id, inbox, known);
+        return;
+      }
+    }
+    if (!outWithAgents(agent.id, files).length) {
+      // Không ghi .inbox: ghi là báo watch.sh "vừa giao việc cho Master", nó sẽ im thêm MASTER_GRACE_MIN phút
+      console.log(`Không còn việc nào của ${agent.id} đang ở agent khác: không cần chạy lại inbox.`);
+      return;
+    }
+    if (Date.now() >= deadline) {
+      const open = outWithAgents(agent.id, files).map(f => `${f.rel} (to: ${f.fm.to}, status: ${f.fm.status || '-'})`);
+      console.log(`Hết ${opts.timeoutMin} phút canh, chưa có gì về ${agent.id}. Còn ở agent khác: ${open.join(', ')}. Chạy lại inbox để canh tiếp.`);
+      process.exitCode = EXIT_STATE;
+      return;
+    }
+    await sleepMs(opts.pollMs);
+    beat();
+  }
+}
+
 function printHelp() {
   console.log(`Dùng: sh workflow/agent.sh <lệnh> [tuỳ chọn]
 
@@ -1407,6 +1657,13 @@ Các lệnh:
       Chuyển session hoạt động của agent về một session ID cũ đã lưu.
   wait <id...> [--timeout <phút>]
       Chờ một hoặc nhiều agent đang chạy ngầm hoàn thành.
+  inbox <ID của Master> [--timeout <phút>]
+      Master chạy ở nền (Bash run_in_background) khi còn việc ở agent khác: chờ tới khi có file to: <ID> mới hay
+      đổi trạng thái, in "Xử lý việc đang chờ …" rồi thoát để công cụ gọi lại Master. Mặc định canh ${DEFAULT_INBOX_TIMEOUT_MINUTES} phút
+      (0 là không giới hạn). Mã thoát: 0 có việc (hay không còn gì để canh), 3 hết giờ (chạy lại), 5 đừng chạy lại
+      (phiên khác đang canh, hay đây là phiên chạy ngầm).
+  Agent thuộc đội của một Master (dòng "#team master-01: coder-01 tester-01" trong agents.txt) chỉ nhận việc của
+  tính năng Master đó cầm; wake/run --task file của đội khác thì thoát mã ${EXIT_TEAM}.
   status [id] [--json]
       Xem trạng thái chạy, session ID và các file đang chờ (to: <id>).
   logs <id> [--lines <n>]
@@ -1430,6 +1687,7 @@ async function main() {
   else if (cmd === 'logs') cmdLogs(rest);
   else if (cmd === 'status') cmdStatus(rest);
   else if (cmd === 'wait') await cmdWait(rest);
+  else if (cmd === 'inbox') await cmdInbox(rest);
   else fail(`Lệnh không hợp lệ: '${cmd}'. Chạy 'sh workflow/agent.sh --help' để xem cách dùng.`);
 }
 

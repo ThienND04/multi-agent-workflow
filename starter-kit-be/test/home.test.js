@@ -243,7 +243,7 @@ test('watch.sh --lint nhà chung: báo thiếu hook, UNIT_REPO lạ, việc thi�
   writeFeature(wf, {
     'F-001-a/SPEC.md': '---\nid: F-001\ntitle: A\nlane: full\nstatus: in_dev\nto: none\nmaster: master-01\nstream: lost\nrepos: [api, worker]\n---\n',
     'F-001-a/tasks/T-01.md': '---\nid: T-01\ntitle: a\nstatus: in_progress\nto: coder-01\nassignee: coder-01\ntester: tester-01\nrepo: api\n---\n## Ngữ cảnh từ Master\n- Slot: 2\n',
-    'F-001-a/tasks/T-02.md': '---\nid: T-02\ntitle: b\nstatus: in_progress\nto: coder-02\nassignee: coder-02\ntester: tester-01\n---\n## Ngữ cảnh từ Master\n- `Slot: 2`\n',
+    'F-001-a/tasks/T-02.md': '---\nid: T-02\ntitle: b\nstatus: in_progress\nto: coder-01\nassignee: coder-01\ntester: tester-01\n---\n## Ngữ cảnh từ Master\n- `Slot: 2`\n',
   });
   const r = run('sh', [path.join(wf, 'watch.sh'), '--lint'], { cwd: home });
   assert.equal(r.status, 1);
@@ -260,7 +260,7 @@ test('watch.sh --lint nhà chung: báo thiếu hook, UNIT_REPO lạ, việc thi�
   writeUnit(wf, 'worker', 'worker');
   fs.writeFileSync(path.join(wf, 'streams', 'lost.conf'), 'api\nworker\n');
   writeFeature(wf, {
-    'F-001-a/tasks/T-02.md': '---\nid: T-02\ntitle: b\nstatus: in_progress\nto: coder-02\nassignee: coder-02\ntester: tester-01\nrepo: worker\n---\n- Slot: 3\n',
+    'F-001-a/tasks/T-02.md': '---\nid: T-02\ntitle: b\nstatus: in_progress\nto: coder-01\nassignee: coder-01\ntester: tester-01\nrepo: worker\n---\n- Slot: 3\n',
   });
   assert.equal(run('sh', [path.join(wf, 'hooks', 'install.sh')], { cwd: home }).status, 0);
   const clean = run('sh', [path.join(wf, 'watch.sh'), '--lint'], { cwd: home });
@@ -338,9 +338,10 @@ test('watch.sh MAX_RUNNING: đủ trần thì agent có việc chờ lượt sau
     'F-001-a/tasks/T-01.md': '---\nid: T-01\ntitle: a\nstatus: ready\nto: coder-01\nassignee: coder-01\ntester: tester-01\nrepo: api\n---\n',
     'F-001-a/tasks/T-02.md': '---\nid: T-02\ntitle: b\nstatus: ready\nto: tester-02\nassignee: coder-01\ntester: tester-02\nrepo: worker\n---\n',
   });
-  // tester-02 trong agents.txt mẫu dùng claude; chuyển coder-01 sang claude để cả hai dùng CLI giả
+  // tester-02 trong agents.txt mẫu dùng claude; chuyển coder-01 sang claude để cả hai dùng CLI giả. Bỏ dòng #team:
+  // ca này chỉ thử MAX_RUNNING, coder-01 (đội master-01) và tester-02 (đội master-02) cùng làm một tính năng
   const agentsFile = path.join(wf, 'agents.txt');
-  fs.writeFileSync(agentsFile, fs.readFileSync(agentsFile, 'utf8').replace(/^(coder-02|tester-01)\s.*$/gm, '').replace(/^reviewer-01\s.*$/m, ''));
+  fs.writeFileSync(agentsFile, fs.readFileSync(agentsFile, 'utf8').replace(/^(coder-02|tester-01)\s.*$/gm, '').replace(/^reviewer-01\s.*$/m, '').replace(/^#team\s.*$/gm, ''));
   const slowEnv = { ...env, MOCK_SLEEP_MS: '4000' };
   const w = run('sh', [path.join(wf, 'watch.sh'), '--once', '--no-monitor', '--no-telegram'], { cwd: home, env: slowEnv });
   assert.equal(w.status, 0, w.stderr);
