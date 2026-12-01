@@ -10,6 +10,8 @@
 #     setup | migrate | seed | test | e2e | build | serve | smoke | lint   gọi stack_<động từ> của file unit
 #     doctor                                 in cấu hình unit, slot, cổng, công cụ thiếu
 #     teardown                               gọi stack_teardown (nếu có) rồi xoá file slot
+#     suite [F-NNN] [lọc]                    chạy bộ script kiểm thử API (workflow/suite.mjs) vào server đang serve
+#                                            của slot; F-NNN thêm ca của tính năng, lọc theo code/tiêu chí/tên ca
 # Đặc tả: workflow/stack/README.md. Mã thoát 2 là lỗi của run.sh; mã khác là của lệnh thật, trả nguyên.
 #
 # Hai chế độ:
@@ -29,7 +31,7 @@ env_line_re='^[A-Z_][A-Z0-9_]*=[^`$();&|<>[:cntrl:]]*$'
 reserved_re='^(ROOT|REPO_ROOT|HOME_MODE|WT|UNIT|UNIT_REPO|UNIT_DIR|UNIT_PATH|UNIT_KIND|PORT_OFFSET|HEALTH_PATH|UNIT_TOOLS|BASE_PORT|SLOT_STRIDE|PATH|IFS)='
 # Ba biến header ở dòng 1-3 do run_slot() sinh: stack_slot_env và dòng 4+ của .slot.<unit>.env không được ghi đè.
 slot_reserved_re='^(SLOT|SLOT_PORT|SLOT_NAME)='
-usage='sh workflow/run.sh <slot|setup|migrate|seed|test|e2e|build|serve|smoke|lint|doctor|teardown> <worktree tuyệt đối> <unit> [n]'
+usage='sh workflow/run.sh <slot|setup|migrate|seed|test|e2e|build|serve|smoke|lint|doctor|teardown|suite> <worktree tuyệt đối> <unit> [n | F-NNN lọc]'
 
 log()  { printf '[run.sh] %s\n' "$*" >&2; }
 fail() { log "lỗi=$1 gợi_ý=$2"; exit 2; }
@@ -45,7 +47,7 @@ has_function() { [ "$(command -v "$1")" = "$1" ]; }
 
 check_verb() {
   case $1 in
-    slot|setup|migrate|seed|test|e2e|build|serve|smoke|lint|doctor|teardown) ;;
+    slot|setup|migrate|seed|test|e2e|build|serve|smoke|lint|doctor|teardown|suite) ;;
     *) fail "động từ lạ: $1" "$usage" ;;
   esac
 }
@@ -103,14 +105,39 @@ resolve_unit() {
   [ -f "$unit_file" ] || fail "không có file unit workflow/stack/$UNIT.sh" "xem tên unit ở DECISIONS.md mục 1; thiếu thì hỏi Master"
 }
 
-# Lệnh trong file unit đã cố định nên chỉ slot nhận đối số (n); test không được thêm cờ.
+# Lệnh trong file unit đã cố định nên chỉ slot (n) và suite (F-NNN, lọc) nhận đối số; test không được thêm cờ.
 check_args() {
   if [ "$verb" = slot ]; then
     [ $# -eq 1 ] || fail "slot cần đúng một số n" "sh workflow/run.sh slot $WT $UNIT <n>"
     is_uint "$1" || fail "n phải là số nguyên >= 0: $1" "0 là của Master; Coder, Tester dùng số trong Ngữ cảnh từ Master"
     return 0
   fi
+  if [ "$verb" = suite ]; then
+    check_suite_args "$@"
+    return 0
+  fi
   [ $# -eq 0 ] || fail "$verb không nhận đối số thêm: $*" "sh workflow/run.sh $verb $WT $UNIT"
+}
+
+# suite nhận tối đa một mã tính năng (F-NNN, số 0 đứng đầu được) và một chữ lọc. Chỉ chữ an toàn: lệnh được
+# cấp quyền theo tiền tố, ký tự lạ (khoảng trắng, &, ký tự lệnh) làm hỏng rule allow hoặc lọt sang shell.
+check_suite_args() {
+  suite_feature=
+  suite_filter=
+  suite_hint="sh workflow/run.sh suite $WT $UNIT [F-NNN] [lọc]"
+  [ $# -le 2 ] || fail "suite nhận tối đa 2 đối số: $*" "$suite_hint"
+  for _csa in "$@"; do
+    case $_csa in
+      F-*)
+        case ${_csa#F-} in ''|*[!0-9]*) fail "mã tính năng sai: $_csa" "$suite_hint" ;; esac
+        [ -z "$suite_feature" ] || fail "suite chỉ nhận một mã tính năng" "$suite_hint"
+        suite_feature=$_csa ;;
+      ''|*[!A-Za-z0-9_.-]*) fail "chữ lọc chỉ gồm A-Z a-z 0-9 _ . -: $_csa" "$suite_hint" ;;
+      *)
+        [ -z "$suite_filter" ] || fail "suite chỉ nhận một chữ lọc" "$suite_hint"
+        suite_filter=$_csa ;;
+    esac
+  done
 }
 
 # Xoá giá trị thừa hưởng từ shell gọi trước khi nạp file unit: thiếu biến nào thì nhận mặc định,
@@ -235,6 +262,12 @@ load_slot_env() {
 # Kiểm trước khi in dòng log, để agent thấy lỗi rõ thay vì lệnh chạy dở.
 check_supported() {
   case $verb in slot|doctor|teardown) return 0 ;; esac
+  if [ "$verb" = suite ]; then
+    [ -n "${SLOT_PORT:-}" ] ||
+      fail "suite cần slot, chưa có $slot_file" "sh workflow/run.sh slot $WT $UNIT <n>, rồi serve ở nền"
+    command -v node >/dev/null 2>&1 || fail "suite cần node (>= 20)" "cài Node.js rồi chạy lại"
+    return 0
+  fi
   has_function "stack_$verb" ||
     fail "unit $UNIT không hỗ trợ $verb" "cần thì hỏi Master thêm stack_$verb vào workflow/stack/$UNIT.sh"
   # Động từ chạm DB hoặc mở server cần slot để cô lập DB và cổng giữa các agent.
@@ -515,6 +548,15 @@ run_teardown() {
   return 0
 }
 
+# Bộ script đọc ở gốc (workflow/suites, workflow/F-*), không ở worktree: file trong workflow/ chỉ có bản đúng ở gốc.
+# Mã thoát của suite.mjs trả nguyên (0 đạt, 1 có ca trượt, 2 lỗi cấu hình).
+run_suite() {
+  set -- --root "$ROOT" --unit "$UNIT" --port "$SLOT_PORT"
+  [ -z "$suite_feature" ] || set -- "$@" --feature "$suite_feature"
+  [ -z "$suite_filter" ] || set -- "$@" --filter "$suite_filter"
+  node "$ROOT/workflow/suite.mjs" "$@"
+}
+
 main() {
   [ $# -ge 3 ] || fail "thiếu đối số" "$usage"
   verb=$1
@@ -541,6 +583,7 @@ main() {
     slot) run_slot "$1" ;;
     doctor) run_doctor ;;
     teardown) run_teardown ;;
+    suite) run_suite ;;
     # Gọi ngay trong tiến trình này, không subshell: exec trong stack_serve thay chính run.sh,
     # nên dừng tác vụ nền là dừng server. Mã thoát của lệnh thật trả nguyên.
     *) "stack_$verb" ;;

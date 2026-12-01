@@ -10,8 +10,8 @@
 #        tạo workflow/repos.conf liệt kê các repo con tìm thấy; repo nêu bằng --repo được bật sẵn, còn lại để
 #        dạng chú thích cho Đại ca bỏ dấu # khi cần. --update tự nhận ra nhà chung (có workflow/repos.conf).
 #
-# Chế độ --update ghi đè file core của kit (agent.js, agent.sh, watch.sh, monitor.js, run.sh, notify.sh, .env.example,
-# roles/*, hooks/* (gồm hàng rào lệnh guard.cjs), stack/README.md, stack/examples/*, .claude/agents/*, skills/mr7-review/*,
+# Chế độ --update ghi đè file core của kit (agent.js, agent.sh, watch.sh, monitor.js, run.sh, suite.mjs, notify.sh, .env.example,
+# suites/README.md, suites/_example/*, roles/*, hooks/* (gồm hàng rào lệnh guard.cjs), stack/README.md, stack/examples/*, .claude/agents/*, skills/mr7-review/*,
 # AGENTS.md), gộp thêm rule mới và hook PreToolUse của kit vào .claude/settings.json (không xoá rule hay hook riêng của
 # dự án), và GIỮ NGUYÊN toàn bộ cấu hình/dữ liệu dự án (project.conf, agents.txt, OWNER-RULES.md, DECISIONS.md,
 # stack/<unit>.*, F-*, .run/, logs/, .env).
@@ -246,9 +246,10 @@ if [ "$UPDATE" = 1 ]; then
   [ "$DRY_RUN" = 1 ] && echo "=== XEM TRƯỚC CẬP NHẬT (--dry-run): $TARGET ==="
 
   # 1. File core trong workflow/
-  for f in workflow/agent.js workflow/agent.sh workflow/watch.sh workflow/monitor.js workflow/run.sh workflow/notify.sh workflow/telegram.js workflow/.gitignore workflow/.env.example workflow/repos.conf.example workflow/streams/README.md workflow/stack/README.md; do
+  for f in workflow/agent.js workflow/agent.sh workflow/watch.sh workflow/monitor.js workflow/run.sh workflow/notify.sh workflow/telegram.js workflow/suite.mjs workflow/.gitignore workflow/.env.example workflow/repos.conf.example workflow/streams/README.md workflow/stack/README.md workflow/suites/README.md; do
     copy_core "$f"
   done
+  copy_core_dir "workflow/suites/_example"
   copy_core_dir "workflow/roles"
   copy_core_dir "workflow/monitor-ui"
   copy_core_dir "workflow/hooks"

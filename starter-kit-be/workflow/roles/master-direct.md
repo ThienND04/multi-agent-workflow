@@ -35,6 +35,6 @@ Việc nhỏ đến mức đọc diff là đủ biết đúng sai. Bỏ các bư
 
 - **trước khi sửa:** làm rõ, đưa Đại ca ít nhất 2 phương án, chờ chọn (mục "Trước khi viết SPEC hay code" ở `master.md` mục 3);
 - chạy `sh workflow/run.sh slot <thư mục gốc> <unit> 0` (một lần) và `setup` (nếu chưa có `node_modules` / DB slot); sửa code kèm test cho phần đổi, chạy `migrate` / `seed` (nếu có), `sh workflow/run.sh test <thư mục gốc> <unit>` (cùng `e2e`, `lint`, `build` nếu unit hỗ trợ);
-- **Kiểm thật** theo loại unit (`DECISIONS.md` mục 3), **chỉ các tiêu chí chính, không ca biên** (ca biên để unit test che): `serve` (nền; mã `2` nếu `SLOT_PORT` bận) hay `smoke`, dừng nền rồi `teardown` khi xong;
+- **Kiểm thật** theo loại unit (`DECISIONS.md` mục 3), **chỉ các tiêu chí chính, không ca biên** (ca biên để unit test che): `serve` (nền; mã `2` nếu `SLOT_PORT` bận) hay `smoke`, dừng nền rồi `teardown` khi xong. Unit `web-service` có bộ chung (`workflow/suites/<unit>/`) thì chạy `sh workflow/run.sh suite <thư mục gốc> <unit>` để bắt hồi quy, chỉ `curl` tay hành vi mới; không viết ca mới ở làn này;
 - trước khi báo cáo, chạy `mr7-review` và lens của unit ngay ở thư mục gốc đang ở nhánh sửa (`DECISIONS.md` mục 6); CRITICAL thì sửa rồi chạy lại;
 - xong: báo cáo theo mẫu "Báo cáo" (`master-delivery.md`), ngay trong phiên chat, ghi thêm điểm ở dòng đầu.

@@ -34,6 +34,7 @@
       "Bash(sh workflow/run.sh lint *)",
       "Bash(sh workflow/run.sh doctor *)",
       "Bash(sh workflow/run.sh teardown *)",
+      "Bash(sh workflow/run.sh suite *)",
       "Bash(curl http://localhost:*)",
       "Bash(curl -s http://localhost:*)",
       "Bash(curl -sS http://localhost:*)",
