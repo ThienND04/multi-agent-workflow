@@ -332,6 +332,13 @@ function state() {
   for (const a of agents) {
     const lg = lastLog(a.id);
     a.running = !!(lg && !lg.finished && fs.existsSync(path.join(W, '.run', a.id + '.pid')));
+    // Vừa đánh thức, tiến trình đã có mà log của lượt chưa kịp tạo: vẫn là đang chạy (kẻo trang cho gửi tin thứ hai ngay)
+    if (!a.running) {
+      const pidFile = path.join(W, '.run', a.id + '.pid'), pid = Number(read(pidFile).trim());
+      try {
+        if (pid > 0 && (!lg || fs.statSync(pidFile).mtimeMs >= Date.parse(lg.mtime || 0))) { process.kill(pid, 0); a.running = true; }
+      } catch {}
+    }
     a.lastLog = lg; a.pending = []; a.features = [];
     a.paused = fs.existsSync(path.join(W, '.run', a.id + '.paused'));
     a.cliTool = detectCliTool(a.mode, a.note);
@@ -544,7 +551,8 @@ function runAgentScript(args) {
     cp.execFile(process.execPath, [scriptPath, ...args], { cwd: ROOT, encoding: 'utf8', timeout: 15000 }, (err, stdout, stderr) => {
       if (err) {
         const msg = (stderr || stdout || err.message || 'Lỗi chạy agent.js').trim();
-        return reject(new Error(msg));
+        // Mã thoát của agent.js đi kèm lỗi: 3 là agent đang chạy hay đang được khởi chạy (API trả 409)
+        return reject(Object.assign(new Error(msg), { exitCode: typeof err.code === 'number' ? err.code : null }));
       }
       resolve(stdout.trim());
     });
@@ -592,8 +600,9 @@ async function handleApiPost(req, res, url) {
       const a = state().agents.find(x => x.id === id);
       if (!a) return sendJson(res, 404, { error: `Không có '${id}' trong workflow/agents.txt.` });
       if (a.role === 'master' && !a.cliTool) {
-        fs.appendFileSync(path.join(RUNDIR, id + '.ask'), JSON.stringify({ at: Date.now(), text }) + '\n', 'utf8');
+        // Ghi dòng chat trước khi xếp tin: lệnh canh giao tin xong mới ghi mốc "đã chuyển", mốc phải đứng sau tin
         appendChatLine(id, { from: 'owner', via: 'monitor', kind: 'ask', text });
+        fs.appendFileSync(path.join(RUNDIR, id + '.ask'), JSON.stringify({ at: Date.now(), text }) + '\n', 'utf8');
         return sendJson(res, 200, { ok: true, queued: true, listening: isListening(id), state: state() });
       }
       if (!a.cliTool) return sendJson(res, 400, { error: `${id} không chạy qua agent.js (chế độ ${a.mode}): nhắn trong công cụ của nó.` });
@@ -624,6 +633,7 @@ async function handleApiPost(req, res, url) {
     }
     return sendJson(res, 404, { error: 'Không có endpoint này.' });
   } catch (e) {
+    if (e.exitCode === 3) return sendJson(res, 409, { error: `Agent đang chạy hay đang được khởi chạy: nhắn được khi lượt này xong. (${e.message})` });
     return sendJson(res, 400, { error: e.message || String(e) });
   }
 }

@@ -38,7 +38,8 @@
 #   - Có thể khai nhiều coder cùng vai với model khác nhau, Master giao việc theo độ khó.
 #
 # Master: để manual, vì bạn đang chat với Master trong phiên chính. Giao việc xong, Master (Claude Code) tự canh
-# hộp thư ở nền (sh workflow/agent.sh inbox <ID>) và tự làm tiếp khi Coder, Tester xong. watch.sh chỉ báo bạn khi
+# hộp thư ở nền (sh workflow/agent.sh inbox <ID> --stay) và tự làm tiếp khi Coder, Tester xong hay bạn nhắn từ khung
+# Trò chuyện của monitor. watch.sh chỉ báo bạn khi
 # Master không canh được (Antigravity, đã đóng phiên chat, lệnh canh chết): khi đó bạn nói "Xử lý việc đang chờ".
 # Mỗi phiên chat là một Master. Một phiên làm lần lượt nhiều tính năng vẫn là master-01.
 # Mở thêm phiên để làm song song thì câu đầu tiên nói với phiên mới: "Bạn là master-02." (master-02, master-03

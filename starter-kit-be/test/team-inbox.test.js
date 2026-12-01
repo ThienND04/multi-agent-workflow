@@ -289,6 +289,37 @@ test('inbox: tin Đại ca nhắn từ monitor (.ask) được giao ngay vào ph
   assert.ok(chatOf(p, 'master-01').some(m => m.from === 'system' && m.kind === 'delivered'));
 });
 
+test('inbox --check: chưa có lệnh canh thì mã 1, có lệnh canh sống thì mã 0 (Master không bật thêm lệnh thừa)', async t => {
+  const p = createProject(t);
+  p.write({ 'F-001-a/SPEC.md': spec('F-001', 'master-01'), 'F-001-a/tasks/T-01.md': task({ to: 'coder-01' }) });
+  const none = p.agentSh('inbox', 'master-01', '--check');
+  assert.equal(none.status, 1, none.stdout);
+  assert.match(none.stdout, /Chưa có lệnh canh nào cho master-01/);
+  const listener = startInbox(p, 'master-01', ['--stay']);
+  await waitFor(() => fs.existsSync(path.join(p.runDir, 'master-01.listen')), 'nhịp tim .listen');
+  const live = p.agentSh('inbox', 'master-01', '--check');
+  assert.equal(live.status, 0, live.stdout);
+  assert.match(live.stdout, /Đang có lệnh canh cho master-01/);
+  p.write({ 'F-001-a/questions/D-01.md': question('master-01') });
+  assert.equal((await listener).status, 0);
+});
+
+test('inbox --stay: việc đã báo mà Master chưa làm gì thì giao lại một lần cho mỗi trạng thái, không gọi dậy mãi', t => {
+  const p = createProject(t);
+  p.write({ 'F-001-a/SPEC.md': spec('F-001', 'master-01'), 'F-001-a/tasks/T-01.md': task({ to: 'master-01', status: 'verified' }) });
+  fs.mkdirSync(p.runDir, { recursive: true });
+  fs.writeFileSync(path.join(p.runDir, 'master-01.inbox'), 'F-001-a/tasks/T-01.md verified\n');
+  const past = new Date(Date.now() - 60_000);
+  fs.utimesSync(path.join(p.wf, 'F-001-a/tasks/T-01.md'), past, past);
+  const first = p.agentSh('inbox', 'master-01', '--stay', '--poll-ms', FAST_POLL_MS, '--timeout', '0.02');
+  assert.equal(first.status, 0, first.stdout);
+  assert.match(first.stdout, /T-01\.md: status verified \(đã báo\)/);
+  assert.match(first.stdout, /vẫn chạy lại inbox --stay/);
+  // Master không có gì để làm (không ghi .now) rồi canh lại: cùng trạng thái thì không giao lại nữa
+  const second = p.agentSh('inbox', 'master-01', '--stay', '--poll-ms', FAST_POLL_MS, '--timeout', '0.02');
+  assert.equal(second.status, EXIT_STATE, second.stdout);
+});
+
 // ---------- watch.sh ----------
 
 test('watch.sh --lint: báo người của đội khác, Master khác, dòng #team sai; làn nhanh và việc đã xong thì không', t => {

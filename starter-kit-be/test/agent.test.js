@@ -854,7 +854,8 @@ test('monitor.js: vai reviewer (form, API, trạng thái in_review) và script t
 
 test('monitor.js API chat: nhắn Master thì xếp tin cho lệnh canh (.ask), nhắn coder thì đánh thức kèm lời nhắn; tin rỗng, ID lạ bị từ chối', async t => {
   const { repoDir, env } = createTempProject(t);
-  const { port, html } = await startMonitor(t, repoDir, env);
+  // CLI giả chạy chậm một chút: nhắn lần hai lúc coder-01 còn đang chạy phải bị từ chối (409)
+  const { port, html } = await startMonitor(t, repoDir, { ...env, MOCK_SLEEP_MS: '1500' });
   const uiToken = html.match(/const UI_TOKEN='([0-9a-f]+)'/)[1];
   const post = body => httpReq(port, 'POST', '/api/agent/chat', body, { 'X-UI-Token': uiToken });
 
@@ -871,6 +872,11 @@ test('monitor.js API chat: nhắn Master thì xếp tin cho lệnh canh (.ask), 
 
   const toCoder = await post({ id: 'coder-01', text: 'Làm T-01 nhé' });
   assert.equal(toCoder.status, 200, toCoder.body);
+  const sent = JSON.parse(toCoder.body).state.agents.find(a => a.id === 'coder-01');
+  assert.ok(sent.chat.some(m => m.from === 'owner' && m.text === 'Làm T-01 nhé'), 'vừa gửi xong đã thấy tin của mình');
+  assert.equal(sent.running, true, 'vừa đánh thức: đang chạy (kẻo trang cho gửi tin thứ hai)');
+  const again = await post({ id: 'coder-01', text: 'Thêm nữa' });
+  assert.equal(again.status, 409, again.body);
   assert.equal(run('sh', ['workflow/agent.sh', 'wait', 'coder-01'], { cwd: repoDir, env }).status, 0);
   const state = JSON.parse((await httpReq(port, 'GET', '/api/state')).body);
   const c01 = state.agents.find(a => a.id === 'coder-01');

@@ -133,7 +133,7 @@ td:last-child{white-space:nowrap}
 .dtTab.on{background:var(--title);color:var(--onwood);text-shadow:2px 2px 0 var(--ink)}
 .dtTab:hover:not(.on){color:var(--fg)}
 .dtTab:focus-visible{outline:3px solid #ffe066;outline-offset:2px}
-.dtPane{flex:1 1 auto;min-height:0;overflow:auto;padding:12px 14px}
+.dtPane{flex:1 1 auto;min-height:96px;overflow:auto;padding:12px 14px}
 .dtPane:focus{outline:none}
 .dtNow{margin:0 0 8px;padding:6px 10px;font-size:13px;background:var(--paper2);box-shadow:inset 4px 0 0 0 var(--run)}
 .dtNow.wait{background:var(--waitbg);color:var(--wait);box-shadow:inset 4px 0 0 0 var(--wait)}
@@ -143,6 +143,7 @@ td:last-child{white-space:nowrap}
  box-shadow:0 -2px 0 0 var(--frame),0 2px 0 0 var(--frame),-2px 0 0 0 var(--frame),2px 0 0 0 var(--frame),4px 4px 0 0 rgba(20,10,4,.2)}
 .cMsg.them{align-self:flex-start}
 .cMsg.me{align-self:flex-end;background:color-mix(in srgb,var(--title) 24%,var(--paper2))}
+@media (prefers-color-scheme:dark){.cMsg.me{background:color-mix(in srgb,var(--title) 60%,var(--paper2))}}
 .cMsg.fail{box-shadow:0 -2px 0 0 var(--bad),0 2px 0 0 var(--bad),-2px 0 0 0 var(--bad),2px 0 0 0 var(--bad),4px 4px 0 0 rgba(20,10,4,.2)}
 .cMeta{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;margin:0 0 4px;font:11px var(--mono);letter-spacing:.02em;color:var(--fg2)}
 .cMeta b{color:var(--fg)}
@@ -154,9 +155,10 @@ td:last-child{white-space:nowrap}
 .cSys{align-self:center;margin:8px 0;padding:1px 8px;font:11px var(--mono);color:var(--fg2);background:var(--paper2);box-shadow:inset 0 0 0 2px var(--line)}
 .cEmpty{margin:24px 8px;text-align:center;color:var(--fg2);font-size:13px}
 /* Ô soạn tin: đáy bảng, ngăn với nội dung bằng vách 4px */
-.composer{flex:none;padding:10px 12px 12px;background:var(--paper2);box-shadow:0 -4px 0 0 var(--frame)}
+.composer{flex:0 1 auto;min-height:0;overflow:auto;padding:10px 12px 12px;background:var(--paper2);box-shadow:0 -4px 0 0 var(--frame)}
 .composer[hidden],.qchips[hidden],.newSess[hidden]{display:none}
-.composer textarea{display:block;width:100%;min-height:44px;max-height:180px;resize:none;font:14px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+.composer textarea::placeholder{color:var(--fg2);opacity:1}
+.composer textarea{display:block;width:100%;min-height:44px;max-height:min(180px,22vh);resize:none;font:14px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
  padding:6px 8px;border:0;background:var(--paper);color:var(--fg);
  box-shadow:0 -2px 0 0 var(--ink),0 2px 0 0 var(--ink),-2px 0 0 0 var(--ink),2px 0 0 0 var(--ink),inset 2px 2px 0 0 rgba(0,0,0,.12)}
 .composer textarea:focus-visible{outline:3px solid #ffe066;outline-offset:3px}
@@ -192,7 +194,7 @@ ul.runs li{font-size:13px;margin:3px 0}
 .sessBox textarea{width:100%;margin:6px 0;resize:vertical}
 .rowAct{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:6px}
 .msgStatus{font-size:13px;margin:6px 0 0;font-weight:600}
-.msgStatus.err{color:var(--bad)}.msgStatus.ok{color:var(--run)}
+.msgStatus.err{color:var(--bad)}.msgStatus.ok{color:var(--run)}.msgStatus.wait{color:var(--wait)}
 /* Nút trên thanh tiêu đề (? CHÚ THÍCH, Báo khi cần bạn): dáng huy hiệu nhưng bấm được; đang mở, đang bật thì nền xanh.
    Nút báo nằm hàng dưới cùng bộ lọc "Xem", sát phải: hàng huy hiệu trạng thái không bị đẩy xuống hai dòng */
 .hctl{display:flex;gap:10px;margin-left:auto;margin-top:6px}.hctl .hbtn{text-transform:uppercase}

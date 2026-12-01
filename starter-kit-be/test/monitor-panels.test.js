@@ -240,12 +240,18 @@ test('monitor-ui: tab Trò chuyện (Master và coder): tin hai phía, mốc h�
   assert.equal(app.run('DETAIL.ta.value'), 'đang gõ dở');
   assert.match(textOf(app.el('#detail')), /Tin mới/);
 
-  app.run(`openId='coder-03';KEY_DETAIL='';showDetail()`);
+  // Bản nháp theo agent: chuyển sang coder-03 rồi quay lại master-02 vẫn còn chữ đang gõ dở
+  app.run(`DRAFTS.set('master-02',DETAIL.ta.value);openId='coder-03';KEY_DETAIL='';showDetail()`);
   const coder = textOf(app.el('#detail'));
   assert.match(coder, /Trò chuyện\nViệc\nPhiên & log/);
   assert.match(coder, /· Bắt đầu F-101 T-03/);
   assert.match(coder, /coder-03\n.*· F-101 T-03\nlỗi mã 1\nLỗi test/);
   assert.equal(app.run('DETAIL.newWrap.hidden'), false, 'coder có CLI: được chọn phiên mới');
+  assert.equal(app.run('DETAIL.ta.value'), '', 'nháp của Master không lẫn sang coder');
+  app.run(`openId='master-02';KEY_DETAIL='';showDetail()`);
+  assert.equal(app.run('DETAIL.ta.value'), 'đang gõ dở', 'quay lại thì nháp còn');
+  // Agent chế độ window (chạy trong cửa sổ terminal riêng): không có tab Trò chuyện
+  assert.equal(app.run(`JSON.stringify(detailTabs({id:'tester-02',role:'tester',mode:'window',cliTool:'agy',session:null,lastLog:null}).map(t=>t[0]))`), '["info","sess"]');
 });
 
 test('monitor-ui: v đổi thì tải lại trang (hoãn khi đang gõ), ghi chỗ đang xem; máy chủ không gửi v thì bỏ qua', () => {

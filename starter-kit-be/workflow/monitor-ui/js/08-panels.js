@@ -320,10 +320,13 @@ function buildSessionBox(a){
  tin (nằm ngoài phần vẽ lại) giữ nguyên chữ đang gõ và tiêu điểm. Chỉ phần nội dung cuộn: tiêu đề, tab, ô soạn luôn thấy.
  Tab nhớ theo agent (OPEN 'tab:<ID>'). Trò chuyện: Đại ca nhắn coder, tester (đánh thức kèm lời nhắn) hay Master (xếp vào
  .run/<ID>.ask, lệnh canh inbox giao vào đúng phiên chat của Master); câu trả lời cuối mỗi lượt hiện bên trái. */
-const DETAIL={id:null,shape:'',tabsKey:'',chipsKey:'',chip:null,sub:null,tabs:null,pane:null,box:null,ta:null,send:null,note:null,res:null,chips:null,newWrap:null,newChk:null};
+const DETAIL={id:null,shape:'',tabsKey:'',tabBtns:[],chipsKey:'',chip:null,sub:null,tabs:null,pane:null,box:null,ta:null,send:null,note:null,res:null,resAt:0,chips:null,newWrap:null,newChk:null};
 let CHAT_STICK=false,CHAT_SENDING=false;
-// Nhắn được từ monitor: Master trong phiên chat (không có CLI, nhận qua inbox) hay agent chạy qua agent.js (có CLI)
-const canChat=a=>!!a&&(!!a.cliTool||a.role==='master');
+// Bản nháp chưa gửi theo từng agent: đóng bảng hay chuyển agent khác rồi quay lại vẫn còn
+const DRAFTS=new Map();
+// Nhắn được từ monitor: Master (phiên chat nhận qua inbox, hay Master chạy ngầm có CLI) và agent chạy ngầm qua agent.js.
+// Agent chế độ window chạy trong cửa sổ terminal riêng: câu trả lời ở đó không về khung này, nên không có tab Trò chuyện
+const canChat=a=>!!a&&(a.role==='master'||(!!a.cliTool&&a.mode==='auto'));
 function detailTabs(a){
  if(!a)return[['info','Việc']];
  if(a.role==='master')return a.cliTool?[['chat','Trò chuyện'],['info','Tính năng'],['sess','Phiên & log']]:[['chat','Trò chuyện'],['info','Tính năng']];
@@ -354,8 +357,9 @@ function buildDetailShell(d,a){
  const pane=el('div','dtPane');pane.setAttribute('role','tabpanel');pane.tabIndex=-1;
  const c=buildComposer();
  d.append(head,tabs,pane,c.box);
- Object.assign(DETAIL,{id:openId,shape:detailShape(a),tabsKey:'',chipsKey:'',chip,sub,tabs,pane,...c});
- KEY_DETAIL='';
+ Object.assign(DETAIL,{id:openId,shape:detailShape(a),tabsKey:'',chipsKey:'',resAt:0,chip,sub,tabs,pane,...c});
+ c.ta.value=DRAFTS.get(openId)||'';autoGrow(c.ta);
+ KEY_DETAIL='';CHAT_STICK=true;
 }
 function buildComposer(){
  const box=el('form','composer');box.hidden=true;
@@ -371,29 +375,37 @@ function buildComposer(){
  box.append(chips,ta,row,res);
  // Enter gửi, Shift+Enter xuống dòng; đang gõ dấu (bộ gõ đang ghép chữ) thì Enter không gửi
  ta.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&e.keyCode!==229){e.preventDefault();sendChat()}});
- ta.addEventListener('input',()=>autoGrow(ta));
+ ta.addEventListener('input',()=>{autoGrow(ta);if(DETAIL.id)DRAFTS.set(DETAIL.id,ta.value)});
  box.addEventListener('submit',e=>{e.preventDefault();sendChat()});
  return{box,ta,send,note,res,chips,newWrap,newChk};
 }
-const CHAT_TA_MAX_PX=180;
-const autoGrow=ta=>{ta.style.height='auto';ta.style.height=Math.min(ta.scrollHeight,CHAT_TA_MAX_PX)+'px'};
-function composeResult(t,ok){const r=DETAIL.res;if(!r)return;r.textContent=t;r.className='msgStatus '+(ok?'ok':'err');r.hidden=!t}
+// Ô soạn cao tối đa 180px, nhưng không quá 22% màn hình: màn thấp vẫn còn chỗ cho tin nhắn và nút Gửi
+const CHAT_TA_MAX_PX=180,CHAT_TA_MAX_VH=0.22;
+const autoGrow=ta=>{if(!ta.style)return;ta.style.height='auto';ta.style.height=Math.min(ta.scrollHeight||0,CHAT_TA_MAX_PX,Math.round((window.innerHeight||900)*CHAT_TA_MAX_VH))+'px'};
+// Dòng kết quả dưới ô soạn: ok xanh, wait vàng (đã xếp hàng nhưng chưa chắc tới), err đỏ
+function composeResult(t,kind){const r=DETAIL.res;if(!r)return;r.textContent=t;r.className='msgStatus '+(kind||'ok');r.hidden=!t}
 async function sendChat(){
  const a=S&&S.agents.find(x=>x.id===openId),text=DETAIL.ta.value.trim();
  if(!a||!text||CHAT_SENDING||DETAIL.send.disabled)return;
- CHAT_SENDING=true;DETAIL.send.disabled=true;composeResult('Đang gửi…',true);
+ CHAT_SENDING=true;DETAIL.send.disabled=true;DETAIL.ta.readOnly=true;composeResult('Đang gửi…');
  try{
   const r=await apiPost('/api/agent/chat',{id:a.id,text,newSession:!!DETAIL.newChk.checked});
-  DETAIL.ta.value='';autoGrow(DETAIL.ta);DETAIL.newChk.checked=false;CHAT_STICK=true;
-  composeResult(r.queued?(r.listening?'Đã gửi: Master đang canh, sẽ nhận ngay.':'Đã xếp hàng: Master chưa canh, tin tới khi Master bật canh (hay gõ thẳng trong VS Code).'):'Đã gửi, '+a.id+' đang làm.',true);
- }catch(err){composeResult(err.message,false)}
- finally{CHAT_SENDING=false;updateComposer(S.agents.find(x=>x.id===openId))}
+  // Chỉ xoá khi ô vẫn đúng là tin vừa gửi (không xoá chữ gõ thêm trong lúc chờ)
+  if(DETAIL.ta.value.trim()===text){DETAIL.ta.value='';autoGrow(DETAIL.ta);DRAFTS.delete(a.id)}
+  DETAIL.newChk.checked=false;CHAT_STICK=true;DETAIL.resAt=Date.now();
+  if(!r.queued)composeResult('Đã gửi, '+a.id+' đang làm…');
+  else if(r.listening)composeResult('Đã gửi: Master đang canh, sẽ nhận ngay.');
+  else composeResult('Đã xếp hàng: Master chưa canh, tin tới khi Master bật canh (hay gõ thẳng trong VS Code).','wait');
+ }catch(err){composeResult(err.message,'err')}
+ finally{CHAT_SENDING=false;DETAIL.ta.readOnly=false;updateComposer(S.agents.find(x=>x.id===openId))}
 }
-// Câu nói nhanh cho Master: lấy từ việc đang chờ Đại ca của các tính năng Master cầm ("đạt", "duyệt"…)
+// Câu nói nhanh cho Master: lấy từ việc đang chờ Đại ca của các tính năng Master cầm ("đạt", "duyệt"…). Nhiều tính năng
+// cùng chờ thì kèm mã tính năng ("F-102: đạt"), kẻo một chữ "đạt" không rõ cho tính năng nào
 function masterQuickSays(a){
  const ids=new Set(masterFeatures(a).map(f=>f.id));
- const says=S.owner.filter(o=>ids.has(o.feature)).map(o=>ownerAction(o).say).filter(Boolean);
- return[...new Set([...says,'Xử lý việc đang chờ'])];
+ const waits=S.owner.filter(o=>ids.has(o.feature)).map(o=>[o.feature,ownerAction(o).say]).filter(x=>x[1]);
+ const many=new Set(waits.map(x=>x[0])).size>1;
+ return[...new Set([...waits.map(([f,s])=>many?f+': '+s:s),'Xử lý việc đang chờ'])];
 }
 function updateComposer(a){
  const tab=detailTab(a),on=tab==='chat'&&canChat(a);
@@ -409,6 +421,8 @@ function updateComposer(a){
  else if(a.paused){note='Đang tạm dừng: nhắn vẫn đánh thức được'}
  DETAIL.note.textContent=note;DETAIL.note.className='composeNote'+(isM&&a.listening?' ok':'');
  DETAIL.send.disabled=busy||CHAT_SENDING;DETAIL.ta.disabled=demo;
+ // Kết quả lần gửi trước hết hạn khi đã có hồi âm (agent trả lời, hay lệnh canh đã chuyển tin cho Master)
+ if(DETAIL.resAt&&(a.chat||[]).some(m=>m.at>=DETAIL.resAt&&m.from!=='owner'&&(m.kind==='reply'||m.kind==='delivered'))){DETAIL.resAt=0;composeResult('')}
  const says=isM?masterQuickSays(a):[],k=JSON.stringify(says);
  if(k!==DETAIL.chipsKey){
   DETAIL.chipsKey=k;DETAIL.chips.replaceChildren();DETAIL.chips.hidden=!says.length;
@@ -416,16 +430,28 @@ function updateComposer(a){
    b.onclick=()=>{DETAIL.ta.value=s;autoGrow(DETAIL.ta);DETAIL.ta.focus()};DETAIL.chips.append(b)});
  }
 }
+// Hàng tab: nút dựng một lần theo bộ tab của agent, đổi tab chỉ đổi đánh dấu (nút giữ nguyên, tiêu điểm bàn phím không
+// mất). Mũi tên trái/phải chuyển tab như mọi role=tab. Agent có tab Trò chuyện thì bảng cao cố định ở mọi tab, đổi tab
+// hàng tab không nhảy chỗ
+function selectTab(key){OPEN.set('tab:'+openId,key);KEY_DETAIL='';if(key==='chat')CHAT_STICK=true;showDetail()}
 function renderTabs(a){
- const tabs=detailTabs(a),cur=detailTab(a),k=JSON.stringify([tabs,cur]);
- $('#detail').classList.toggle('chat',cur==='chat');
- if(DETAIL.tabsKey===k)return;
- DETAIL.tabsKey=k;DETAIL.tabs.replaceChildren();DETAIL.tabs.hidden=tabs.length<2;
- tabs.forEach(([key,label])=>{
-  const b=el('button','dtTab'+(key===cur?' on':''),label);b.type='button';b.setAttribute('role','tab');b.setAttribute('aria-selected',String(key===cur));
-  b.onclick=()=>{OPEN.set('tab:'+openId,key);KEY_DETAIL='';if(key==='chat')CHAT_STICK=true;showDetail();b.focus({preventScroll:true})};
-  DETAIL.tabs.append(b);
- });
+ const tabs=detailTabs(a),cur=detailTab(a),k=JSON.stringify(tabs);
+ $('#detail').classList.toggle('chat',tabs.some(t=>t[0]==='chat'));
+ if(DETAIL.tabsKey!==k){
+  DETAIL.tabsKey=k;DETAIL.tabs.replaceChildren();DETAIL.tabs.hidden=tabs.length<2;
+  DETAIL.tabBtns=tabs.map(([key,label],i)=>{
+   const b=el('button','dtTab',label);b.type='button';b.setAttribute('role','tab');b.dataset.k=key;
+   b.onclick=()=>selectTab(key);
+   b.addEventListener('keydown',e=>{
+    if(e.key!=='ArrowRight'&&e.key!=='ArrowLeft')return;
+    e.preventDefault();const j=(i+(e.key==='ArrowRight'?1:tabs.length-1))%tabs.length;
+    selectTab(tabs[j][0]);DETAIL.tabBtns[j].focus();
+   });
+   DETAIL.tabs.append(b);
+   return b;
+  });
+ }
+ DETAIL.tabBtns.forEach(b=>{const on=b.dataset.k===cur;b.classList.toggle('on',on);b.setAttribute('aria-selected',String(on));b.tabIndex=on?0:-1});
 }
 // Một tin trong khung trò chuyện. Mốc hệ thống (bắt đầu lượt, đã chuyển tin) là một dòng nhỏ ở giữa
 const LONG_MSG_CHARS=600,LONG_MSG_LINES=8;
@@ -441,10 +467,16 @@ function chatItem(m,a,chat,i){
  box.append(meta,body);
  const long=m.text.length>LONG_MSG_CHARS||m.text.split('\n').length>LONG_MSG_LINES;
  if(long){
-  const key='msg:'+a.id+':'+m.at+':'+i,open=OPEN.get(key)===true;
+  // Khoá theo thời điểm và người gửi (không theo vị trí: khung chỉ giữ 60 tin cuối, vị trí trượt khi có tin mới)
+  const key='msg:'+a.id+':'+m.at+':'+m.from,open=OPEN.get(key)===true;
   body.classList.toggle('clamp',!open);
-  const more=el('button','btn more',open?'Thu gọn':'Xem thêm');more.type='button';
-  more.onclick=()=>{OPEN.set(key,!open);KEY_DETAIL='';showDetail()};
+  const more=el('button','btn more',open?'Thu gọn':'Xem thêm');more.type='button';more.dataset.k=key;more.setAttribute('aria-expanded',String(open));
+  more.onclick=()=>{
+   OPEN.set(key,!open);KEY_DETAIL='';showDetail();
+   // Vẽ lại tạo nút mới: trả tiêu điểm cho nó và giữ tin đang đọc trong tầm nhìn (không nhảy xuống đáy)
+   const nb=[...DETAIL.pane.querySelectorAll('.more')].find(x=>x.dataset.k===key);
+   if(nb){nb.focus({preventScroll:true});nb.closest('.cMsg').scrollIntoView({block:'nearest'})}
+  };
   box.append(more);
  }
  return box;
@@ -500,8 +532,9 @@ function paneKey(a,tab){
 function renderPane(a){
  const tab=detailTab(a),pane=DETAIL.pane,k=paneKey(a,tab);
  if(k===KEY_DETAIL||selIn(pane)||isEditingIn(pane))return;
- // Khung trò chuyện bám đáy: đang ở đáy (hay vừa gửi, vừa mở tab) thì tin mới hiện ra; đang kéo lên đọc thì đứng yên
- const stick=tab==='chat'&&(CHAT_STICK||!KEY_DETAIL||pane.scrollHeight-pane.scrollTop-pane.clientHeight<40);
+ // Khung trò chuyện bám đáy: đang ở đáy (hay vừa mở agent, vừa chuyển sang tab, vừa gửi: CHAT_STICK) thì tin mới hiện
+ // ra; đang kéo lên đọc (kể cả bấm "Xem thêm", thao tác khác làm vẽ lại) thì đứng yên
+ const stick=tab==='chat'&&(CHAT_STICK||pane.scrollHeight-pane.scrollTop-pane.clientHeight<40);
  KEY_DETAIL=k;
  keepScroll(pane,()=>{
   pane.replaceChildren();
@@ -655,7 +688,8 @@ function saveView(full){
 let VIEW_BACK=(()=>{try{const s=sessionStorage.getItem(VIEW_KEY);sessionStorage.removeItem(VIEW_KEY);return s?JSON.parse(s):null}catch(e){return null}})();
 // Các mục đang mở và bảng chi tiết phải có trước lần vẽ đầu; chỗ cuộn và bảng chú thích thì sau (viewBackOnce)
 if(VIEW_BACK){
- if(Array.isArray(VIEW_BACK.dets))VIEW_BACK.dets.forEach(x=>{if(Array.isArray(x)&&typeof x[0]==='string')OPEN.set(x[0],x[1]===true)});
+ // Giá trị là đóng/mở (true/false), riêng tab đang xem của bảng chi tiết là chữ ("tab:<ID>" → "chat")
+ if(Array.isArray(VIEW_BACK.dets))VIEW_BACK.dets.forEach(x=>{if(Array.isArray(x)&&typeof x[0]==='string')OPEN.set(x[0],typeof x[1]==='string'?x[1]:x[1]===true)});
  if(typeof VIEW_BACK.open==='string'){openId=VIEW_BACK.open;openKey=typeof VIEW_BACK.key==='string'?VIEW_BACK.key:null}
 }
 function viewBackOnce(){
