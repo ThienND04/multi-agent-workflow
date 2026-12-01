@@ -1,0 +1,528 @@
+[
+ {
+  "items": [
+   {
+    "title": "scan() đọc frontmatter mọi file bằng MỘT lệnh awk",
+    "what": "Upstream thay scan() (3 lần fm = 3 tiến trình awk + 3 subshell cho mỗi file) bằng một awk duy nhất nhận mọi file F-*/SPEC.md, tasks, questions, bugs, cùng quy tắc với fm (bỏ chú thích ' #', bỏ ngoặc bao quanh), in '<to>|<status>|<rel>|<title>'. Bản cũ giữ lại tên scan_slow để so.",
+    "verdict": "port",
+    "why": "BE scan() (starter-kit-be/workflow/watch.sh dòng 161-168) giống hệt bản cũ: 3N tiến trình awk mỗi vòng (N file trao đổi). fm() của BE (dòng 131-140) có đúng cùng quy tắc với upstream, nên awk mới thay được nguyên vẹn. Định dạng đầu ra không đổi nên tick, write_status, owner_lines, agent.js không phải sửa.",
+    "effort": "S",
+    "upstreamWhere": "starter-kit/workflow/watch.sh, hàm scan() (upstream/main, khoảng dòng 137-163) và scan_slow()",
+    "howInBe": "Thay thân scan() trong starter-kit-be/workflow/watch.sh bằng khối 'set --; for f in ...; set -- \"$@\" \"$f\"; awk -v pre=\"$W/\" ...' của upstream, chép nguyên. Không cần giữ scan_slow trong script (chỉ dùng làm đối chiếu trong test). Không đụng fm() vì lint, has_open_question, write_status, lint_home vẫn dùng.",
+    "risk": "(1) File rỗng: awk không bao giờ chạy FNR==1 nên file bị bỏ qua hẳn, bản cũ in 'none||path|'; file việc rỗng sẽ biến mất khỏi STATUS.md, monitor không đổi vì monitor.js tự đọc. (2) awk phải có 'nextfile': gawk, mawk 1.3.4, BSD/one-true-awk trên macOS, awk của Git for Windows đều có; busybox awk bản cũ thì không. (3) Danh sách đối số rất dài (hàng nghìn file) vẫn dưới ARG_MAX.",
+    "verdict_note": ""
+   },
+   {
+    "title": "lint(): bỏ qua cả thư mục tính năng đã done",
+    "what": "Upstream thêm '[ \"$sst\" = done ] && continue' ngay sau khi đọc status của SPEC.md, trước vòng kiểm từng file.",
+    "verdict": "port",
+    "why": "Trong BE, lint() (dòng 204-265) chỉ bỏ qua tính năng done SAU khi đã kiểm ID (to + 4 khoá assignee/reviewer/tester/master = 6 lần fm mỗi file, cộng 'find -mmin' cho file đang chờ). Phần lớn thư mục F-* theo thời gian là tính năng cũ, nên đây là chỗ tốn nhất. lint_home (dòng 343) và lint_slots (chỉ xét việc chưa xong) đã bỏ qua done.",
+    "effort": "S",
+    "upstreamWhere": "starter-kit/workflow/watch.sh lint(), dòng '[ \"$sst\" = done ] && continue'",
+    "howInBe": "Trong lint() của starter-kit-be/workflow/watch.sh, sau 'sst=\"\"; [ -f \"$fd/SPEC.md\" ] && sst=$(fm ...)' thêm '[ \"$sst\" = done ] && continue'. Giữ nguyên nhánh 'case \"$sst\" in draft|done) continue' phía dưới (vẫn cần cho draft).",
+    "risk": "Đổi hành vi nhỏ: tính năng done mà có ID sai (người được giao không còn trong agents.txt) không còn bị báo. Chấp nhận được vì không còn ai phải làm gì. Test: home.test.js thêm ca có F-xxx done với 'assignee: ghost-01' thì --lint không báo."
+   },
+   {
+    "title": "Chỉ chạy lại lint (và merged_scan) khi có gì đổi: lint_sig + LINT_EVERY=300 giây",
+    "what": "Upstream tính một dấu nội dung (cat mọi F-*/*.md, F-*/*/*.md, .run/*.now, .run/*.hist, agents.txt, project.conf + 'git for-each-ref' các nhánh heads và origin, rồi cksum). Chỉ chạy lại merged_scan và lint khi dấu đổi, khi quá 300 giây (vì kiểm STALE theo đồng hồ), hoặc khi chưa có lint.txt. Ghi kết quả qua file tạm rồi mv (lint.tmp sang lint.txt) để monitor không đọc phải file viết dở. Xoá .run/ismerged.cache mỗi lần chạy lại.",
+    "verdict": "port-adapted",
+    "why": "Đây là chỗ lợi lớn nhất cho BE: lint của BE còn nặng hơn upstream vì mỗi vòng chạy thêm 'sh workflow/hooks/install.sh --check' (một tiến trình sh cộng nhiều lệnh git: rev-parse --git-path hooks, đọc hook, ở nhà chung thì lặp mọi repo), lint_slots (fm + 2 grep + sed mỗi việc đang chạy), lint_port_offsets (sed/tail/tr mỗi file unit), lint_home (git rev-parse --show-toplevel mỗi repo, fm stream/repos, fm status/repo mỗi việc). Hiện tại tất cả chạy mỗi 30 giây dù không có gì đổi.",
+    "effort": "M",
+    "upstreamWhere": "starter-kit/workflow/watch.sh: lint_sig(), biến LAST_LINT/LAST_LINT_SIG/LINT_EVERY, khối 'sig=$(lint_sig) ...' trong tick()",
+    "howInBe": "Thêm lint_sig() vào starter-kit-be/workflow/watch.sh, nhưng mở rộng tập đầu vào theo những gì lint của BE đọc: thêm \"$W\"/stack/*.sh, \"$W\"/streams/*.conf, \"$REPOS\" (repos.conf), và .claude/agents/*.md nếu sau này port kiểm YAML. Phần git: chế độ một repo thì 'git -C \"$ROOT\" for-each-ref ... refs/heads refs/remotes/origin'; HOME_MODE=1 thì lặp repo_names và chạy for-each-ref cho \"$ROOT/$n\" (ROOT ở nhà chung không phải repo git). Trạng thái cài hook không có trong dấu nội dung: chỉ kiểm theo LINT_EVERY, hoặc thêm 'git -C <repo> config core.hooksPath' và cksum của file pre-push đã cài vào dấu. Trong tick() thay dòng 'lint > \"$RUN/lint.txt\"' bằng khối điều kiện của upstream, ghi lint.tmp rồi mv. Nhánh --lint (dòng 736-740) vẫn gọi lint trực tiếp, không qua cổng.",
+    "risk": "(1) Bỏ sót đầu vào thì lint.txt cũ tới 5 phút, ví dụ Đại ca vừa cài hook mà cảnh báo 'hook chưa cài' vẫn hiện tới 5 phút. Cần liệt kê đủ file BE đọc. (2) 'cat' mọi F-*/*.md vẫn đọc cả tính năng done, nhưng đó là 1 tiến trình I/O, rẻ. (3) Test home.test.js dòng 332 dùng --once: lần đầu LAST_LINT_SIG rỗng nên lint vẫn chạy, không vỡ. Test mới: chạy vòng lặp với --interval 1, đổi một file unit, xác nhận lint.txt cập nhật ở vòng sau; không đổi gì thì mtime của lint.txt đứng yên."
+   },
+   {
+    "title": "Nhịp tim ghi cả giữa các bước của tick, kèm số giây vòng quét trước; --once và --lint không ghi nhịp tim",
+    "what": "beat() ghi '<giây> <chu kỳ> <pid> <TICK_SECS>' và chỉ ghi khi IN_LOOP=1. tick() gọi beat sau scan và sau từng bước nặng. Vòng chính đo t0 và TICK_SECS. monitor.js upstream nới ngưỡng 'dead' thành max(iv*3, tick*2)+30 giây và báo 'slow' khi tick > iv*2 (badge 'WATCH CHẬM').",
+    "verdict": "port-adapted",
+    "why": "BE beat() (dòng 699) chỉ ghi sau cả tick, 3 trường. Vòng quét chậm trên Git Bash (xem phần định lượng) dễ vượt 3*30+30 giây, nên monitor BE (readWatch trong starter-kit-be/workflow/monitor.js dòng 226-235) báo nhầm 'WATCH LỖI' và Master theo luật 'kiểm watch.sh còn sống' sẽ bảo Đại ca --restart. Hiện BE --once/--lint không gọi beat nên phần IN_LOOP chỉ là phòng hờ.",
+    "effort": "S",
+    "upstreamWhere": "starter-kit/workflow/watch.sh beat(), TICK_SECS/IN_LOOP, vòng while chính; starter-kit/workflow/monitor.js readWatch() (b[3], slow); UI: badge 'WATCH CHẬM'",
+    "howInBe": "watch.sh BE: sửa beat() như upstream, đặt IN_LOOP=1 trước 'beat' ở dòng 764, trong while thêm 't0=$(date +%s)' rồi sau tick 'TICK_SECS=$(( $(date +%s) - t0 ))', gọi beat sau scan, sau phần agent, sau lint. monitor.js BE: readWatch() đọc b[3], tính limit và trả thêm {tick, slow}; sửa chú thích dòng 225. monitor-ui/js/08-panels.js dòng 13-17: thêm 'w.slow' thành 'WATCH CHẬM' (class 'badge warn') và tooltip nêu số giây vòng quét. 03-office.js dòng 170 chỉ dùng state nên không phải đổi. Theo skill pixel-ui khi chạm 08-panels.js.",
+    "risk": "Định dạng watch.beat thêm trường thứ 4: monitor cũ bỏ qua nên tương thích ngược. agent.js/telegram.js của BE không đọc watch.beat (đã grep), nên an toàn. Test: monitor.js --demo đặt watch.beat có tick lớn thì state vẫn 'running' và slow=true."
+   },
+   {
+    "title": "Dò nhánh đã merge, kể cả MR squash: is_merged / is_merged_c",
+    "what": "is_merged <nhánh>: xét refs/heads/<nhánh> trước rồi refs/remotes/origin/<nhánh> (GitLab/GitHub hay xoá nhánh xa sau merge). So với origin/BASE rồi heads/BASE. Merge commit: 'merge-base --is-ancestor' đúng VÀ đầu nhánh không nằm trên dòng first-parent của nhánh chính (nhánh mới tạo, chưa có commit, thì là chưa merge). Squash: nhánh có commit riêng và 'git merge-tree --write-tree BASE nhánh' cho ra đúng cây BASE^{tree} (git ≥ 2.38); git cũ thì dùng 'git cherry' (chỉ nhận squash từ một commit). is_merged_c nhớ kết quả trong .run/ismerged.cache tới khi lint chạy lại. BASE thành biến toàn cục.",
+    "verdict": "port-adapted",
+    "why": "BE hiện không dò merge ở đâu cả (không có trong watch.sh, agent.js, run.sh; đã grep). Với DELIVERY=mr, BE giữ <nhánh tích hợp> ở máy sau khi giao (master-delivery.md dòng 40), khớp đúng giả định 'xét nhánh ở máy trước' của upstream. Đây là nền cho các mục delivered, Việc treo và .now bên dưới.",
+    "effort": "M",
+    "upstreamWhere": "starter-kit/workflow/watch.sh: biến BASE, is_merged(), is_merged_c()",
+    "howInBe": "Thêm vào starter-kit-be/workflow/watch.sh, nhưng nhận thêm tham số repo: 'is_merged <thư mục repo> <base> <nhánh>'. Chế độ một repo: repo=$ROOT, base=$(conf_get BASE_BRANCH) (đã có conf_get ở dòng 90), mặc định main. HOME_MODE=1: repo=$ROOT/<tên>, base = cột 2 của dòng repo trong repos.conf. Viết helper 'repo_base <tên>' bằng awk như repo_names(). Khoá cache thành '<repo> <nhánh>'. Cân nhắc xét thêm refs/heads/$WORK_BRANCH làm đích khi WORK_BRANCH khác BASE (Đại ca gộp tay vào nhánh làm việc), nhưng đó là quyết định hành vi: hỏi Đại ca.",
+    "risk": "(1) Squash về nhánh chính mà sau đó nhánh chính lại sửa tiếp đúng các dòng đó thì cây gộp ảo khác cây BASE, nên báo 'chưa merge' (âm tính giả). (2) Nhánh mà mọi thay đổi đã có sẵn trong BASE (cherry-pick) bị báo 'đã merge' (dương tính giả, chấp nhận được). (3) 'rev-list --first-parent --max-count=20000' tốn trên repo lớn, nhưng có cache và cổng lint_sig. (4) Git trên máy Đại ca < 2.38 thì chỉ nhận squash một commit. Test (node --test trong starter-kit-be/test/): dựng repo tạm có các nhánh merge --no-ff, squash nhiều commit, nhánh mới chưa commit, nhánh chưa merge, nhánh xa đã xoá còn nhánh ở máy; gọi 'sh watch.sh --lint' qua SPEC delivered/Việc treo và kiểm thông báo. Lặp lại ca đó ở nhà chung với hai repo khác BASE."
+   },
+   {
+    "title": "watch.sh tự git fetch theo lịch (--fetch 10 phút, fetch_if_due)",
+    "what": "Cứ FETCH phút (mặc định 10, 0 = tắt) thì 'git fetch --quiet --prune origin' một lần, bọc 'timeout 120' nếu có. Lỗi thì chỉ in một dòng rồi chạy tiếp. Chỉ watch.sh fetch theo lịch (nhiều phiên cùng fetch trên Windows dễ va nhau 'unable to unlink'). --fetch thêm vào PASS_ARGS.",
+    "verdict": "port-adapted",
+    "why": "Không fetch thì origin/BASE ở máy đứng yên và is_merged không bao giờ thấy MR mới vào. BE không có fetch nào. Luật BE chỉ cấm push, fetch không vi phạm. HAS_TIMEOUT đã có sẵn trong BE (dòng 105-106).",
+    "effort": "S",
+    "upstreamWhere": "starter-kit/workflow/watch.sh: tuỳ chọn --fetch, FETCH, LAST_FETCH, fetch_if_due(), gọi đầu mỗi vòng while",
+    "howInBe": "Thêm tuỳ chọn '--fetch' vào phần đọc tham số và PASS_ARGS (dòng 67-87), cập nhật chú thích đầu file. Thêm fetch_if_due(): một repo thì như upstream. HOME_MODE thì lặp 'repo_names' và fetch từng '$ROOT/<repo>' có remote origin (đọc trước danh sách như hooks/install.sh để git không nuốt stdin). Gọi ở đầu vòng while (dòng 768) rồi beat. Nên đặt thêm GIT_TERMINAL_PROMPT=0 và GIT_SSH_COMMAND='ssh -o BatchMode=yes' cho riêng lệnh fetch (upstream thiếu), để remote đòi mật khẩu không treo watch.sh. Thêm vào master.md hay master-delivery.md của BE: 'Đừng tự git fetch theo lịch, watch.sh lo'.",
+    "risk": "(1) Remote cần đăng nhập tương tác sẽ treo tới 120 giây mỗi lần nếu không chặn prompt. (2) '--prune' xoá ref xa của nhánh đã xoá: không sao vì is_merged xét nhánh ở máy trước. (3) Vòng quét có fetch chậm hơn: beat ghi ngay sau fetch nên monitor không báo nhầm. (4) Hook pre-push của BE không dính tới fetch. Test: repo tạm có remote 'origin' là bare repo cục bộ; --fetch 0 thì không fetch; remote hỏng thì chỉ một dòng lỗi và vòng lặp vẫn chạy."
+   },
+   {
+    "title": "Theo dõi MR sau giao hàng: status delivered + dòng delivery:, lint báo 'đã merge, đặt done', .run/merged.txt cho monitor",
+    "what": "SPEC.md có thêm 'delivery: <nhánh giao hàng>' và trạng thái 'delivered' (đã push, chờ MR). merged_scan() ghi .run/merged.txt ('spec <F> <nhánh> <master>', 'now <master> <nhánh>'). lint báo 'delivered mà chưa có dòng delivery:' và '<nhánh> đã merge vào <base>: <master> đặt status: done và dọn worktree, nhánh'. Monitor đổi chữ thành 'đã merge, chờ Master dọn' và không còn tính dòng 'Chờ bạn' đó là việc chờ chủ dự án.",
+    "verdict": "port-adapted",
+    "why": "BE hiện đặt SPEC 'done' ngay khi giao, kể cả với DELIVERY=mr (master-feature.md dòng 14 chỉ có draft|review|in_dev|acceptance|done; master-sequential.md dòng 16). Vì vậy không có gì nhắc Master dọn <nhánh tích hợp> khi MR đã vào. Monitor-ui của BE đã sẵn kiểu 'delivered' (01-core.js ST 'đã giao, chờ merge', DELIVERED_COLOR; 03-office.js dòng 140-185; 08-panels.js dòng 3) nên phần giao diện gần như có sẵn. Tuy vậy đây là đổi định dạng dữ liệu và hành vi (AGENTS.md mục 3), nên phải hỏi Đại ca trước.",
+    "effort": "M",
+    "upstreamWhere": "starter-kit/workflow/watch.sh merged_scan(), khối 'Tính năng đã giao' trong lint(); starter-kit/workflow/roles/master.md mục 'Theo dõi MR'; starter-kit/workflow/monitor.js state() (merged, f.merged, m.merged, nowMerged)",
+    "howInBe": "Tài liệu: master-feature.md thêm 'delivered' và 'delivery:' vào khuôn SPEC. master-delivery.md, ở nhánh DELIVERY=mr: sau khi Đại ca báo đã push thì 'status: delivered', 'to: none', 'delivery: <nhánh tích hợp>' (nhà chung: 'delivery: <repo>:<nhánh>' cho từng repo, hoặc chỉ tên nhánh rồi dò ở mọi repo trong 'repos:'). Thêm mục 'Theo dõi MR' cùng bước dọn khi đã merge; master-sequential.md bước 12 làm tương tự. watch.sh: thêm merged_scan dùng is_merged_c theo repo, chạy trong cổng lint_sig; thêm hai dòng lint trong lint(). monitor.js BE: đọc .run/merged.txt trong state() như upstream (gắn f.merged, m.merged, m.waitOwner=false). monitor-ui: chữ 'đã merge, chờ Master dọn' ở chỗ dùng ST/stOf và dòng Master trong 08-panels.js. Telegram: notify của lint đã có sẵn.",
+    "risk": "(1) Cần Đại ca duyệt định dạng (khoá SPEC mới, trạng thái mới). (2) DELIVERY=merge không dùng delivered: giữ nguyên done. (3) Ở nhà chung, một tính năng nhiều repo thì chỉ done khi mọi repo đã merge. (4) STATUS.md, owner_lines không đổi. Test: SPEC delivered với delivery là nhánh đã squash-merge thì --lint báo đúng câu; merged.txt có dòng 'spec'; monitor state() có f.merged."
+   },
+   {
+    "title": "Việc treo '- chờ <nhánh>: <việc>' trong SPEC.md, dò bằng is_merged",
+    "what": "Upstream giữ lint 'Việc treo' (đã có ở điểm tách nhánh), nhưng chuyển sang dùng is_merged_c nên nhận được cả squash và nhánh xa đã bị xoá.",
+    "verdict": "port-adapted",
+    "why": "BE watch.sh không còn lint Việc treo (bản ở điểm tách e9f72ae có, BE đã bỏ), trong khi demo của monitor.js BE (dòng 102) vẫn có '## Việc treo'. Có is_merged rồi thì thêm lại rất rẻ.",
+    "effort": "S",
+    "upstreamWhere": "starter-kit/workflow/watch.sh lint(), khối awk '/^## +Việc treo/' với is_merged_c",
+    "howInBe": "Sau khi có is_merged theo repo: thêm khối awk Việc treo vào lint() của starter-kit-be/workflow/watch.sh cho SPEC chưa done. Nhà chung thì cú pháp dòng cần repo ('- chờ <repo>:<nhánh>: …', hoặc thử mọi repo trong 'repos:' của SPEC). Thêm mô tả vào master-delivery.md hay master-feature.md của BE.",
+    "risk": "Đổi quy ước trong tài liệu: cần Đại ca chốt cú pháp cho nhà chung. Regex lấy tên nhánh phải bỏ được tiền tố '<repo>:'."
+   },
+   {
+    "title": "Lint dòng .now: không phải Master mà ghi .now, hoặc .now nói về nhánh đã merge (branches_in)",
+    "what": "Với mỗi .run/*.now: ID không phải master trong agents.txt thì báo 'chỉ Master ghi .now'. Là Master thì branches_in() lấy các chuỗi dạng a/b trong dòng chữ, giữ những cái là nhánh có thật (rev-parse verify), nhánh nào đã merge thì báo 'dòng trạng thái đã cũ'. merged_scan cũng ghi dòng 'now <master> <nhánh>' để monitor không còn tính 'Chờ bạn' cũ là chờ Đại ca. master.md upstream thêm luật 'làn trực tiếp và review MR luôn nêu tên nhánh đầy đủ trong .now'.",
+    "verdict": "port-adapted",
+    "why": "Phần 'không phải Master': BE monitor.js state() (dòng 267-270) đã lọc .now không phải Master khi hiển thị, và CLAUDE.md của BE đã cấm, nên lint chỉ thêm một lớp nhắc rẻ. Phần nhánh đã merge: hữu ích cho làn trực tiếp của BE (không có SPEC/delivery), nhưng phụ thuộc is_merged.",
+    "effort": "S",
+    "upstreamWhere": "starter-kit/workflow/watch.sh: branches_in(), biến masters trong lint(), vòng 'for nf in \"$RUN\"/*.now' trong lint() và merged_scan()",
+    "howInBe": "lint() BE: thêm 'masters=\" $(grep -v ... \"$AGENTS\" | awk '$2 == \"master\" ...')\"' và vòng .now. branches_in() nhà chung: kiểm nhánh ở mọi repo trong repos.conf (hoặc nhận dạng '<repo>/<nhánh>'). Thêm vào master.md BE (mục ghi .now, dòng 68): làn trực tiếp nêu tên nhánh đầy đủ (nhà chung kèm repo).",
+    "risk": "branches_in mỗi vòng chạy 1-2 lệnh rev-parse cho mỗi chuỗi a/b trong .now (đường dẫn như 'workflow/roles' cũng bị thử). Có cổng lint_sig nên không đáng kể. Nhánh trùng tên ở nhiều repo của nhà chung có thể nhận nhầm repo."
+   },
+   {
+    "title": "Lint .hist: giờ xong trước giờ bắt đầu",
+    "what": "Upstream báo các dòng trong .run/*.hist có trường 2 < trường 1, vì Master ghi .hist cho subagent theo trí nhớ. master.md upstream bắt lấy giờ thật bằng 'date'.",
+    "verdict": "skip",
+    "why": "Trong BE, .hist do agent.js ghi bằng đồng hồ thật (agent.js dòng 769-889, nowCompactHist). master-agents.md BE (dòng 19) chỉ bảo Master ghi .sub, không ghi .hist cho subagent. Không có nguồn ghi tay nên lỗi này không xảy ra.",
+    "effort": "S",
+    "upstreamWhere": "starter-kit/workflow/watch.sh lint(), vòng 'for hf in \"$RUN\"/*.hist'",
+    "howInBe": "Không làm. Nếu sau này BE bắt Master ghi .hist cho subagent thì chép nguyên 4 dòng awk đó.",
+    "risk": ""
+   },
+   {
+    "title": "to_clipboard: ẩn lỗi clip.exe và báo rõ khi không chép được",
+    "what": "'iconv ... | clip.exe 2>/dev/null' (clip.exe in 'ERROR: Access is denied.' khi ứng dụng khác giữ clipboard). Thông báo cho agent manual đổi thành 'không chép được vào clipboard (ứng dụng khác đang giữ hoặc máy đang khoá), lời nhắn ở workflow/.run/<id>.prompt'.",
+    "verdict": "port",
+    "why": "BE to_clipboard (dòng 382-391) và nhánh manual trong tick (dòng 573-575) giống hệt bản cũ, nên Windows gặp đúng lỗi đó. Thông báo này còn đi qua Telegram nên câu rõ ràng có ích.",
+    "effort": "S",
+    "upstreamWhere": "starter-kit/workflow/watch.sh to_clipboard() và nhánh '*)' trong tick()",
+    "howInBe": "Sửa đúng hai chỗ đó trong starter-kit-be/workflow/watch.sh.",
+    "risk": "Không đáng kể."
+   },
+   {
+    "title": "Dọn worktree an toàn (junction/symlink node_modules, server còn chạy, Windows 'Invalid argument')",
+    "what": "master.md upstream thêm mục 'Dọn worktree' theo thứ tự: tắt dev server (dòng 'server:' trong SPEC); gỡ riêng junction/symlink node_modules bằng lệnh chỉ gỡ liên kết ('cmd //c rmdir', hay 'rm' không -r); 'git worktree remove' (--force nếu chắc); còn sót thì kiểm lại rồi 'git worktree prune'; cuối cùng 'git branch -D'. Không bao giờ 'rm -rf' thư mục có junction. Không phải code trong watch.sh.",
+    "verdict": "port-adapted",
+    "why": "BE đã có phần lớn: teardown qua run.sh trước khi 'git worktree remove' (master-delivery.md dòng 9 và 40, master-integration.md dòng 28, master-sequential.md 10c và 12), có kiểm 'worktree list' và 'branch --list' sau dọn, và tài liệu BE không có 'rm -rf'. Còn thiếu: luật cấm 'rm -rf' khi có junction, cách xử lý Windows 'Invalid argument' và 'Device or resource busy', bước 'git worktree prune'. run.sh BE cài node_modules thật trong từng worktree (không thấy ln -s/mklink), nên rủi ro junction thấp hơn kit gốc, nhưng Đại ca hay agent vẫn có thể tự tạo liên kết.",
+    "effort": "S",
+    "upstreamWhere": "starter-kit/workflow/roles/master.md mục 'Dọn worktree' (và đoạn 'Báo cáo' bỏ hướng dẫn rm -rf)",
+    "howInBe": "Thêm một đoạn 'Dọn worktree' ngắn vào starter-kit-be/workflow/roles/master-delivery.md (mục 'Dọn dấu vết'): (1) dừng server nền và 'sh workflow/run.sh teardown <worktree> <unit>' (đã có); (2) có junction/symlink thì gỡ riêng liên kết; (3) 'git worktree remove'; (4) Windows báo lỗi thì kiểm lại 1-2 rồi 'git worktree prune'. Cho master-integration.md, master-sequential.md và master-home.md (worktree ở <nhà>/.worktrees) trỏ về đoạn này thay vì lặp lại. Dòng 'server:' trong SPEC thì bỏ, vì BE quản lý cổng bằng slot của run.sh.",
+    "risk": "Chỉ là tài liệu. Cần sửa đồng bộ các file master-*.md, và roles/ là vùng của Đại ca nên phải được Đại ca duyệt."
+   },
+   {
+    "title": "scan_slow: giữ bản cũ của scan trong script để so",
+    "what": "Upstream để lại hàm scan_slow() không ai gọi.",
+    "verdict": "skip",
+    "why": "Code chết trong script. BE đã có bộ test node --test (starter-kit-be/test/home.test.js), nên phép so nên nằm trong test.",
+    "effort": "S",
+    "upstreamWhere": "starter-kit/workflow/watch.sh scan_slow()",
+    "howInBe": "Không chép vào script. Viết test: dựng workflow mẫu (có chú thích ' #', giá trị trong ngoặc, CRLF, file không có frontmatter), chạy 'sh watch.sh --once --no-monitor --no-telegram' rồi so STATUS.md với kết quả mong đợi.",
+    "risk": ""
+   }
+  ],
+  "notes": "Phạm vi: watch.sh upstream (ae859fd, 008c713; 96a330b/b51a67d không đổi watch.sh ngoài phần plugin) so với starter-kit-be/workflow/watch.sh (790 dòng). Logic dò merge và fetch không có trong agent.js hay run.sh của BE (đã grep: agent.js chỉ gọi git rev-parse --show-toplevel, run.sh chỉ dùng worktree list).\n\nĐịnh lượng điểm nóng BE mỗi vòng (30 giây), đọc từ code. Ví dụ 20 tính năng, mỗi tính năng 1 SPEC + 4 task + 2 question + 1 bug = 160 file:\n- scan(): 3 fm mỗi file = 480 tiến trình awk (mỗi lần kèm một subshell $(…)).\n- lint(): to, status + 4 khoá assignee/reviewer/tester/master = 6 fm mỗi file, cộng 1-2 fm theo status (reviewer/tester/assignee, kind, blocked_by và has_open_question) và 1 'find -mmin' cho file đang chờ. Khoảng 7-9 tiến trình mỗi file, tức 1100-1400. Tính năng done vẫn tốn 6-7 tiến trình mỗi file vì done chỉ được bỏ qua sau phần kiểm ID.\n- Mỗi vòng còn chạy: 'sh hooks/install.sh --check' (sh + vài lệnh git, ở nhà chung lặp mọi repo), lint_slots (fm + 2 grep + sed mỗi việc đang chạy), lint_port_offsets (sed|tail|sed|tr mỗi file unit), lint_home (git rev-parse mỗi repo; 3 fm + list_values mỗi SPEC chưa done; 2 fm mỗi task).\n- write_status: 2 fm mỗi tính năng, khoảng 6 tiến trình mỗi agent.\nTổng khoảng 1800-2200 lần fork/exec mỗi vòng. Linux mất khoảng 1-2 ms mỗi lần, tức 2-4 giây. Git Bash trên Windows mất khoảng 15-40 ms mỗi lần, tức 30-90 giây, dài hơn cả chu kỳ 30 giây, nên monitor BE (ngưỡng cố định 3*iv+30 = 120 giây) dễ báo nhầm 'WATCH LỖI'.\nSau khi port 3 mục đầu (scan một awk, bỏ qua done, cổng lint_sig), vòng quét không có thay đổi còn khoảng: 1 awk cho scan, 1 cat|cksum, 1 for-each-ref mỗi repo, write_status và phần agent. Tức vài chục tiến trình thay vì khoảng 2000.\n\nThứ tự đề xuất: (1) scan một awk, bỏ qua done, clipboard, nhịp tim kèm TICK_SECS (chỉ đổi bên trong, không phải hỏi). (2) Cổng lint_sig, mở rộng cho stack/, streams/, repos.conf và hook. (3) is_merged theo repo, fetch_if_due, Việc treo, lint .now. (4) delivered + delivery: + merged.txt + monitor, mục này đổi định dạng SPEC và hành vi nên phải hỏi Đại ca trước theo AGENTS.md mục 3. (5) Tài liệu dọn worktree.\n\nCác điểm khác cần lưu ý khi port:\n- Ở nhà chung, ROOT không phải repo git. Mọi chỗ upstream dùng 'git -C \\\"$ROOT\\\"' (is_merged, branches_in, lint_sig, fetch) phải đổi sang '$ROOT/<repo>', BASE lấy từ cột 2 của repos.conf.\n- Hai chỗ có sẵn ở upstream từ trước điểm tách nhưng BE không có (không phải thay đổi mới, chỉ ghi lại): KEEP_MON (đóng terminal thì không tắt monitor) cùng monitor_up kiểm qua cổng, và lint kiểm YAML hỏng trong .claude/agents/*.md.\n- Test nên thêm vào starter-kit-be/test/home.test.js. Ở đó đã có mẫu chạy 'sh watch.sh --lint' và '--once --no-monitor --no-telegram' trên nhà chung tạm.\n\nFile liên quan: /home/thiennd/Documents/multi-agent-workflow/starter-kit-be/workflow/watch.sh, /home/thiennd/Documents/multi-agent-workflow/starter-kit-be/workflow/monitor.js (readWatch dòng 226, state dòng 265), /home/thiennd/Documents/multi-agent-workflow/starter-kit-be/workflow/monitor-ui/js/08-panels.js (dòng 13-17, 107-109), /home/thiennd/Documents/multi-agent-workflow/starter-kit-be/workflow/roles/master-delivery.md, /home/thiennd/Documents/multi-agent-workflow/starter-kit-be/workflow/roles/master-feature.md, /home/thiennd/Documents/multi-agent-workflow/starter-kit-be/test/home.test.js. Upstream: git -C /home/thiennd/Documents/multi-agent-workflow diff e9f72ae upstream/main -- starter-kit/workflow/watch.sh starter-kit/workflow/roles/master.md."
+ },
+ {
+  "items": [
+   {
+    "title": "Agent command guard hook (the 'everywhere' part of guard-root.cjs)",
+    "what": "A PreToolUse hook in upstream starter-kit/workflow/hooks/guard-root.cjs. checkEverywhere() blocks `--no-verify`, `git commit -n`/`-nm`, and force pushes (`--force`, `-f`, `--force-with-lease`, `--force-if-includes`, `+<branch>`) anywhere. gitSegments() splits commands on && || ; | and newlines, follows `cd`, `git -C` and `-c`, and handles Bash and PowerShell. parseInput() reads the input formats of Claude (Bash/PowerShell), Gemini (run_shell_command, dir_path) and Antigravity (toolCall.run_command, Cwd/workspacePaths). Each tool gets its own deny output. The hook lets the command through on any error, outside a git repo, or when workflow/project.conf is missing.",
+    "upstreamWhere": "starter-kit/workflow/hooks/guard-root.cjs: parseInput, gitSegments, checkEverywhere, decide, denyOutput, main. Behavior is specified in plugin/test/guard.test.mjs, tests 'mọi nơi…' and 'chạy như hook…'.",
+    "verdict": "port-adapted",
+    "why": "BE blocks pushes in three layers: deny rules in .claude/settings.json, disallowedTools in .claude/agents/*.md, and the git pre-push hook (version 3, OWNER_PUSH=1). It has no PreToolUse hook, so there are real gaps. (1) The pre-push hook lets `OWNER_PUSH=1 git push …` through when an agent types it. agent.js only removes an inherited OWNER_PUSH (around line 810), and the deny pattern `Bash(git push:*)` does not reliably match an env-prefixed or compound command. (2) Nothing stops an agent changing the hook itself: `git config core.hooksPath …`, `git -c core.hooksPath=/dev/null push`, or `rm .git/hooks/pre-push`. AGENTS.md §6 forbids these, but nothing enforces it. (3) Hooks still run under `--dangerously-skip-permissions`, which agent.js accepts for claude auto agents. Upstream's force-push check is weaker than BE's rule, because BE blocks all agent pushes.",
+    "howInBe": "Add starter-kit-be/workflow/hooks/guard.cjs. Copy parseInput, gitSegments, denyOutput and main unchanged, and rewrite checkEverywhere for BE rules: (a) block every `git push` and `git send-pack`, at any `-C`; (b) block any command that sets OWNER_PUSH: a regex on the raw command for `\\bOWNER_PUSH\\s*=`, `export OWNER_PUSH`, `env OWNER_PUSH`, or `$env:OWNER_PUSH` (this check must run before the `\\bgit\\b` early return in decide()); (c) block `core.hooksPath` in `git config` or `-c`; (d) block rm, mv, cp or redirects that touch `.git/hooks/pre-push`, `.husky/pre-push` or `workflow/hooks/pre-push`; (e) keep the upstream `--no-verify` and `commit -n` checks. The deny messages should repeat BE wording, e.g. 'đưa Đại ca lệnh OWNER_PUSH=1 git push -u <remote> <nhánh>'. Do not include the WORKFLOW_ROOT_OK bypass. findProject() must also accept home mode (described in the next item); otherwise decide() returns null at <nhà> because <nhà> is not a git repo. Update the 'Ba lớp chặn' bullet in starter-kit-be/AGENTS.md §6 to four layers and mention the hook in CLAUDE.md. Register the hook as described in the settings.json item. install-kit.sh already copies the file through copy_core_dir \"workflow/hooks\" (fresh install line ~234, and --update).",
+    "risk": "False positives can block legitimate work. Examples: the word OWNER_PUSH inside a commit message or heredoc, and the upstream tokenizer splitting on `|` inside quoted strings. Keep the OWNER_PUSH regex to assignment or export forms only. The hook would also block the owner's own pushes if they run them through Claude, which is intended in BE. Antigravity (agy) auto agents do not load .claude/settings.json hooks; upstream registers them only through the plugin's hooks.json. For agy, the pre-push hook and the rules remain the only layers unless agy supports project-level hooks, which needs checking. The hook adds a node start (about 50–100 ms) per Bash call, and only commands containing 'git'/'OWNER_PUSH' do real work.",
+    "effort": "M"
+   },
+   {
+    "title": "Root-directory fence (checkRoot) in guard-root.cjs",
+    "what": "Agents may not run switch, checkout, restore, reset, rebase, merge, pull, stash, cherry-pick, revert, am or clean in the project root (the first line of `git worktree list`). Allowed exceptions: `switch|checkout <BASE_BRANCH>`, `--abort`/`--quit`, `stash list|show`, other worktrees (checked through rev-parse --show-toplevel), and a WORKFLOW_ROOT_OK=1 prefix.",
+    "upstreamWhere": "starter-kit/workflow/hooks/guard-root.cjs: ROOT_BAD, findProject, checkRoot. CLAUDE.md and master.md add the 'Thư mục gốc là của chủ dự án' bullets. Introduced in commit ae859fd.",
+    "verdict": "port-adapted",
+    "why": "BE single-repo mode deliberately changes git state in the root. master-direct.md runs the direct lane at the root (`git switch -c <MR_PREFIX>…`, run.sh slot 0). master-delivery.md has Master run `git switch <nhánh làm việc>`, `git rebase <nhánh làm việc> <nhánh tích hợp>` and `git merge --ff-only` at the root. master-sequential.md and master-integration.md run `git -C <root> switch <nhánh làm việc>`, and the owner tests at the root after `git switch <nhánh tích hợp>`. Upstream's fence as-is would block all of these. Upstream's bypass (a `WORKFLOW_ROOT_OK=1` env prefix) also breaks OWNER-RULES ('đéo dùng tiền tố biến môi trường') and stops `Bash(git merge:*)` allow rules from matching, which causes prompts. Home mode is different: AGENTS.md §9 and master-home.md already forbid switch, commit or edit in `<nhà>/<repo>`, and run.sh (lines 90-92) refuses to run on a repo root. The fence fits home mode exactly and enforces a rule that today exists only on paper.",
+    "howInBe": "In guard.cjs, rewrite findProject(cwd, dir) per git segment. If `$CLAUDE_PROJECT_DIR/workflow/repos.conf` exists (home mode), the protected roots are `<nhà>/<name>` for each non-comment repos.conf line, with base from column 2 and work branch from workflow/streams/*.conf. Otherwise use single-repo mode (first worktree plus BASE_BRANCH and WORK_BRANCH from project.conf). Home mode: block ROOT_BAD plus `commit`, `add`, `restore` and `clean` on repo roots. Allow `merge --ff-only <one branch>` and `fetch . a:b`, because master-home.md line 37 delivers DELIVERY=merge that way. Also allow `switch <base|work branch>` and `--abort`. Single-repo mode: keep the fence off by default, or put it behind an opt-in project.conf key (e.g. ROOT_FENCE=yes) that also needs exceptions for `switch -c`, `switch <WORK_BRANCH>`, `merge --ff-only`, and `rebase <work> <integration>`. Turning it on would require moving the direct lane to `<root>/.worktrees/direct-<name>`, which is a design decision for Đại ca. BE worktrees live inside the root (`<root>/.worktrees/…`), which upstream's tests do not cover. The dirIsOtherWorktree check handles them, but add a test for it. Tests go in starter-kit-be/test/guard.test.js (node:test, ported from plugin/test/guard.test.mjs). Use makeProject with a `.worktrees/a` worktree, add a home fixture (a non-git `<nhà>` with workflow/repos.conf and two repos), and cover OWNER_PUSH, core.hooksPath and plain push cases.",
+    "risk": "Parsing repos.conf and streams duplicates logic in run.sh, install.sh and watch.sh, so a column-format change must be updated in four places. A fence that is too broad in single-repo mode breaks the sequential and delivery flows. If ported, do not use the WORKFLOW_ROOT_OK regex on the raw command: upstream bypasses on that string anywhere, even inside a commit message.",
+    "effort": "M"
+   },
+   {
+    "title": "Register the hook in .claude/settings.json and merge it on install/update",
+    "what": "Upstream adds `hooks.PreToolUse` with matcher `Bash|PowerShell` and command `node \"$CLAUDE_PROJECT_DIR/workflow/hooks/guard-root.cjs\"`, timeout 10 and a statusMessage. SETUP.md tells users to put the hooks block into settings.local.json when the team owns settings.json.",
+    "upstreamWhere": "starter-kit/.claude/settings.json (hooks section); SETUP.md 'Dự án đã có' step 3",
+    "verdict": "port-adapted",
+    "why": "BE needs the registration for the guard to run. install-kit.sh merge_claude_settings() currently merges only permissions.allow and permissions.deny, so on --update an existing project would never receive the hooks block.",
+    "howInBe": "Add the same hooks block to starter-kit-be/.claude/settings.json, pointing at workflow/hooks/guard.cjs. Extend the node snippet in merge_claude_settings() (install-kit.sh around line 183) to append the kit's PreToolUse entries to dst.hooks.PreToolUse when no entry has the same `command` string. Count those additions in `added` and keep the team's other hooks. Fresh installs that skip an existing settings.json (install-kit.sh around line 343) should print that the hooks block also needs merging. Document this in the install-kit.sh header and in the BE README/SETUP, including the settings.local.json variant.",
+    "risk": "In home mode, $CLAUDE_PROJECT_DIR is `<nhà>`, which is correct. Claude subagents and claude auto agents (agent.js, cwd ROOT) inherit project hooks. Telegram CHAT_CMD sessions do too.",
+    "effort": "S"
+   },
+   {
+    "title": "Coder/Tester rule: do not write workflow/.run/*.now",
+    "what": "Upstream coder.md and tester.md now say that `.now` is Master's status line; agents record waiting state in the task file and `to:`.",
+    "upstreamWhere": "starter-kit/workflow/roles/coder.md last paragraph, tester.md last paragraph (commit ae859fd)",
+    "verdict": "port",
+    "why": "BE CLAUDE.md already says 'Chỉ Master ghi file .now' for subagents, but agy and opencode auto agents may not load CLAUDE.md. The role files are the ones every tool reads, and BE adds a Reviewer role that needs the rule too.",
+    "howInBe": "Add one sentence to the closing paragraphs of starter-kit-be/workflow/roles/coder.md, tester.md and reviewer.md: '**Không ghi `workflow/.run/*.now`** (dòng trạng thái của Master); chờ ai thì ghi trong file việc và `to:`.' Leave out upstream's 'dùng lại dev server Master đã nêu' (see the separate skip item).",
+    "risk": "None. Text only.",
+    "effort": "S"
+   },
+   {
+    "title": "Reuse Master's running dev server / SPEC `server:` field / shared browser at a fixed port",
+    "what": "Upstream's SPEC gains `server:`. Coder and Tester must not start a new dev server, and Master's subagent prompts name the running server.",
+    "upstreamWhere": "starter-kit/workflow/roles/master.md (SPEC header, 'Trình duyệt dùng chung', subagent call bullet), coder.md, tester.md",
+    "verdict": "skip",
+    "why": "BE gives each worktree its own SLOT_PORT and resources through run.sh slot/serve/teardown, and `serve` exits with code 2 when the port is busy. Agents are meant to run their own isolated server, so sharing one server conflicts with the slot design. The fixed-port browser login is a frontend concern.",
+    "howInBe": "Nothing to change. If a web-frontend unit ever needs a shared logged-in browser, handle it in workflow/stack/<unit>.md, not in the generic roles.",
+    "effort": "S"
+   },
+   {
+    "title": "Direct lane in its own worktree (CLAUDE.md)",
+    "what": "Upstream CLAUDE.md: the direct lane works in `../<dự án>-wt/direct-<tên>`, never switch/checkout/rebase/reset/stash/merge in root.",
+    "upstreamWhere": "starter-kit/CLAUDE.md line 3",
+    "verdict": "skip",
+    "why": "BE single-repo direct lane intentionally works at the root on slot 0 (master-direct.md), and the owner accepts at the root. BE home mode already uses a worktree (master-home.md §5, AGENTS.md §9). Changing this would rework the report and 'Thử tay' template in master-delivery.md and the slot-0 convention.",
+    "howInBe": "No change by default. If Đại ca turns on the single-repo root fence (ROOT_FENCE=yes in the root-fence item), rewrite master-direct.md to use `git -C <root> worktree add <root>/.worktrees/direct-<tên> -b <MR_PREFIX><tên> <nhánh làm việc>` and run run.sh on that worktree, then update CLAUDE.md.",
+    "risk": "Ask Đại ca first, because this changes lane behavior.",
+    "effort": "M"
+   },
+   {
+    "title": "Safe worktree cleanup order (no rm -rf, teardown first, prune)",
+    "what": "Upstream adds a 'Dọn worktree' procedure. It stops the dev server and clears `server:`, unlinks a node_modules junction/symlink with rmdir or a plain rm, runs `git worktree remove` (with --force only when sure), handles Windows 'Invalid argument' with `git worktree prune`, and then runs `git branch -D`. It also bans `rm -rf`, which can delete through a junction.",
+    "upstreamWhere": "starter-kit/workflow/roles/master.md 'Báo cáo' and new 'Dọn worktree' section (commit ae859fd)",
+    "verdict": "port-adapted",
+    "why": "BE mostly has this already: master-delivery.md 'Dọn dấu vết' and master-sequential.md 10c do teardown, then `git worktree remove`, then `branch -D` of -tNN branches, then a branch/worktree list check. BE run.sh setup installs real node_modules per worktree, so the junction step does not apply. Still missing: an explicit ban on `rm -rf <worktree>`, '--force only when sure', and the Windows busy/'Invalid argument' recovery with `git worktree prune`. BE supports Git Bash on Windows.",
+    "howInBe": "In starter-kit-be/workflow/roles/master-delivery.md 'Dọn dấu vết', add one bullet: stop serve, then `run.sh teardown`, then `git worktree remove` (`--force` only for files known to be disposable). Never `rm -rf` a worktree. If Windows reports busy or Invalid argument, check for serve or other processes started from it, then `git -C <root> worktree prune`. Link to it from master-sequential.md 10c and master-home.md.",
+    "risk": "Text only. Do not add the junction step, because BE does not create links.",
+    "effort": "S"
+   },
+   {
+    "title": "Record owner-requested MR reviews in workflow/reviews/MR-<số>.md",
+    "what": "When the owner asks Master to review an MR, Master writes a table (severity, file:line, summary, status) plus reviewed commit SHAs per round. A re-review covers only `git diff <recorded commit>..<branch>`, and `.now` reads 'Review MR !<số>, nhánh <nhánh>'.",
+    "upstreamWhere": "starter-kit/workflow/roles/master.md new 'Review MR' bullet; SETUP.md table row",
+    "verdict": "port-adapted",
+    "why": "BE has the mr7-review skill and a Reviewer role for internal tasks, but neither keeps a record when Đại ca asks for a review of a teammate's MR. Re-reviews then start from chat memory. The idea fits BE's 'mọi trạng thái nằm trong file' principle.",
+    "howInBe": "Add a 'Review MR' bullet to starter-kit-be/workflow/roles/master.md §3, or a small section in master-delivery.md. Run mr7-review (DECISIONS.md §6) and write results to `workflow/reviews/MR-<số>.md` in the upstream table format, using mr7-review severity names (CRITICAL/…) instead of 'phải sửa/nên sửa/gợi ý'. Add `reviews/` to the folder tree in master.md §1. With WORKFLOW_IN_GIT=no nothing changes. With yes, decide whether reviews/ is committed or added to workflow/.gitignore, which is a question for Đại ca.",
+    "risk": "Home mode: the MR number alone is ambiguous across repos, so use `MR-<repo>-<số>.md`.",
+    "effort": "S"
+   },
+   {
+    "title": "Subagent run history (.hist) with real timestamps from `date`",
+    "what": "Before and after a subagent call, Master takes the real time with `date +%Y-%m-%dT%H:%M` instead of writing it from memory. It writes `.sub`, then appends `<start> <end> <F> <T> <result>` to `.run/<ID>.hist`, and `watch.sh --lint` flags lines where the end is before the start.",
+    "upstreamWhere": "starter-kit/workflow/roles/master.md 'Ngay trước khi gọi' bullet; watch.sh lint (commit ae859fd)",
+    "verdict": "port-adapted",
+    "why": "BE master-agents.md line 19 tells Master to write only `.sub`. Yet BE monitor.js (lines 293-294) still reads `.run/<id>.hist` as 'Lịch sử các lần Master gọi subagent', so subagent runs never appear in history. agent.js writes .hist only for auto agents. The upstream text fills this gap, and the `date` rule prevents made-up timestamps.",
+    "howInBe": "In starter-kit-be/workflow/roles/master-agents.md (subagent section), restore the .hist append and use the upstream `date +%Y-%m-%dT%H:%M` wording. Keep the format identical to what monitor.js parses. Add `Bash(date +%Y-%m-%dT%H:%M)` to allow in starter-kit-be/.claude/settings.json so it does not prompt (it is a single command, which complies with OWNER-RULES). Port the 'giờ ngược' lint if the watch.sh port includes it.",
+    "risk": "Check that the .hist line format agent.js writes (nowCompactHist) matches the format Master would write, because monitor.js parses both.",
+    "effort": "S"
+   },
+   {
+    "title": "Merged-MR tracking: `delivery:` field, `delivered` status, squash detection via merge-tree, branch name in .now",
+    "what": "After pushing, Master records `delivery: <branch>` in SPEC. watch.sh runs fetch every 10 minutes and treats a branch as merged when `merge-base --is-ancestor` succeeds on the local branch or `git merge-tree --write-tree origin/<base> <branch>` produces origin/<base>^{tree}. The monitor then shows 'đã merge, chờ Master dọn'. Direct-lane and MR-review `.now` lines must name the full branch. Pending items ('Việc treo') are linted.",
+    "upstreamWhere": "starter-kit/workflow/roles/master.md SPEC header + 'Theo dõi MR' rewrite + `.now` bullet; watch.sh (--fetch, merged.txt) — commit ae859fd",
+    "verdict": "port-adapted",
+    "why": "In BE, DELIVERY=mr sets SPEC `done` right after the push and keeps `<nhánh tích hợp>` locally (master-delivery.md 'Dọn dấu vết'). Nothing ever tells Master when that MR merged, so those branches pile up. BE has no `delivered` status, no fetch, and no merge-tree check (none found by grep in BE watch.sh). The detection method is sound and catches squash merges where `git cherry` and `branch --merged` miss them. The role-doc part only makes sense together with the watch.sh/monitor port, which is a separate area.",
+    "howInBe": "If the watch.sh merged-detection is ported: add `delivery:` to the SPEC header in starter-kit-be/workflow/roles/master-feature.md and decide whether BE adopts `delivered` (which affects monitor-ui status mapping and the lane table in master-lane.md step 12). Add a 'Theo dõi MR' paragraph to master-delivery.md using the is-ancestor/merge-tree rules, with the cleanup step deleting the kept MR branch. Require the full branch name in `.now` in master.md §3 (BE's example already reads 'Làn trực tiếp SG-30027, nhánh fix/…'). Home mode needs a per-repo fetch (`git -C <nhà>/<repo>`). If watch.sh is not ported: optionally document only the manual check for the kept MR branch in 'Dọn dấu vết'.",
+    "risk": "Background fetch every 10 minutes while several sessions run can hit lock errors on Windows (upstream itself warns about this). `git merge-tree --write-tree` needs git 2.38 or later. Changing the status set touches the monitor and lint.",
+    "effort": "M"
+   },
+   {
+    "title": "Batch acceptance feedback in one round ('Sửa giao diện gom một lần')",
+    "what": "For UI features, after the first code pass the owner reviews the whole screen once, and Master collects all the nits into one list for one Coder round instead of many 2–3 minute rounds.",
+    "upstreamWhere": "starter-kit/workflow/roles/master.md task-splitting bullets",
+    "verdict": "port-adapted",
+    "why": "The principle (one fix round per batch of owner remarks, because each round costs a call plus re-reading) applies to BE's 'Chưa đạt' loop too (master-sequential.md step 12, master-lane.md 12). The UI wording does not fit a backend kit.",
+    "howInBe": "Add one sentence to master-lane.md step 12 or master-sequential.md 'Chưa đạt': gather every remark Đại ca has after trying (API responses, messages, validation), write them as one list in the task file, and reopen once.",
+    "risk": "None. Text only, and optional.",
+    "effort": "S"
+   },
+   {
+    "title": "Root-only rule text plus WORKFLOW_ROOT_OK for DELIVERY=merge",
+    "what": "Upstream master.md has Master prefix the local ff-merge with `WORKFLOW_ROOT_OK=1 git -C <root> merge --ff-only …` and explains that the hook blocks root commands while `git switch <nhánh chính>` stays allowed.",
+    "upstreamWhere": "starter-kit/workflow/roles/master.md 'Thư mục gốc là của chủ dự án' and 'DELIVERY=merge' bullets",
+    "verdict": "already-in-be",
+    "why": "Home mode already has the equivalent rule (AGENTS.md §9 and master-home.md §4 merge without touching the owner's checkout). Single-repo BE deliberately does delivery at the root. The env-prefix bypass conflicts with OWNER-RULES' Bash rules and with BE's allow patterns.",
+    "howInBe": "Do not copy the text. If the home-mode fence is ported, add one line to master-home.md: 'hook workflow/hooks/guard.cjs chặn switch/commit/… ở <nhà>/<repo>; gặp chặn thì làm trong worktree, đừng tìm cách khác'. No bypass variable.",
+    "effort": "S"
+   },
+   {
+    "title": "workflow/.gitignore `.upgrade-backup/`",
+    "what": "Ignores the backup directory that plugin kit.mjs upgrade writes before it overwrites kit files.",
+    "upstreamWhere": "starter-kit/workflow/.gitignore",
+    "verdict": "skip",
+    "why": "BE does not use plugin/scripts/kit.mjs. It updates through install-kit.sh --update, which writes no backup directory (grep finds no 'backup' in install-kit.sh).",
+    "howInBe": "Add it only if install-kit.sh --update ever gains a backup step.",
+    "effort": "S"
+   }
+  ],
+  "notes": "Đại ca, nothing was edited; everything below comes from reading the two kits.\n\nMain conclusion: upstream's guard-root.cjs cannot be ported unchanged.\n- **Single-repo mode clashes with the fence.** BE's single-repo flow changes git state in the root on purpose:\n  - master-direct.md: `git switch -c` at the root;\n  - master-delivery.md: `git switch <nhánh làm việc>`, `git rebase <nhánh làm việc> <nhánh tích hợp>`, `merge --ff-only` at the root;\n  - master-sequential.md and master-integration.md: `git -C <root> switch <nhánh làm việc>`;\n  - the owner tests at the root after `git switch <nhánh tích hợp>`.\n- **Home mode gets no protection at all.** Claude is opened at `<nhà>`, which is not a git repo, so findProject() returns null and decide() lets everything through. Even the `--no-verify` and force-push checks never run there.\n\nSo the BE port should be a rewritten `starter-kit-be/workflow/hooks/guard.cjs` with three parts:\n1. **Checks everywhere, fitted to BE rules:**\n   - block every `git push` and `send-pack`;\n   - block any agent command that sets `OWNER_PUSH`;\n   - block `core.hooksPath` changes and edits or deletes of the pre-push hook file;\n   - keep the `--no-verify` and `commit -n` checks.\n\n   This closes a real hole: the pre-push hook lets `OWNER_PUSH=1 git push` through when an agent types it, and the deny patterns do not reliably catch env-prefixed or compound commands.\n2. **A root fence for the repos in `repos.conf` (home mode only).** It enforces what AGENTS.md §9 and master-home.md already say. It must still allow `merge --ff-only` and `fetch . a:b`, which master-home.md uses for DELIVERY=merge.\n3. **Single-repo fence off by default**, or behind an opt-in key such as ROOT_FENCE=yes. Turning it on would also mean moving the direct lane to a worktree, which is your call.\n\nDo not port WORKFLOW_ROOT_OK. An env prefix breaks OWNER-RULES' Bash rules and stops the allow patterns from matching. Upstream also lets that string bypass the fence wherever it appears, even inside a commit message.\n\nThe hook also needs:\n- registration in `starter-kit-be/.claude/settings.json`;\n- an extension to `install-kit.sh` merge_claude_settings(), which today merges only allow and deny, not hooks;\n- tests in `starter-kit-be/test/guard.test.js`, ported from `plugin/test/guard.test.mjs`, with extra cases for `<root>/.worktrees/x`, a home-mode fixture, OWNER_PUSH and core.hooksPath.\n\nAntigravity (agy) auto agents do not load `.claude/settings.json` hooks. Upstream reaches them only through its plugin's hooks.json. Whether agy can load hooks per project is unverified, so for agy the pre-push hook and the written rules stay the only protection.\n\nTwo gaps already present in BE:\n- **Subagent history never shows.** `starter-kit-be/workflow/monitor.js` (lines 293-294) reads `.run/<id>.hist` for subagent runs, but master-agents.md tells Master to write only `.sub`.\n- **MR branches pile up.** With DELIVERY=mr, BE keeps `<nhánh tích hợp>` after setting `done`, and nothing ever detects that the MR merged. Upstream's merge-tree method from commit ae859fd fixes this, but its watch.sh part belongs to the watch.sh port (not in this report's area).\n\nA side observation for the single-repo flow: master-delivery.md's `git rebase <nhánh làm việc> <nhánh tích hợp>` at the root checks the integration branch out in the root. It works today, but doing it in a temporary worktree would be safer."
+ },
+ {
+  "items": [
+   {
+    "title": "Tab tự tải lại khi giao diện monitor đổi (e6b79f7 + phần sessionStorage của 008c713)",
+    "what": "Server gửi mã phiên bản giao diện `v` trong mỗi /api/state; tab thấy `v` khác lần đầu thì lưu chỗ cuộn vào sessionStorage rồi location.reload(); lần vẽ đầu sau khi tải lại thì cuộn về chỗ cũ (history.scrollRestoration='manual').",
+    "verdict": "port-adapted",
+    "why": "BE chưa có (grep không thấy PAGE_V, scrollRestoration, sessionStorage). Giá trị cao nhất so với công sức: Đại ca đang sửa monitor-ui liên tục, BE lại đọc file mỗi lần phục vụ nên chỉ cần tab tự tải lại là thấy bản mới ngay, không phải F5 ở từng tab.",
+    "effort": "S",
+    "upstreamWhere": "starter-kit/workflow/monitor.js: `const PAGE_V = sha1(PAGE)` cuối file; state() trả `v: PAGE_V`; client poll(): `if(st.v){if(!PAGE_V0)PAGE_V0=st.v;else if(st.v!==PAGE_V0){saveScroll();location.reload();return}}`; saveScroll/SCROLL_BACK/scrollBackOnce.",
+    "howInBe": "Server starter-kit-be/workflow/monitor.js: BE không có một PAGE cố định (uiFile/uiScript đọc lại mỗi lần), nên thêm hàm uiVersion(): stat index.html, style.css và mọi file js/NN-*.js (cùng regex với uiScript), băm sha1 trên chuỗi tên+mtimeMs+size, cắt 12 ký tự. Nhớ đệm khoảng 2 giây để mỗi lần poll 3 giây không phải stat lại cả thư mục. Thêm `v: uiVersion()` vào object trả về của state() (dòng ~314). Có thể băm cả __filename, để khi watch.sh khởi động lại monitor.js bản mới thì tab cũng tải lại. Client 08-panels.js poll(): sau `S=await r.json()` so S.v với biến PAGE_V0 như upstream. Đặt saveScroll/SCROLL_BACK/scrollBackOnce trong 01-core.js, mọi chỗ đụng storage đều bọc try/catch như funPrefGet. Gọi scrollBackOnce() sau render() lần đầu. Lưu ý: apiPost() cũng gán S=data.state, nên cũng phải kiểm v ở đó, hoặc bỏ qua v trong apiPost.",
+    "risk": "Đang gõ trong form Quản lý Agent hay textarea lời nhắn mà tab tự tải lại thì mất chữ. Nên hoãn reload khi isEditingIn($('#mgrBox'))||isEditingIn($('#detail')) hoặc khi selIn đang bôi đen, rồi thử lại ở lần poll sau. Nếu stat lỗi giữa lúc đang lưu file thì v nhảy liên tục, nên bắt lỗi và giữ v cũ.",
+    "failure_scenario": ""
+   },
+   {
+    "title": "Đồng hồ ⏱ đã chờ bạn bao lâu (ebf33b0)",
+    "what": "Master đứng chờ bạn có huy hiệu ⏱ ghi thời gian đã chờ, màu theo mức (dưới 30 phút / dưới 2 giờ / lâu hơn). Mục \"Cần bạn\" ghi \"⏱ Đã chờ bạn X (từ HH:MM)\". Server gửi thời điểm sửa file (mtime) của từng mục.",
+    "verdict": "port-adapted",
+    "why": "BE chưa có: readFeatures() trong starter-kit-be/workflow/monitor.js không trả `at` cho từng mục; station() chỉ có `since` cho khối phiên chat (whenOf(a.nowAt)). Thông tin này thật sự có ích: biết việc nào đang nghẽn ở Đại ca và nghẽn bao lâu.",
+    "effort": "S",
+    "upstreamWhere": "monitor.js readFeatures(): `mtimeOf(rel)`, `at` trong add(); client waitSince(f,id), durShort, durLong, waitCol, waitBadge(x,y,ms); station(): `if(standUp){const since=waitSince(f,id);...waitBadge(cx+14,Y-17,Date.now()-since)}`; render(): mục Cần bạn có dòng ⏱; masterDetail().",
+    "howInBe": "Server: trong readFeatures() (starter-kit-be/workflow/monitor.js:174) thêm `at: mtimeOf(rel)`, dùng statSync(...).mtimeMs, lỗi thì 0. Client: thêm durShort, durLong, waitSince vào 01-core.js. waitCol dùng màu PAL (PAL.run #3f9a4a, PAL.wait #e0a020, PAL.bad #d64545) thay cho màu của upstream. Thêm waitBadge(x,y,ms) vào 02-art.js, vẽ bằng RR(...,K(1)) và T(...) đặt trên toạ độ chẵn (px()), cỡ chữ là bội số của 2. Trong 03-office.js station(): nhánh standUp (dòng 87) thêm badge cạnh người đứng. Khối phiên chat (f.direct) lấy a.nowAt khi a.nowWait. Trong 08-panels.js ownerItem(): thêm dòng `p.muted` màu theo waitCol. Nhánh ow.extra trong renderNeed đã có hm(m.at), nên đổi thành durLong. KEY_NEED hiện chỉ đổi khi dữ liệu đổi, nên dòng \"đã chờ X phút\" sẽ đứng yên. Cần thêm Math.floor(Date.now()/60000) vào khoá KEY_NEED để mỗi phút dựng lại một lần.",
+    "risk": "mtime đổi mỗi khi ai sửa file, kể cả sửa chính tả, nên chỉ là ước lượng. Badge đặt ở Y-17 có thể đè màn hình thứ hai của bàn Master (rộng 100). Phải chụp demo để kiểm, nếu đè thì dời badge xuống ngang biển tên. Test: state.features[].items[].at là số > 0; vm.Script vẫn biên dịch được.",
+    "failure_scenario": ""
+   },
+   {
+    "title": "Bảng chi tiết riêng cho Master (ada72a3)",
+    "what": "Bấm vào Master thì thấy: đang làm gì (dòng .now, đã chờ bạn bao lâu), các tính năng mình phụ trách kèm đếm việc theo trạng thái và danh sách việc, câu hỏi và lỗi còn mở, ai đang chạy cho tính năng đó, việc đang chờ bạn kèm câu cần nói.",
+    "verdict": "port-adapted",
+    "why": "showDetail() của BE (08-panels.js:285) dùng chung cho mọi vai: chỉ có runLine, buildSessionBox, file chờ, hist, log. Với Master thì phần đó gần như trống, vì Master là phiên chat, không có log. Người xem cần biết Master đang ôm những gì.",
+    "effort": "S",
+    "upstreamWhere": "monitor.js masterDetail(d,a) và showDetailBody(): `if(isM)masterDetail(d,a)`; `if(isM&&!a.lastLog)return`.",
+    "howInBe": "Thêm masterDetail(d,a) vào 08-panels.js, gọi trong showDetail() ngay sau runLine khi a.role==='master', và bỏ khối \"Log gần nhất\" khi Master không có lastLog. Chỉnh cho khớp BE: LANE_NOTE của BE là object, nên dùng LANE_NOTE[f.lane].full. Thêm vai reviewer (it.reviewer). Mục mine nên lấy từ S._all||S.features, để bộ lọc luồng/repo không giấu tính năng của Master; tính năng ngoài bộ lọc thì ghi chú ' · ngoài bộ lọc'. Dùng homeNote(f) để hiện luồng/repo. Bỏ f.status==='delivered' hoặc ghi riêng \"chờ merge\". Mọi phần vẫn dựng trong keepScroll(d,…) sẵn có. KEY_DETAIL hiện là JSON.stringify([openId,a]) nên không đổi khi việc của tính năng đổi. Với Master thì thêm vào khoá các mục của tính năng mine.",
+    "risk": "Khoá KEY_DETAIL to lên, và mỗi lần đổi dữ liệu thì cả bảng dựng lại. Phần đó đã được keepScroll và selIn che. Không có rủi ro dữ liệu.",
+    "failure_scenario": ""
+   },
+   {
+    "title": "Nhân vật nói việc thật (ebf33b0)",
+    "what": "Cứ 8–15 giây, một người đang ngồi bàn hiện bong bóng việc mình đang làm (\"T-03: Thêm API login\", hay dòng .now của Master). Người rảnh thì nói chuyện phiếm.",
+    "verdict": "port-adapted",
+    "why": "BE chỉ có câu tán gẫu soạn sẵn (FUN_SMALL_TALK, FUN_DESK_TALK trong 05-fun.js). Câu của upstream mang thông tin thật, nhìn văn phòng là biết ai đang làm việc gì mà không phải rê chuột hay bấm từng người.",
+    "effort": "S",
+    "upstreamWhere": "monitor.js jobText(a), chatter(), CHAT_AT trong critLoop.",
+    "howInBe": "Trong 05-fun.js thêm funJobTalk() và funEvery(FUN_JOB_TALK_EVERY_MS,funJobTalk), đặt các hằng số có tên. Hàm chọn trong FUN.spots chỗ có zone==='desk', kind==='run', chưa bị mượn (!FUN.hide.has(key)), arriving(id)==null. Chữ lấy từ jobText(a): khớp a.sub||a.job theo /(F-\\d+)\\s+([TBR]-\\d+)/, tìm tiêu đề trong S._all||S.features. Master thì lấy a.now khi !a.nowWait. Gọi funSay(s.x,s.y-FUN_DESK_TALK_DY,cut(text,32),FUN_SAY_MS*2). funSay đã tự bỏ qua bong bóng chồng nhau. Bong bóng dài 32 ký tự rộng khoảng 180, hơn khoảng cách STEP=98 giữa hai bàn, nên chỉ được hiện một bong bóng việc cùng lúc. Đặt vị trí trên đầu cả dãy bàn (y = top+4 của dòng bong bóng trạng thái) để không che biển tên. Cần quyết: khi tắt nút Hoạt hình vui thì có giữ câu này không (funSay trả false khi !FUN.on). Đề xuất giữ, vì đây là thông tin, không phải trò vui. Muốn vậy cần thêm tham số force cho funSay, hoặc có hàm say riêng.",
+    "risk": "Bong bóng che dãy bàn phía trên trong khối nhiều hàng. Tên việc có thể chứa chữ người dùng gõ, nhưng T() đã esc() nên an toàn.",
+    "failure_scenario": ""
+   },
+   {
+    "title": "Không giật khi cuộn: giữ chỗ theo mốc data-key (008c713, c3479bc)",
+    "what": "Mỗi lần vẽ lại 3 giây, trang tìm khối đang chiếm nhiều chỗ nhất trên màn hình, rồi khối ở giữa màn hình, rồi vài dòng còn thấy. Vẽ xong thì cuộn bù đúng phần khối đó bị dịch. Các khu Cần bạn, banner, danh sách file dựng vào khung tạm và chỉ thay khi khác (swapKids).",
+    "verdict": "port-adapted",
+    "why": "BE mới làm một phần: KEY_NEED, KEY_FILES bỏ qua lần dựng lại khi dữ liệu không đổi; keepScroll(box,fn) giữ chỗ cuộn bên trong khung. Nhưng banner() thì replaceChildren mỗi 3 giây, và build() thay cả #office với chiều cao có thể đổi. Banner thêm hay bớt một dòng, hay văn phòng cao lên, là trang nhảy khi Đại ca đang nhìn văn phòng bên dưới.",
+    "effort": "M",
+    "upstreamWhere": "monitor.js scrollAnchors(), restoreAnchors(list), keepScroll(fn), swapKids(target,fresh), bp(key,cls,txt) cho từng dòng banner, data-key trên box Cần bạn và details file; poll(): keepScroll(render).",
+    "howInBe": "Trong 01-core.js thêm pageAnchors(), restoreAnchors(), keepPage(fn). Phải đổi tên, vì keepScroll(box,fn) đã có và khác chữ ký. Gắn dataset.key: từng <p> trong banner() ('ban:head', 'ban:o:'+path, 'ban:m:'+id, 'ban:t:'+id), từng .ask trong renderNeed ('need:'+path, 'need:anom'), từng details trong renderFiles ('file:'+f.dir), section .scene ('scene') và #mgrBox ('mgr'). Thêm `data-key` vào index.html cho .scene và #mgrBox. Trong 08-panels.js poll() đổi render() thành keepPage(render). apiPost cũng vậy. Banner: dựng vào section tạm, so innerHTML, khác mới thay, và giữ cách trả tiêu điểm cho summary đang có. Thêm CSS `main{overflow-anchor:none}` để trình duyệt không bù thêm lần nữa. Đổi cỡ cửa sổ (resize) thì vẽ lại trong keepPage.",
+    "risk": "Dễ đụng các cơ chế sẵn có: refocus (build, banner), selIn, KEY_*. Không được cuộn khi đang Tab trong bảng chi tiết: #detail nằm ngoài <main>, nên chỉ quét 'main [data-key]'. Test: vm.Script; thử tay bằng --demo (cảnh đổi 9 giây): cuộn xuống văn phòng, chờ banner đổi số dòng, văn phòng không nhảy.",
+    "failure_scenario": ""
+   },
+   {
+    "title": "Dòng .now của Master: tách theo dãy bàn, \"Rảnh/Xong\", \"chờ bạn push\" (008c713, ada72a3)",
+    "what": "nowPart(a,dir): dòng .now có nhiều đoạn cách nhau ';' thì dãy bàn nào chỉ hiện đoạn có mã F của dãy đó. Đoạn nào chứa \"chờ bạn/cho/duyệt/push/merge\" thì dãy đó hiện \"!\". Dòng bắt đầu bằng \"Rảnh\"/\"Xong\" thì Master ngồi \"z\" và không bị đưa vào dãy Làm trực tiếp (masterBusy). pushPending(f): SPEC đang acceptance mà .now nói \"F-xxx chờ cho push\" thì nhãn là \"chờ bạn cho push\". Nhánh đã merge (merged.txt) thì không còn tính là chờ.",
+    "verdict": "port-adapted",
+    "why": "BE stateOf() (03-office.js:12) lấy nguyên dòng .now cho mọi dãy có mã F trong dòng, và nhánh build() dòng 154 coi mọi .now là đang bận. Master ôm 2 tính năng thì cả hai dãy cùng hiện \"!\", và \"Xong: …\" vẫn bị tính là đang làm. BE còn đặc biệt cần trạng thái chờ push, vì chỉ Đại ca được push (OWNER_PUSH=1).",
+    "effort": "S",
+    "upstreamWhere": "monitor.js nowPart(a,dir), stateOf() (nhánh /^\\s*(rảnh|xong)\\b/i và nowPart), masterBusy(a), pushPending(f), stOf(), ownerAction() nhánh pushPending, shortOf() 'xong · đã merge'; server state(): đọc .run/merged.txt, m.merged, a.nowMerged, f.merged.",
+    "howInBe": "Client: thêm nowPart vào 03-office.js, sửa stateOf() theo upstream. Trong build() dòng 154 đổi điều kiện `a.now` thành masterBusy(a), giữ phân nhánh tiêu đề 'Làm trực tiếp'/'Phiên chat' của BE. Thêm pushPending và stOf vào 01-core.js. Nhánh ownerAction cho push viết lại theo BE: how = master+' sẽ đưa lệnh `OWNER_PUSH=1 git push -u <remote> <nhánh>`; bạn tự chạy ở terminal, xong báo lại', say = 'đã push'. Phần merged.txt (server state(), masterLine 'đã merge, chờ dọn') chỉ làm khi watch.sh của BE có ghi .run/merged.txt. Hiện watch.sh BE không có (grep không thấy merged.txt), nên phần đó để đợt watch.sh, client đọc `a.nowMerged` an toàn khi undefined.",
+    "risk": "Regex từ khoá chờ bằng tiếng Việt có thể bắt nhầm (\"chờ merge\" là Master chờ, không phải Đại ca). Ghi rõ quy ước trong roles/master-*.md hoặc DECISIONS.md, vì đây là hợp đồng định dạng .now, cần Đại ca duyệt. Test: dựng state giả có now 'Đang làm: F-002 code T-01; F-001 chờ cho push' rồi kiểm stateOf qua vm (nạp app.js vào context có DOM giả), hoặc chỉ kiểm bằng demo.",
+    "failure_scenario": ""
+   },
+   {
+    "title": "Ăn mừng: việc kiểm tra đạt, tính năng xong hay đã giao, pháo hoa (c2e9a48)",
+    "what": "Một việc T-xx chuyển sang verified/done thì cả dãy bàn reo, có pháo giấy tại chỗ người làm. Tính năng chuyển sang done hoặc delivered thì có pháo hoa toàn màn hình khoảng 6 giây (bấm để tắt), cả văn phòng reo, chó mèo kêu. Lần mở trang đầu không ăn mừng việc cũ.",
+    "verdict": "port-adapted",
+    "why": "BE đã có một phần: build() (03-office.js:137) chỉ bắt done, cho PARTY confetti ở bảng trắng và funCheer(f.members). Còn thiếu ăn mừng cấp việc, và trạng thái delivered. Với DELIVERY=mr của BE, delivered là mốc chính của Đại ca. Đây là tín hiệu tiến độ thấy ngay khi đang làm việc khác.",
+    "effort": "M",
+    "upstreamWhere": "monitor.js build(): FIN/TFIN, PREV_ITEM, celeb[]; smallParty(f,it), bigParty(f), burst(x,y), fireworks(head,sub) (canvas); CSS .fw/.fwText.",
+    "howInBe": "03-office.js build(): thêm Map PREV_ITEM; khi việc tasks đổi sang verified/done (chỉ khi đã có trạng thái cũ) thì gọi funCheer(chỉ người trong dãy đó) và bắn confetti ở #funDeco tại FUN.spots của assignee. confetti() đã có trong 02-art.js; thêm một funLater để gỡ. Mở rộng điều kiện tính năng sang delivered. Pháo hoa: viết lại theo luật pixel. Không dùng ctx.arc hay globalAlpha mượt. Hạt là ô vuông fillRect cỡ PX*màn hình, toạ độ làm tròn; khung hình đổi 6–8 lần mỗi giây (gom dt theo bước 125ms); màu lấy từ PAL và COLORS; canvas đặt imageSmoothingEnabled=false. Không thì làm bằng SVG trong #fun với các <rect> theo steps(). Chữ \"🎉 F-xxx xong!\" dùng khung .pix 9-slice trong style.css. Chỉ chạy khi funMotion(). Giảm chuyển động thì chỉ hiện chữ.",
+    "risk": "Canvas phủ toàn màn hình mà quên pointer-events:none thì chặn cú bấm. Tính năng done kéo theo nhiều việc cùng verified trong một lần poll, phải gom lại kẻo pháo nổ dồn. Test: vm.Script; demo có cảnh việc chuyển verified (thêm vào demoSetup của BE nếu chưa có).",
+    "failure_scenario": ""
+   },
+   {
+    "title": "Đồ vật mang thông tin bấm được: đồng hồ (watch.sh quét lúc nào), dòng bảng trắng mở danh sách file (a26ad49)",
+    "what": "Bấm đồng hồ: bong bóng \"watch.sh quét N giây trước\" hoặc \"dừng từ HH:MM\". Bấm một dòng tính năng trên bảng trắng: mở details của tính năng đó trong \"File của từng tính năng\", cuộn tới và nháy sáng.",
+    "verdict": "port-adapted",
+    "why": "BE chưa có (clock() và bảng trắng trong 03-office.js chỉ để nhìn). Hai món này cho thông tin thật mà công sức nhỏ; các món chỉ để vui tách thành mục riêng.",
+    "effort": "S",
+    "upstreamWhere": "monitor.js clk(act,key,inner,title), objAct() case 'clock' và 'board', openFeature(dir), CSS .flash; build(): `svg.querySelectorAll('.obj').forEach(... stopPropagation ...)`.",
+    "howInBe": "Thêm clk() vào 02-art.js (bọc <g class=\"obj\" data-act data-k role=\"button\" tabindex=\"0\" aria-label>, có hỗ trợ bàn phím). 03-office.js build(): bọc clock(266,40,…), và mỗi dòng bảng trắng ở board.slice(0,4) thêm một R trong suốt làm vùng bấm. Sau svg.innerHTML gắn click/keydown cho .obj, gọi objAct(). Đặt objAct trong file mới 07-objects.js, nạp sau 07-play.js và trước 08-panels.js (theo thứ tự tên: ví dụ đặt tên '07-things.js'). Clock dùng funSay hoặc một bong bóng riêng không phụ thuộc FUN.on. Board: OPEN.set('feat:'+dir,true); KEY_FILES=''; renderFiles(); thêm dataset.dir vào details trong renderFiles. 07-play.js officeFloorClick(): thêm '.obj' vào e.target.closest('.ag,#owner,.bh,.obj') để bấm đồ vật không ném bóng cho chó.",
+    "risk": "Vùng bấm mới chồng lên lối chó mèo hoặc chỗ ném bóng, nên giữ vùng bấm đúng hình đồ vật. Luật pixel mục 9 cấm đổi vùng bấm sẵn có; đây là thêm mới, cần ghi vào legend.",
+    "failure_scenario": ""
+   },
+   {
+    "title": "Chú thích gọn vào nút ❔ CHÚ THÍCH (c3479bc)",
+    "what": "Chú thích dài dời từ dưới cảnh vào một bảng mở bằng nút ❔ trên đầu trang (Esc hay nút Đóng để đóng), chia nhóm Nhân vật / Văn phòng / Bấm vào đồ vật / Mùa lễ / Bấm thử.",
+    "verdict": "port-adapted",
+    "why": "#legend của BE (03-office.js:261-267) là 5 đoạn văn rất dài, dựng lại mỗi 3 giây ngay dưới cảnh và đẩy trang dài ra. Các tính năng mới ở trên sẽ thêm chú thích nữa.",
+    "effort": "S",
+    "upstreamWhere": "monitor.js LEGEND[], legend(over), setHelp(open), #bHelp, #help, #helpClose; build() chỉ vẽ lại chú thích khi bảng đang mở hoặc danh sách người không hiện hết đổi.",
+    "howInBe": "index.html: thêm nút #bHelp (class badge hoặc btn khung pixel) vào header.badges, và section.pix #help hidden có nút Đóng. Chuyển nội dung lg.append(...) trong 03-office.js thành hằng LEGEND (mảng nhóm) đặt ở 01-core.js hoặc 08-panels.js. build() chỉ gọi legend() khi !$('#help').hidden, hoặc khi danh sách người ở cây nước không hiện hết đổi. Esc: 08-panels.js đã có listener keydown cho closeDetail, gộp vào đó. Giữ nút Hoạt hình vui (.funbar) dưới cảnh.",
+    "risk": "Người mới không thấy chú thích nữa. Bù lại: badge có title, nút ❔ dễ thấy. Phải kiểm Tab và aria-expanded.",
+    "failure_scenario": ""
+   },
+   {
+    "title": "Rộng hết màn hình, dãy bàn tự xếp theo bề rộng, cảnh vừa chiều cao (1e93b14, c3479bc)",
+    "what": "Bỏ giới hạn 1200px. viewBox rộng theo cửa sổ (VW tính trong layout()), số bàn mỗi hàng PER_ROW tăng theo bề rộng. Dãy ít người hẹp lại, nhiều dãy nhỏ xếp cạnh nhau trên một tầng (shelf packing). Cảnh cao hơn cửa sổ thì nới viewBox (thu nhỏ tới MIN_PX=0.9), thấp hơn thì kéo dài sàn. Có cột trái cho phòng chờ.",
+    "verdict": "port-adapted",
+    "why": "BE đã có một phần cách riêng: layoutRows() với khối gọn nửa hàng (COMPACT_SEATS). Còn lại vẫn là W=720 cố định, PER_ROW=5, main max-width 1200, #office min-width 900 có thanh cuộn ngang. Trên màn rộng chỉ có 5 bàn mỗi hàng, nhiều tính năng thì phải cuộn dọc dài. Giá trị trung bình-cao với người xem nhiều agent, nhưng công sức lớn nhất.",
+    "effort": "L",
+    "upstreamWhere": "monitor.js layout(vwMin), sceneAvail(), vòng `for(let pass=0;pass<24;pass++)` trong build(), shelves; resize listener; toạ độ phòng ban bắt đầu từ 0, bàn sếp ở x âm (-BW).",
+    "howInBe": "Làm theo bước, không chép thẳng. W là hằng mà rất nhiều chỗ dựa vào: 03-office.js (BR, AX, OWNER_X, wall(), R(0,…,W,…)), 04-pets.js (XR=OWNER_X, BASE_END, segs), 05-fun.js (FUN_POI có x cố định như whiteboard 520, plant 598, vending 558), 06-foreman.js (FM_AISLE_R=OWNER_X), 07-play.js (FETCH_FROM_X). Bước 1: đổi W, BR, AX, OWNER_X, PER_ROW từ const sang let, đặt trong hàm layout() ở 03-office.js; các hằng phụ thuộc (XR, BASE_END, FM_AISLE_R, FETCH_FROM_X, FUN_POI vending/plant) tính lại trong layout(). Phần tường phía phải lấp bằng fillWall (cửa sổ, tranh, kệ) vẽ bằng hàm pixel sẵn có. Bước 2: layoutRows() xếp theo bề rộng thật b.w=126+cols*STEP thay vì nửa hàng cố định. Giữ khối gọn như trường hợp riêng, hoặc thay hẳn bằng shelf packing. Bước 3 (tuỳ chọn): co cho vừa chiều cao. style.css: bỏ main max-width cho .scene hoặc cả trang, bỏ min-width 900 khi màn rộng. Mọi toạ độ mới làm tròn px().",
+    "risk": "Cao. pixel-ui SKILL.md mục 9 cấm đổi bố cục và vùng bấm vì lý do thẩm mỹ, mà đây là đổi bố cục vì chức năng, nên phải có Đại ca duyệt. Graph chó mèo (setGraph, petRelayout), funShiftLounge, kênh của quản đốc (fmChannel) đều tính theo bố cục: dễ đứt lối, kẹt con vật hay quản đốc. Mỗi lần resize phải dựng lại graph. Test: chụp demo ở 1280, 1920 và 375px; vm.Script; kiểm GSIG đổi thì không có con vật nào ngoài lưới.",
+    "failure_scenario": ""
+   },
+   {
+    "title": "Phòng chờ cho người rảnh, lấp chỗ trống (1e93b14, ada72a3)",
+    "what": "Màn rộng có cột trái làm phòng chờ: 1–3 hàng sofa (7 hoặc 4 chỗ mỗi hàng), người rảnh ngồi uống nước, đọc sách, xem điện thoại hay ngủ gật (actOf theo ID; có việc chờ thì không ngủ; bấm người ngủ gật thì tỉnh). TV báo số liệu. Còn chỗ thì góc cà phê, bóng bàn, góc đọc sách lấp phần trống. Master chỉ ra phòng chờ khi thật sự rảnh.",
+    "verdict": "port-adapted",
+    "why": "BE chỉ có cây nước COOLER_MAX=5. Người thứ 6 trở đi chỉ ghi trong legend ('Ở cây nước, không hiện hết'). BE có nhiều agent auto, nên người rảnh dễ vượt 5. Góc nghỉ dưới cùng của BE (lounge() với sofa, ghế lười) hiện chỉ là điểm đến của chuyến đi chơi (FUN_POI sofa/beanbag), không phải chỗ ngồi cố định.",
+    "effort": "L",
+    "upstreamWhere": "monitor.js FURN/SX, sofaBack/sofaArms, actOf(a,st), WOKE, loungeWall(), partition(), playCorner(), cafeRow/pingRow/nookRow, nhánh `if(WIDE)for(let r=0;r<RROWS;r++)` trong build().",
+    "howInBe": "Có hai cách. (a) Cách nhỏ, không phụ thuộc mục layout: người rảnh thứ 6 trở đi ngồi các ghế sofa sẵn có ở góc nghỉ dưới cùng (FUN_POI sofa seats [76,120], beanbag 290; có thể thêm ghế bành), vẽ trong #office như cây nước. Mỗi người là agG(...) với selBox và biển tên, tư thế standFront(...,'sit') (02-people.js có pose 'sit'). FUN.spots ghi zone 'lounge' để funCanLeave, dogVisit… biết. (b) Cách đầy đủ theo upstream, sau khi xong mục rộng hết màn hình. Sofa vẽ lại bằng RR/shade theo PAL. Đồ cầm (book, phone) phải là lưới PROP_* trong 02-people.js. Bấm người ngủ gật thì tỉnh: thêm vào handler .ag trong build().",
+    "risk": "Đổi chỗ người rảnh làm ARRIVE/PREV_PLACE sinh người đi bộ giữa cây nước và sofa. Khu sofa đang là điểm đến của trip, chó ghé, mèo trèo (perchSeats), nên ghế có người thật ngồi phải loại khỏi các điểm đến đó.",
+    "failure_scenario": ""
+   },
+   {
+    "title": "TV tin mới 3 kênh (a26ad49)",
+    "what": "TV bấm được để đổi kênh: số liệu (đang chạy / chờ bạn / xong), tin mới (các thay đổi giữa hai lần làm mới: tính năng, việc đổi trạng thái, Master đổi .now, agent bắt đầu hay xong lượt, tối đa 30 tin, hiện 4), đồng hồ và ngày.",
+    "verdict": "port-adapted",
+    "why": "BE chưa có. Kênh tin mới thật ra là một nhật ký thay đổi nhỏ, có ích khi Đại ca quay lại màn hình sau vài phút. Phải tìm chỗ đặt TV, vì tường BE đã kín.",
+    "effort": "M",
+    "upstreamWhere": "monitor.js NEWS, news(text), các đoạn PREV_STATUS, PREV_ITEM, PREV_NOW, PREV_RUN đầu build(), loungeWall() vẽ TV theo TV_CH, objAct case 'tv'.",
+    "howInBe": "Gom phần tạo tin vào 03-office.js build(), cạnh vòng PREV_STATUS: thêm Map PREV_NOW, PREV_RUN và hàm news() trong 01-core.js. Chỗ đặt TV: tường của BE đã kín (kệ 10, cây nước 66, máy pha 102, cửa sổ 152–232, đồng hồ 266, cửa 298, bảng trắng 362–510, lịch 520, poster 560, cây 616). Đề xuất thay poster(560,16) bằng TV 34×44, hoặc đặt TV đứng trên kệ thấp ở góc nghỉ (khoảng x 392–444 trong lounge()). Vẽ bằng RR/R theo PAL.scr0/scr1, chữ cỡ chẵn. Mất chữ nhỏ 4.6 của upstream thì cho kênh tin mới chạy chữ theo steps. Có thể thay TV bằng một khung HTML \"Tin mới\" cạnh banner nếu muốn đọc rõ. Khi đó không cần đồ vật, nhưng cần Đại ca chọn.",
+    "risk": "Chữ nhỏ trong cảnh 720 đơn vị khó đọc trên màn nhỏ. NEWS chỉ sống trong tab, tải lại là mất; có thể lưu sessionStorage.",
+    "failure_scenario": ""
+   },
+   {
+    "title": "Trang trí theo mùa: Noel tháng 12, Tết (a26ad49)",
+    "what": "Noel cả tháng 12: cây thông thay chậu cây, dây đèn nháy thay dây cờ, tuyết ngoài cửa sổ; từ ngày 20 mọi người đội mũ Noel. Tết từ 10 ngày trước tới 7 ngày sau mùng 1: cây đào, cây mai, đèn lồng, băng rôn CHÚC MỪNG NĂM MỚI. Xem thử bằng ?mua=noel, ?mua=tet, ?mua=khong.",
+    "verdict": "port-adapted",
+    "why": "BE chưa có. Chỉ để vui, nhưng đúng dịp: hôm nay 30/11, mai đã sang tháng 12. Công sức nằm ở vẽ lại theo luật pixel.",
+    "effort": "M",
+    "upstreamWhere": "monitor.js TET{}, FORCE_SEASON, seasonOf(), SEASON/HATS, santa(), xmasTree(), blossomTree(), fairyLights(), lantern(), tetBanner(), effWeather(); CSS .twinkle, .lantern, .snow.",
+    "howInBe": "seasonOf() và bảng TET đặt trong 02-art.js, cạnh dayPhase(). build() tính SEASON một lần. Vẽ lại hình: cây thông bằng P() với cạnh 45° hoặc 2:1 và các tầng bậc thang, quả châu là ô vuông PX; dây đèn là các ô 2×2 trên đường gãy, nhấp nháy bằng animation steps(2); đèn lồng bằng RR/shade. Mũ Noel thêm lưới ACC_SANTA 24 cột vào 02-style-hair.js (HATS, có `no:` cho các kiểu tóc cao trong BIG_HAIR), headFront chọn mũ đó khi HATS bật. Quản đốc và người ngoài (nếu có) không đội. Tuyết trong cửa sổ: các ô 2×2 rơi theo steps(4). Màu ngoài PAL (đỏ Noel, vàng mai) phải thêm vào PAL và ghi lý do, theo mục 3 của skill.",
+    "risk": "Bảng TET phải cập nhật sau 2032. Thêm màu vào PAL cần ghi lý do. Mũ đè tóc cao: kiểm bằng bảng nhân vật (skill mục 11.6).",
+    "failure_scenario": ""
+   },
+   {
+    "title": "Đồ vật bấm cho vui: cửa sổ đổi thời tiết, đèn tường, chậu cây nở hoa, poster tên lửa, máy cà phê, máy bán nước, bể cá (a26ad49)",
+    "what": "Cửa sổ: auto → mưa → tuyết → quang (trình duyệt nhớ). Đèn tường: bật/tắt, ban đêm toả sáng. Chậu cây: lắc lư, 40% nở hoa. Poster SHIP IT: tên lửa phóng ra khỏi màn hình. Máy cà phê: bốc hơi, một người rảnh đi tới lấy cốc. Máy bán nước: rơi một lon. Bể cá: rắc thức ăn, cá bơi lên.",
+    "verdict": "port-adapted",
+    "why": "BE chưa có đồ vật bấm được, ngoài sàn để ném bóng và con vật. Chỉ để vui, giá trị thấp. Một phần đã có sẵn khung để làm: FUN_POI.coffee có steamFrame, có FUN_POI.vending, funBorrow/funWalk để gọi người tới lấy cốc.",
+    "effort": "M",
+    "upstreamWhere": "monitor.js objAct(), windowPane() có effWeather(), sconce() có LAMP_OFF và GLOWS, plantBig(x,b,key) có BLOOM, rocket(), brew(), vend(), feedFish(), aquarium(); store{get,set}.",
+    "howInBe": "Dùng chung clk() và objAct() với mục đồng hồ/bảng trắng (07-things.js). Máy cà phê: thay trip() của upstream bằng API của BE: chọn spot thoả funCanLeave, rồi funBorrow(spot,'trip'), a.seat={name:'coffee',def:FUN_POI.coffee,x:114}, funWalk tới đó rồi funArrive(a). Steam đã tự hiện qua steamFrame. Máy bán nước: tương tự với FUN_POI.vending, thêm lon rơi bằng R theo steps. Thời tiết: windowPane trong 02-art.js thêm mưa (các vạch 2×6 rơi theo steps(3)) và tuyết (ô 2×2); lưu localStorage trong try/catch như funPrefGet. Đèn: Set LAMP_OFF; quầng #glow đã có cho NIGHT, chỉ vẽ ở đèn còn bật. Chậu cây: lắc bằng rotate theo steps(4); hoa là ô vuông. Tên lửa: hình pixel, bay bằng Web Animations với easing:'steps(12)'. Bể cá: BE chưa có, nên thêm vào lounge() chỉ khi còn chỗ, nếu không thì bỏ.",
+    "risk": "Thêm nhiều vùng bấm thì dễ bấm nhầm, nhất là đồ trên tường gần cửa và cây nước (người đứng y 80–140). Tất cả phải bị loại khỏi officeFloorClick. Đèn tắt ban đêm thì có thể nhầm với tín hiệu \"đèn tắt = watch.sh ngừng\": chỉ cho tắt đèn tường, lớp tối toàn cảnh vẫn giữ riêng cho watch dead.",
+    "failure_scenario": ""
+   },
+   {
+    "title": "Bạn (chủ dự án) đi một vòng văn phòng, chó lẽo đẽo theo (cb452d9)",
+    "what": "Cứ 1–2 phút, nhân vật BẠN rời bàn, đi qua 2–4 chỗ, mỗi chỗ dừng xem và nói một câu ('Cố lên!', 'Ổn chứ?'…) rồi về bàn. Lúc vắng bàn để ghế trống, bong bóng !N việc chờ đi theo trên đầu. Chó đang thức thì 60% đi theo.",
+    "verdict": "port-adapted",
+    "why": "BE chưa có (bàn BẠN trong 03-office.js:200 luôn có người). Chủ yếu để vui; bong bóng !N đi theo người có chút thông tin, nhưng bàn đã hiện số đó. Giá trị thấp-vừa, công sức vừa, vì phải theo lối đi của người trong BE.",
+    "effort": "M",
+    "upstreamWhere": "monitor.js CRIT.boss trong setGraph(), BOSS_L, BOSS_SAY, bossGap(), nearNode(), think() nhánh b.mode desk/tour/back, d.mode 'follow', drawCrit() nhánh boss, build() `away=!!(CRIT.boss&&CRIT.boss.mode!=='desk')`, setAway().",
+    "howInBe": "Không dùng lưới của chó mèo như upstream: 05-fun.js ghi rõ người đi ở lối giữa các dãy bàn sẽ che biển tên. Làm thành funAddon trong file mới (ví dụ 07-boss.js, nạp sau 06-foreman.js). Đối tượng tự quản kiểu quản đốc, theo FM: obj có path, speed, đi bằng funStep(obj,dt), vẽ bằng standFront(0,0,OWNER_LOOK,'boss',...) trong #funActors. Điểm dừng lấy từ FUN_POI (whiteboard 520, plant 598, coffee 114, cooler 79) và lounge; đường đi tính bằng funPath (dải chân tường FUN_TOP_Y, lối dọc trái, dải góc nghỉ). Từ bàn ra dải chân tường thì đi dọc thảm đỏ (OWNER_X) như quản đốc dùng FM_AISLE_R. Cờ BOSS.away đọc trong build() 03-office.js: vắng thì vẽ chair(cx,62) thay standFront, bỏ bubble trên bàn, giữ biển BẠN và vùng bấm #owner. Chó theo: trong 07-play.js dogPlay() thêm mode 'follow', đi goTo(nodeAt(boss.x,boss.y)) trên lưới chó (sẽ đi ở lối BASE_Y ngay dưới), thoát khi boss về hay khi ném bóng. Chỉ khi funMotion(); tắt nút thì về bàn ngay (clear()).",
+    "risk": "Đụng quản đốc (06-foreman.js cũng đi trên thảm đỏ, ra vào cửa), chó ghé cây nước, ném bóng (FETCH_FROM_X lấy tay BẠN ở bàn: đang vắng bàn thì ném từ đâu?). Cần luật ưu tiên: ném bóng thì boss về ngay, hoặc ném từ chỗ đang đứng.",
+    "failure_scenario": ""
+   },
+   {
+    "title": "Đồ chơi cho con vật: bát ăn, phô mai trước hang chuột, mèo vờn cuộn len (a26ad49)",
+    "what": "Bấm bát ăn cạnh ổ: đổ hạt, chó chạy về ăn 'Măm măm…' rồi vẫy đuôi. Bấm hang chuột: đặt phô mai, chuột thò ra lấy rồi chạy, mèo đứng rình. Mèo rảnh thỉnh thoảng vờn cuộn len.",
+    "verdict": "port-adapted",
+    "why": "BE chưa có cả ba. BE đã có nhiều tương tác con vật hơn (vuốt ve, ném bóng, ghé cây nước, trèo bàn), nên các món này chỉ thêm vui, giá trị thấp.",
+    "effort": "S",
+    "upstreamWhere": "monitor.js bowl(x,y), BOWL_FULL, fillBowl(), CHEESE, putCheese(), think() mode toeat/eat/cheese, drawCrit() yarn và #cheese.",
+    "howInBe": "Hình: lưới sprite như BALL_GRID trong 07-play.js (BOWL_GRID, CHEESE_GRID, YARN_GRID dùng memoSprite+spriteSvg). Bát vẽ trong lounge() cạnh ổ chó BED_X, bọc clk('bowl'). Hang chuột (03-office.js:178, P(...HOLE_X...)) bọc clk('cheese') với vùng bấm R trong suốt. Logic: 07-play.js dogPlay() thêm mode toeat/eat, nhường cho fetch/visit. 04-pets.js think() nhánh chuột thêm mode 'cheese' (m.wait=min(wait,30) khi có phô mai), mèo chuyển 'guard' với goTo(GUARD). Cuộn len: trong think() nhánh mèo roam rảnh, c.yarn đếm nhịp, drawCrit vẽ sprite len lăn qua lại theo frame.",
+    "risk": "Thêm mode chó và mèo làm rối máy trạng thái sẵn có (petKeepsPlace, petRelayout, playClear khi tắt nút): phải reset các mode mới ở đó.",
+    "failure_scenario": ""
+   },
+   {
+    "title": "Tên trộm và biển đếm số lần đuổi (ebf33b0, a26ad49)",
+    "what": "5–10 phút một lần, tên trộm thò đầu qua cửa sổ (cắt theo khung kính). Có lúc lẻn qua cửa tới một bàn lấy bánh donut, người đó kêu 'Ơ, bánh của tôi!'. Chó thức thì đuổi; bấm trộm cũng đuổi được. Biển dưới đồng hồ đếm số lần đuổi trong ngày (localStorage).",
+    "verdict": "port-adapted",
+    "why": "BE không có. Thuần giải trí, không mang thông tin; công sức lớn vì phải vẽ nhân vật mới theo engine sprite, lại thêm một vật thể đi lại trong cảnh vốn đã có quản đốc, chó mèo, người đi chơi. Xếp gần cuối.",
+    "effort": "L",
+    "upstreamWhere": "monitor.js CRIT.thief, thiefGap(), THIEF_L, thiefBody(), think() nhánh away/peek/sneak/grab/leave/run, drawCrit() peek có clipPath winclip, poke('thief'), thiefCount().",
+    "howInBe": "Sprite: fullLook với mũ len sẵn có trong HATS (02-style-hair.js), thêm lưới ACC_MASK (mặt nạ đen, lòng trắng mắt) và kiểu áo sọc trong WEAR (02-style-wear.js, cả TORSO_F/B). Túi bị và donut là lưới PROP_*. Peek: vẽ ở #fun với <clipPath> theo khung kính windowPane(152,18,80,46). Đi lại: dùng FM-style đi qua cửa DOOR_X, dải sàn dưới tường và kênh như quản đốc (fmRoute), không dùng lưới chó. Chó đuổi: mode mới trong dogPlay(). Bấm: #fun không nhận chuột, nên cần một <g> nhận chuột riêng (như .crit trong #pets) hoặc đặt trộm ở #pets.",
+    "risk": "Thêm vùng bấm di động chồng lên nhân vật. Xung đột lối đi với quản đốc. localStorage phải bọc try/catch.",
+    "failure_scenario": ""
+   },
+   {
+    "title": "Góc game: bi lắc, bóng bàn có tỉ số (a26ad49, ada72a3)",
+    "what": "Người rảnh lâu lâu (1,5–3 phút) rủ nhau ra chơi bi lắc hoặc bóng bàn khoảng 30–42 giây. Bảng tỉ số ở trên, mỗi 2,5–5 giây có một điểm kèm câu 'Vàooo!'/'Ối!', hết ván thì người thắng 'Thắng rồi! 🏆'. Bấm bàn để rủ chơi.",
+    "verdict": "port-adapted",
+    "why": "BE chưa có, và upstream chỉ bật ở màn rộng (WIDE, cột phòng chờ). Thuần vui. Hệ thống chuyến đi chơi của BE (funBorrow, funWalk, FUN_POI có seats nhiều chỗ, funDialog) hợp để làm, nhưng góc nghỉ dưới cùng thiếu chỗ đặt bàn.",
+    "effort": "M",
+    "upstreamWhere": "monitor.js PLAY, startGame(game), playTick(), foosball(), pingRow(), GAME_POS.",
+    "howInBe": "Thêm FUN_POI.foos = {zone:'lounge', seats:[x-9,x+81], pose:'front', pair:true}. Trong 05-fun.js funTrip có nhánh game: mượn hai người funCanLeave cùng lúc, đi tới hai đầu bàn; tỉ số là state trong closure, cập nhật bằng funEvery hoặc funLater; câu nói qua funSay; bảng tỉ số là RR+T trong #funDeco. Bàn vẽ bằng shade/RR, đặt thay ghế lười (290) hoặc kệ sách (322–392) trong lounge() 02-art.js. Khi đó phải bỏ perchSeats beanbag và FUN_POI.beanbag tương ứng. Bấm bàn: clk('game') rồi ép một ván.",
+    "risk": "Hai người cùng vắng cây nước, cộng FUN_MAX_AWAY=2, thì cây nước trống hẳn. Phải tính ván game vào giới hạn này. Có việc mới thì funAfterBuild đã releases (s.kind!=='idle'), nên ván kết thúc giữa chừng: cần dọn bảng tỉ số.",
+    "failure_scenario": ""
+   },
+   {
+    "title": "Bấm con vật có hành động riêng (c2e9a48)",
+    "what": "Upstream: bấm chó thì nó chạy tới người gần nhất sủa vòng quanh, người đó giật mình; bấm mèo thì nó nhảy lên bàn gần nhất nằm cạnh bàn phím, người ngồi đó ngừng gõ; bấm chuột thì chạy về hang. Bấm liền 3 lần: chó lăn, mèo grừ grừ.",
+    "verdict": "already-in-be",
+    "why": "BE đã có bản riêng phong phú hơn trong 07-play.js. Bấm là vuốt ve (petStart: tay của BẠN, tim, câu theo bậc vui; bấm liền tay PET_COMBO_MS thì vui thêm, chó lăn ngửa ở PET_ROLL_JOY). Ngoài ra có ném bóng khi bấm sàn, chó tự ghé người ở cây nước, mèo tự trèo lên bàn người đang chờ hay lên sofa (catPerchStart), mèo giật mình khi quản đốc quất roi. Chép bản upstream sẽ đè lên hành vi đã có.",
+    "effort": "S",
+    "upstreamWhere": "monitor.js poke(n), nearestPerson(), startle(), catDesk(), markAg(STARTLE/CHEER).",
+    "howInBe": "Không cần port. Nếu muốn một ý nhỏ: khi mèo nằm trên bàn (catPerch phase 'sit', p.desk), người đó tạm thôi gõ phím, như CATDESK và lớp .catted của upstream. Cách làm: thêm class 'catted' vào .ag của FUN.spots key đó, và CSS dừng hoạt hình .armL/.armR.",
+    "risk": "",
+    "failure_scenario": ""
+   },
+   {
+    "title": "Trời ngoài cửa sổ theo giờ thật (ebf33b0)",
+    "what": "Ngày, chiều tà, đêm theo giờ máy, không theo chế độ tối; xem thử bằng ?gio=21.",
+    "verdict": "already-in-be",
+    "why": "BE đã có dayPhase() trong 02-art.js:72 (night/dawn/day/dusk theo giờ máy), SKY bands 3 dải đặc, NIGHT tính lại mỗi build(), ép giờ bằng window.PIXEL_HOUR (skill mục 8).",
+    "effort": "S",
+    "upstreamWhere": "monitor.js timeOfDay(), FORCE_H (?gio=), DUSK overlay rgba(255,140,60,.08), windowPane nhánh DUSK (mặt trời đỏ thấp).",
+    "howInBe": "Hai chỉnh nhỏ tuỳ chọn. (1) dayPhase() đọc thêm URLSearchParams 'gio' để xem thử bằng địa chỉ trang, tiện hơn PIXEL_HOUR trong console. (2) windowPane() hiện chỉ phân biệt NIGHT với các buổi còn lại; thêm nhánh dawn/dusk vẽ mặt trời thấp bằng ô vuông màu PAL.dusk1, và một lớp phủ ấm (một màu PAL đặc, opacity thấp, không dải mượt) khi dusk.",
+    "risk": "",
+    "failure_scenario": ""
+   },
+   {
+    "title": "Dãy \"Làm trực tiếp\" cho Master không cầm tính năng nào (ada72a3)",
+    "what": "Master còn việc dở mà không thuộc tính năng nào (làn trực tiếp, chờ MR) thì ngồi ở dãy \"Làm trực tiếp\", không ra phòng chờ.",
+    "verdict": "already-in-be",
+    "why": "BE đã có trong 03-office.js build() dòng 149–156: khối gọn DIRECT_COLOR cho mỗi Master có .now mà không cầm tính năng; tiêu đề 'Làm trực tiếp' hay 'Phiên chat'; biển tên ghi 'đang làm/chờ bạn từ <giờ>'; dòng .now không đổi quá STALE_NOW_MS thì gật gù. Bộ lọc luồng/repo cũng được tính (hiddenBusy). Phần còn thiếu là luật 'Rảnh/Xong' và merged, đã gộp vào mục dòng .now.",
+    "effort": "S",
+    "upstreamWhere": "monitor.js masterBusy(a), directBlock(ids,byId).",
+    "howInBe": "Không cần port, ngoài phần masterBusy đã nêu ở mục dòng .now.",
+    "risk": "",
+    "failure_scenario": ""
+   },
+   {
+    "title": "Bảng chi tiết giữ chỗ cuộn khi làm mới (ada72a3)",
+    "what": "Bảng chi tiết làm mới 3 giây một lần mà không nhảy về đầu.",
+    "verdict": "already-in-be",
+    "why": "BE đã có: showDetail() (08-panels.js:285) bỏ qua khi KEY_DETAIL không đổi, khi đang bôi đen (selIn) hay đang gõ (isEditingIn); dựng lại trong keepScroll(d,…) giữ scrollTop của khung và của các <pre>; trả tiêu điểm về nút Đóng hay tiêu đề.",
+    "effort": "S",
+    "upstreamWhere": "monitor.js showDetail(): DETAIL_ID, keep=d.scrollTop.",
+    "howInBe": "Không cần.",
+    "risk": "",
+    "failure_scenario": ""
+   },
+   {
+    "title": "Huy hiệu WATCH CHẬM theo thời gian vòng quét (008c713)",
+    "what": "readWatch() đọc trường thứ 4 của watch.beat (số giây vòng quét trước), nới ngưỡng 'dead' theo đó, và báo 'WATCH CHẬM' khi vòng quét lâu hơn 2 lần chu kỳ.",
+    "verdict": "skip",
+    "why": "Phụ thuộc vào watch.sh: BE beat() (watch.sh:699) chỉ ghi '<giây> <chu kỳ> <pid>', không có thời gian vòng quét. Phía monitor chỉ vài dòng; làm cùng đợt port watch.sh nhanh hơn của upstream (vùng khác), không làm riêng ở đây.",
+    "effort": "S",
+    "upstreamWhere": "monitor.js readWatch(): tick=b[3], limit=max(iv*3,tick*2)+30, slow; render() badge WATCH CHẬM.",
+    "howInBe": "Khi đợt watch.sh ghi thêm trường thứ 4 thì sửa readWatch() trong starter-kit-be/workflow/monitor.js:226 theo upstream, rồi renderBadges() trong 08-panels.js:13 thêm nhánh w.slow (badge warn). Đọc b[3] bằng Number(...)||0 để tương thích beat cũ.",
+    "risk": "Chưa nâng watch.sh mà monitor đã nới ngưỡng thì không sao, vì tick=0 thì giữ ngưỡng cũ.",
+    "failure_scenario": ""
+   }
+  ],
+  "notes": "Đại ca, em đã xem 25 tính năng monitor của upstream. 4 món BE đã có, 1 món để sau cùng đợt watch.sh, 20 món còn lại nên chuyển nhưng phải làm lại cho hợp kiến trúc của BE.\n\n**Thứ tự nên làm, xét giá trị cho người ngồi xem agent so với công sức:**\n\n- **Đợt 1** (nhỏ, có thông tin thật, gần như không đụng bố cục):\n  1. Tab tự tải lại khi monitor-ui đổi.\n  2. Đồng hồ ⏱ đã chờ bạn bao lâu: server thêm `at` cho từng mục.\n  3. Bảng chi tiết riêng cho Master.\n  4. Nhân vật nói việc thật.\n  5. Dòng `.now` tách theo từng dãy bàn, hiểu \"Rảnh/Xong\" và \"chờ bạn push\".\n  6. Đồng hồ và bảng trắng bấm được.\n  7. Nút ❔ CHÚ THÍCH.\n- **Đợt 2:** chống giật cuộn bằng mốc `data-key`; ăn mừng khi việc đạt hay tính năng giao (pháo hoa vẽ lại kiểu pixel); trang trí theo mùa. Mai đã sang tháng 12 nên mùa Noel đến ngay.\n- **Đợt 3** (lớn, phải Đại ca duyệt vì đổi bố cục): rộng hết màn hình và dãy bàn tự xếp, rồi mới tới phòng chờ.\n- **Để cuối** (chỉ để vui): TV tin mới, các đồ vật bấm cho vui, sếp đi dạo có chó theo, bát ăn / phô mai / cuộn len, tên trộm, góc game.\n\n**Chỗ BE khác upstream, phải làm lại chứ không chép được:**\n- **Giao diện tách file:** `monitor-ui/js` được ghép theo thứ tự tên file. File mới phải theo regex `^\\d\\d-[a-z-]+\\.js$` và nằm đúng chỗ trong thứ tự đó, ví dụ `07-things.js` nằm sau 06 và trước 08. Nên dồn hết đồ vật bấm được vào một file.\n- **Tên hàm trùng:** `keepScroll(box,fn)` đã có với chữ ký khác, nên bản giữ chỗ cuộn cả trang của upstream phải đổi tên, ví dụ `keepPage`.\n- **Không gửi phiên bản qua `PAGE`:** BE đọc file giao diện mỗi lần phục vụ. Muốn tab tự tải lại thì `v` phải băm từ mtime và cỡ của các file trong `monitor-ui/`, có nhớ đệm.\n- **Người đi lại:** BE có API hoạt hình vui riêng (`FUN.spots`, `funBorrow`, `funWalk`, `funSay`, `funAddon`). Người không được đi trên lưới lối của chó mèo, vì 05-fun.js ghi rõ là sẽ che biển tên. Vì vậy bàn sếp đi dạo, tên trộm, người ra máy cà phê đều phải dùng `funPath` hoặc `fmRoute`, không dùng `goTo` trên lưới G như upstream.\n- **Luật pixel:** hình vẽ của upstream dùng góc bo, hình tròn, đường cong, dải màu mượt, canvas `arc`; tất cả phải vẽ lại bằng `R`/`RR`/`P` theo lưới PX hoặc lưới sprite (`spriteSvg`, lưới chữ 24 cột cho người), màu trong `PAL` (thêm màu thì ghi lý do), chuyển động `steps()`. Theo mục 9 của skill, đổi bố cục hay vùng bấm phải có Đại ca duyệt.\n- **Bấm sàn:** ở BE, bấm sàn trống là ném bóng cho chó (`officeFloorClick`). Mọi đồ vật bấm được phải thêm `.obj` vào danh sách loại trừ `closest(...)` trong 07-play.js, không thì bấm đồ vật cũng thành ném bóng.\n\n**Cần Đại ca quyết:**\n- Câu \"nói việc thật\" có hiện khi tắt nút Hoạt hình vui không. Em đề xuất có, vì đó là thông tin, không phải trò vui.\n- Hai món đụng quy ước của Master: tách dòng `.now` bằng dấu `;`, và từ khoá \"chờ cho push\". Đây là quy ước cách ghi `.now`, nên cần ghi vào file vai của Master hoặc DECISIONS.md.\n- Có chấp nhận đổi bố cục ở Đợt 3 không.\n- Đặt TV ở đâu, vì tường BE đã kín: thay poster, đặt ở góc nghỉ, hay làm khung HTML \"Tin mới\".\n\n**Phụ thuộc vùng khác:** file `merged.txt` (cho trạng thái \"đã merge, chờ dọn\") và trường thời gian vòng quét trong `watch.beat` (cho huy hiệu WATCH CHẬM) đều do watch.sh ghi. watch.sh của BE hiện chưa có cả hai, nên hai món này đi cùng đợt port watch.sh.\n\n**Cách kiểm sau mỗi món:**\n- Chạy `node --test starter-kit-be/test/`. Test 'monitor.js nhà chung' trong `starter-kit-be/test/home.test.js:389` đã biên dịch `/ui/app.js` bằng `vm.Script`; nên thêm assert cho các trường mới của `/api/state` (`v` có và đổi khi sửa file giao diện; `items[].at` là số).\n- Chụp màn hình demo theo mục 10 của skill.\n\nLưu ý nhỏ: skill pixel-ui nằm ở `/home/thiennd/Documents/multi-agent-workflow/.claude/skills/pixel-ui/SKILL.md` (gốc repo), không nằm trong `starter-kit-be/.claude/skills/` như đề bài ghi. Em không sửa file nào."
+ }
+]
