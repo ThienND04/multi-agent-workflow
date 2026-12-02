@@ -47,7 +47,7 @@ const HELP_TEXT = [
   '• Gõ tin thường: gửi cho agent đang chọn',
   '• @coder-01 nội dung: gửi thẳng cho coder-01 (nhiều @ thì gửi từng người)',
   '• Trả lời (reply) vào tin kết quả của agent nào thì nói tiếp với agent đó',
-  '• /status: việc đang chờ Đại ca, agent đang chạy',
+  '• /status: việc đang chờ Đại ca (cả Master đang "Chờ bạn"), agent đang chạy, bất thường',
   '• /new <id>: lượt sau của agent đó mở phiên mới',
   '• /stop <id>: dừng agent đang chạy',
   '• /log <id>: vài dòng log cuối',
@@ -55,6 +55,24 @@ const HELP_TEXT = [
   '',
   'Agent chạy với quyền như khi watch.sh đánh thức: không agent nào push được.',
 ].join('\n');
+
+// lintSummary: phần "Bất thường" cho /status từ .run/lint.txt của watch.sh. Dòng "! " chặn tiến độ thì liệt kê (tối đa
+// MAX_STATUS_ANOMALIES dòng), dòng "~ " dọn dẹp chỉ đếm; bản cũ không có tiền tố thì coi là chặn. Không có gì thì ''.
+const MAX_STATUS_ANOMALIES = 5;
+function lintSummary() {
+  let lines = [];
+  try { lines = fs.readFileSync(path.join(RUN_DIR, 'lint.txt'), 'utf8').split(/\r?\n/).map(l => l.replace(/`/g, '').trim()).filter(Boolean); } catch {}
+  const house = lines.filter(l => l.startsWith('~ ')).length;
+  const block = lines.filter(l => !l.startsWith('~ ')).map(l => l.replace(/^! /, ''));
+  const out = [];
+  if (block.length) {
+    out.push(`Bất thường cần xử lý (${block.length}):`);
+    out.push(...block.slice(0, MAX_STATUS_ANOMALIES).map(l => `- ${l}`));
+    if (block.length > MAX_STATUS_ANOMALIES) out.push(`- … và ${block.length - MAX_STATUS_ANOMALIES} dòng nữa (xem STATUS.md)`);
+  }
+  if (house) out.push(`Dọn dẹp, không gấp: ${house} dòng (xem STATUS.md)`);
+  return out.join('\n');
+}
 
 // ---------- Cấu hình ----------
 
@@ -343,7 +361,8 @@ function createBot(cfg, api) {
       if (m && m[1].trim()) waitOwner = m[1].trim().replace(/`/g, '');
     } catch {}
     const running = agentStatus().filter(a => a.running).map(a => a.id);
-    return send(`Chờ Đại ca:\n${waitOwner}\n\nĐang chạy: ${running.length ? running.join(', ') : 'không có'}`);
+    const anomalies = lintSummary();
+    return send(`Chờ Đại ca:\n${waitOwner}\n\nĐang chạy: ${running.length ? running.join(', ') : 'không có'}${anomalies ? `\n\n${anomalies}` : ''}`);
   }
 
   async function showLog(id) {

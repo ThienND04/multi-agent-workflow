@@ -39,8 +39,16 @@
 #   - Agent "manual": báo ra màn hình và qua Telegram (nếu đã cấu hình), chép sẵn lời nhắn vào clipboard.
 #   - Agent "subagent": không làm gì; Master tự gọi subagent đó trong phiên chat của nó.
 #   - `to: owner`: báo chủ dự án.
+#   - Master ghi "Chờ bạn: …" vào .run/<ID>.now và để yên từ 60 giây: cũng là việc chờ chủ dự án (báo, STATUS.md).
+#     Việc chờ chủ dự án quá OWNER_REMIND giờ (project.conf, mặc định 4, 0 = tắt): nhắc gộp một tin mỗi chừng ấy giờ.
 # Script không tốn token khi không có việc: chỉ đọc file và so sánh.
-# Một agent chỉ được đánh thức lại khi các file chờ nó THAY ĐỔI, để tránh vòng lặp.
+# Một agent chỉ được đánh thức lại khi các file chờ nó THAY ĐỔI, để tránh vòng lặp. Ngoại lệ: lượt auto kết thúc vì lỗi
+# thoáng qua (agent.js ghi .run/<ID>.turn, reason=transient|timeout, hay quota sau khi hết giờ chờ) thì chạy lại đúng
+# một lần cho mỗi trạng thái file. Lỗi công cụ (auth, denied) thì tạm dừng agent đó, hết hạn mức (quota) thì tạm dừng
+# mọi agent auto dùng chung công cụ, tài khoản tới giờ hồi rồi tự chạy lại.
+#
+# Dòng bất thường (lint) có tiền tố mức độ: "! " là chặn tiến độ (báo ngay khi tập dòng "!" đổi), "~ " là dọn dẹp
+# (nhánh đã merge, việc treo tới lúc làm, khoá slot mồ côi…; chỉ báo số dòng, tối đa một lần mỗi ngày).
 
 set -u
 # OWNER_PUSH=1 là cách duy nhất để Đại ca lách hook chặn push: agent do watch.sh khởi chạy không bao giờ được thừa hưởng nó
@@ -97,12 +105,20 @@ PASS_ARGS="--interval $INTERVAL --max-wakes $MAXWAKES --timeout $TIMEOUT --stale
 conf_get() { [ -f "$W/project.conf" ] && sed -n "s/^$1=//p" "$W/project.conf" | tail -n 1 | tr -d '\r" '; }
 MAX_RUNNING=$(conf_get MAX_RUNNING)
 case "$MAX_RUNNING" in ''|*[!0-9]*) MAX_RUNNING=0 ;; esac
+# Bản cài cũ không có khoá này trong project.conf (cập nhật kit giữ nguyên file đó): dùng mặc định 4 giờ
+OWNER_REMIND=$(conf_get OWNER_REMIND)
+case "$OWNER_REMIND" in ''|*[!0-9]*) OWNER_REMIND=4 ;; esac
+# Dòng "Chờ bạn" của Master phải để yên chừng này giây mới tính: Master ghi tạm lúc chuyển bước thì không báo nhầm
+NOW_WAIT_SECS=60
+# Hết hạn mức mà công cụ không nói giờ hồi: chờ chừng này giây
+QUOTA_WAIT_SECS=3600
 
 [ -f "$AGENTS" ] || { echo "Thiếu $AGENTS. Xem README.md."; exit 1; }
 mkdir -p "$RUN" "$LOGS"
 
 if [ -n "$RESUME" ]; then
-  rm -f "$RUN/$RESUME.paused" "$RUN/$RESUME.wakes" "$RUN/$RESUME.sig"
+  # Giữ .turnseen: lượt hỏng đã xét rồi, xét lại thì agent bị tạm dừng lại ngay
+  rm -f "$RUN/$RESUME.paused" "$RUN/$RESUME.wakes" "$RUN/$RESUME.sig" "$RUN/$RESUME.retried"
   echo "Đã cho $RESUME chạy lại. watch.sh sẽ đánh thức nó ở lần quét tới nếu còn việc chờ."
   exit 0
 fi
@@ -114,8 +130,22 @@ timeout 5 true >/dev/null 2>&1 && HAS_TIMEOUT=1
 
 say() { echo "[$(date '+%H:%M:%S')] $*"; }
 
-# running <id>: agent đang chạy thật (tiến trình ghi trong file .pid còn sống)
-running() { [ -f "$RUN/$1.pid" ] && kill -0 "$(cat "$RUN/$1.pid" 2>/dev/null)" 2>/dev/null; }
+# running <id>: agent đang chạy thật (tiến trình ghi trong file .pid còn sống). agent.js ghi được "<pid> ns=… boot=…":
+# chỉ lấy chữ đầu. Đọc bằng read (lệnh có sẵn của sh), không mở tiến trình: hàm này chạy nhiều lần mỗi vòng quét.
+running() {
+  [ -f "$RUN/$1.pid" ] || return 1
+  _rn_pid=""
+  read -r _rn_pid _rn_rest 2>/dev/null < "$RUN/$1.pid"
+  case "$_rn_pid" in ''|*[!0-9]*) return 1 ;; esac
+  kill -0 "$_rn_pid" 2>/dev/null
+}
+
+# mtime_of <file>: giây epoch của lần sửa cuối, rỗng nếu không đọc được. stat -c (GNU, busybox, Git Bash), stat -f
+# (macOS, BSD).
+mtime_of() { stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null; }
+
+# hhmm_of <giây epoch>: "HH:MM" (date -d của GNU, busybox; date -r của macOS, BSD), rỗng nếu máy không có cách nào
+hhmm_of() { date -d "@$1" '+%H:%M' 2>/dev/null || date -r "$1" '+%H:%M' 2>/dev/null; }
 
 # running_auto_count: số agent auto đang chạy (để giữ trần MAX_RUNNING)
 running_auto_count() {
@@ -242,6 +272,70 @@ owner_lines() {
   }'
 }
 
+# now_waits <dòng scan có to: owner>: Master đang chờ Đại ca mà không có file to: owner nào nói hộ: dòng đầu của
+# .run/<Master>.now bắt đầu bằng "Chờ bạn" (như monitor.js) và đã để yên từ NOW_WAIT_SECS giây. Dòng nhắc tính năng
+# nào thì mọi tính năng đó đều đã có file to: owner mới coi là trùng (cùng luật với ownerWaits của monitor).
+# Mỗi dòng in ra: "<giây sửa .now>|<ID Master>|<nội dung>". Lúc chọn phương án, làn trực tiếp hay chờ push, dòng .now là
+# tín hiệu duy nhất, không có file nào to: owner.
+now_waits() {
+  _nw_masters=" $(awk '{ sub(/\r$/, "") } $0 !~ /^[[:space:]]*#/ && $2 == "master" { printf "%s ", $1 }' "$AGENTS")"
+  _nw_feats=" $(printf '%s\n' "$1" | awk -F'|' 'match($3, /^F-[0-9]+/) { printf "%s ", substr($3, 1, RLENGTH) }')"
+  _nw_now=$(date +%s)
+  for _nw_f in "$RUN"/*.now; do
+    [ -f "$_nw_f" ] || continue
+    _nw_id=${_nw_f##*/}; _nw_id=${_nw_id%.now}
+    case "$_nw_masters" in *" $_nw_id "*) ;; *) continue ;; esac
+    _nw_txt=$(awk '{ sub(/\r$/, ""); sub(/^[ \t]+/, ""); sub(/[ \t]+$/, "") } NF { print; exit }' "$_nw_f")
+    # So từng byte: "Chờ bạn", "chờ Bạn", "CHỜ BẠN" (awk tolower không đổi được chữ có dấu)
+    case "$_nw_txt" in [Cc]hờ\ [Bb]ạn*|CHỜ\ BẠN*) ;; *) continue ;; esac
+    _nw_at=$(mtime_of "$_nw_f")
+    case "$_nw_at" in ''|*[!0-9]*) continue ;; esac
+    [ $((_nw_now - _nw_at)) -ge "$NOW_WAIT_SECS" ] || continue
+    _nw_cov=0
+    for _nw_i in $(printf '%s\n' "$_nw_txt" | grep -o 'F-[0-9][0-9]*'); do
+      case "$_nw_feats" in *" $_nw_i "*) _nw_cov=1 ;; *) _nw_cov=0; break ;; esac
+    done
+    [ "$_nw_cov" = 1 ] && continue
+    printf '%s|%s|%s\n' "$_nw_at" "$_nw_id" "$_nw_txt"
+  done
+}
+
+# now_wait_lines <kết quả now_waits>: mỗi dòng nói rõ Master nào đang chờ gì
+now_wait_lines() {
+  printf '%s\n' "$1" | awk -F'|' 'NF >= 3 { t = $0; sub(/^[^|]*\|[^|]*\|/, "", t); printf "- [%s] %s (Master đang chờ, trả lời trong phiên chat của %s)\n", $2, t, $2 }'
+}
+
+# owner_items <dòng scan có to: owner> <kết quả now_waits>: mọi việc chờ Đại ca, mỗi dòng "<giây sửa lần cuối>|<dòng
+# hiển thị>", để nhắc việc đã chờ lâu. File việc: giờ sửa file (chỉ là ước lượng, như monitor); .now: giờ sửa .now.
+owner_items() {
+  printf '%s\n' "$1" | while IFS= read -r _oi_row; do
+    [ -n "$_oi_row" ] || continue
+    _oi_p=$(printf '%s\n' "$_oi_row" | cut -d'|' -f3)
+    printf '%s|%s\n' "$(mtime_of "$W/$_oi_p")" "$(owner_lines "$_oi_row")"
+  done
+  printf '%s\n' "$2" | while IFS= read -r _oi_row; do
+    [ -n "$_oi_row" ] || continue
+    printf '%s|%s\n' "${_oi_row%%|*}" "$(now_wait_lines "$_oi_row")"
+  done
+}
+
+# owner_remind <dòng scan có to: owner> <kết quả now_waits>: việc chờ Đại ca quá OWNER_REMIND giờ thì nhắc một tin gộp,
+# rồi chờ thêm OWNER_REMIND giờ mới nhắc lại (.run/owner.remind ghi giây của lần nhắc). Tin ghi số giờ đã chờ: Master
+# quên xoá dòng .now thì Đại ca thấy ngay là dòng cũ.
+owner_remind() {
+  [ "$OWNER_REMIND" -gt 0 ] || { rm -f "$RUN/owner.remind"; return 0; }
+  _or_now=$(date +%s); _or_lim=$((OWNER_REMIND * 3600))
+  _or_old=$(owner_items "$1" "$2" | awk -F'|' -v n="$_or_now" -v l="$_or_lim" '
+    $1 ~ /^[0-9]+$/ && n - $1 >= l { t = $0; sub(/^[^|]*\|/, "", t); printf "%s (đã chờ %d giờ)\n", t, int((n - $1) / 3600) }')
+  if [ -z "$_or_old" ]; then rm -f "$RUN/owner.remind"; return 0; fi
+  _or_last=$(cat "$RUN/owner.remind" 2>/dev/null)
+  case "$_or_last" in ''|*[!0-9]*) _or_last=0 ;; esac
+  [ $((_or_now - _or_last)) -ge "$_or_lim" ] || return 0
+  echo "$_or_now" > "$RUN/owner.remind"
+  notify "Nhắc: việc chờ Đại ca đã quá $OWNER_REMIND giờ:
+$(printf '%s\n' "$_or_old" | tr -d '`')"
+}
+
 # Liệt kê mọi file trao đổi: <to>|<status>|<đường dẫn tương đối>|<tiêu đề>
 # Một lệnh awk đọc phần đầu của mọi file, cùng quy tắc với fm, thay vì 3 lệnh fm mỗi file: trên Git Bash/Windows mỗi
 # lần mở tiến trình mất vài chục ms, mấy trăm file là thêm hàng chục giây cho một vòng quét.
@@ -285,6 +379,146 @@ wake_count() {
   [ -f "$f" ] || { echo 0; return; }
   awk -v n="$(date +%s)" '$1 > n - 3600' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
   grep -c . "$f"
+}
+
+# ---------- Kết quả lượt chạy (.run/<ID>.turn do agent.js ghi) ----------
+# Một dòng: "at=<giây> exit=<mã> reason=<ok|transient|auth|denied|quota|stopped|timeout> retry_after=<giây|0> files=<số>".
+# .run/<ID>.turnseen: dòng .turn đã xét (mỗi lượt chỉ xét một lần). .run/<ID>.retried: chữ ký file đã chạy lại một lần.
+# .run/<ID>.paused: một dòng "<dd/mm HH:MM> <lý do>[ until=<giây>]"; có until= thì watch.sh tự chạy lại khi tới giờ.
+
+# turn_val <dòng .turn> <khoá>: giá trị của khoá (rỗng nếu không có)
+turn_val() {
+  for _tv in $1; do
+    case "$_tv" in "$2="*) echo "${_tv#*=}"; return 0 ;; esac
+  done
+}
+
+# auto_agents: "<ID> <lệnh>" của mọi agent auto trong agents.txt
+auto_agents() {
+  awk '{ sub(/\r$/, "") } $0 !~ /^[[:space:]]*(#|$)/ && $3 == "auto" { id = $1; $1 = $2 = $3 = ""; sub(/^ +/, ""); print id " " $0 }' "$AGENTS"
+}
+
+# cli_key <lệnh>: "<tên công cụ>[ <biến môi trường đầu lệnh>…]", ví dụ "claude CLAUDE_CONFIG_DIR=/x". Hai agent cùng
+# khoá là cùng công cụ, cùng tài khoản: hết hạn mức thì cùng hết.
+cli_key() {
+  printf '%s\n' "$1" | awk '{
+    i = 1; if ($1 == "env") i = 2
+    e = ""
+    while (i <= NF && $i ~ /^[A-Za-z_][A-Za-z0-9_]*=/) { e = e " " $i; i++ }
+    b = $i; sub(/^.*[\/\\]/, "", b); sub(/\.(exe|cmd)$/, "", b)
+    print b e
+  }'
+}
+
+# paused_until <ID>: giây hết hạn chờ của lần tạm dừng tự hết (hạn mức), rỗng nếu không tạm dừng hay phải chờ Đại ca
+paused_until() {
+  [ -f "$RUN/$1.paused" ] || return 0
+  sed -n 's/.*until=\([0-9][0-9]*\).*/\1/p' "$RUN/$1.paused" | head -n 1
+}
+
+# paused_text <ID>: lý do tạm dừng để hiện (bỏ until=)
+paused_text() { head -n 1 "$RUN/$1.paused" 2>/dev/null | tr -d '\r' | sed 's/ *until=[0-9]*//'; }
+
+# pause_agent <ID> <lý do>: ghi .paused (thay lý do cũ)
+pause_agent() { printf '%s %s\n' "$(date '+%d/%m %H:%M')" "$2" > "$RUN/$1.paused"; }
+
+# last_log <ID>: log mới nhất của agent (tên log bắt đầu bằng ngày giờ nên thứ tự chữ là thứ tự thời gian)
+last_log() {
+  _llg=""
+  for _llg_f in "$LOGS"/*-"$1".log; do [ -f "$_llg_f" ] && _llg=$_llg_f; done
+  echo "${_llg#"$ROOT"/}"
+}
+
+# turn_handle <ID> <lệnh> <auto_agents> <giây hiện tại>: xét dòng .turn mới của agent (mỗi dòng một lần).
+# auth, denied: tạm dừng agent đó, báo một lần kèm cách sửa (chạy lại thì cũng hỏng như vậy, chỉ tốn lượt).
+# quota: tạm dừng mọi agent auto cùng công cụ, tài khoản tới giờ hồi. transient, timeout: chạy lại ở đường đánh thức
+# (retry_hint). stopped (agent.sh stop), ok: không làm gì.
+turn_handle() {
+  [ -f "$RUN/$1.turn" ] || return 0
+  _th_line=$(head -n 1 "$RUN/$1.turn" | tr -d '\r')
+  [ -n "$_th_line" ] || return 0
+  [ "$_th_line" = "$(cat "$RUN/$1.turnseen" 2>/dev/null)" ] && return 0
+  printf '%s\n' "$_th_line" > "$RUN/$1.turnseen"
+  _th_key=$(cli_key "$2")
+  _th_tool=${_th_key%% *}
+  _th_env=""; [ "$_th_key" = "$_th_tool" ] || _th_env="${_th_key#* } "
+  case "$(turn_val "$_th_line" reason)" in
+    auth)
+      case "$_th_tool" in
+        agy) _th_fix="${_th_env}agy login" ;;
+        claude) _th_fix="${_th_env}claude /login" ;;
+        *) _th_fix="${_th_env}$_th_tool rồi đăng nhập lại" ;;
+      esac
+      pause_agent "$1" "lỗi đăng nhập $_th_tool: Đại ca chạy $_th_fix"
+      notify "Tạm dừng $1: $_th_tool báo cần đăng nhập nên lượt vừa rồi không làm được gì. Đại ca đăng nhập lại ($_th_fix), rồi chạy: sh workflow/watch.sh --resume $1. Log: $(last_log "$1")" ;;
+    denied)
+      pause_agent "$1" "$_th_tool từ chối quyền: thêm quy tắc allow còn thiếu (xem log)"
+      notify "Tạm dừng $1: $_th_tool tự từ chối quyền (auto-denied) nên lượt vừa rồi không làm được gì. Xem log $(last_log "$1") tìm lệnh bị chặn, thêm quy tắc allow còn thiếu (Claude Code: permissions.allow trong .claude/settings.json), rồi chạy: sh workflow/watch.sh --resume $1" ;;
+    quota) quota_pause "$1" "$_th_line" "$_th_key" "$3" "$4" ;;
+  esac
+  return 0
+}
+
+# quota_pause <ID báo> <dòng .turn> <cli_key> <auto_agents> <giây hiện tại>: tạm dừng tới giờ hồi mọi agent auto cùng
+# khoá công cụ. Agent đang tạm dừng vì lý do khác (chờ Đại ca xem) thì giữ nguyên; đang chờ hạn mức thì chỉ gia hạn.
+# Báo một tin khi có agent mới bị tạm dừng.
+quota_pause() {
+  _qp_until=$(turn_val "$2" retry_after)
+  case "$_qp_until" in ''|*[!0-9]*|0) _qp_until=$(( $5 + QUOTA_WAIT_SECS )) ;; esac
+  # Giờ hồi đã qua: không tạm dừng, lượt hỏng được chạy lại một lần như lỗi thoáng qua
+  [ "$_qp_until" -gt "$5" ] || return 0
+  _qp_at=$(hhmm_of "$_qp_until")
+  _qp_when="${_qp_at:+lúc $_qp_at, }khoảng $(( (_qp_until - $5 + 59) / 60 )) phút nữa"
+  _qp_new=$(printf '%s\n' "$4" | while read -r _qp_id _qp_cmd; do
+    [ -n "$_qp_id" ] && [ "$(cli_key "$_qp_cmd")" = "$3" ] || continue
+    if [ -f "$RUN/$_qp_id.paused" ]; then
+      _qp_old=$(paused_until "$_qp_id")
+      [ -n "$_qp_old" ] && [ "$_qp_old" -lt "$_qp_until" ] || continue
+      pause_agent "$_qp_id" "hết hạn mức ${3%% *}, tự chạy lại $_qp_when until=$_qp_until"
+      continue
+    fi
+    pause_agent "$_qp_id" "hết hạn mức ${3%% *}, tự chạy lại $_qp_when until=$_qp_until"
+    printf ' %s' "$_qp_id"
+  done)
+  [ -n "$_qp_new" ] || return 0
+  notify "Hết hạn mức ${3%% *} (báo từ lượt của $1): tạm dừng$_qp_new tới giờ hồi ($_qp_when). watch.sh tự cho chạy lại; muốn chạy ngay: sh workflow/watch.sh --resume <ID>"
+}
+
+# turn_pass: đầu mỗi vòng quét. Agent chờ hạn mức tới giờ thì tự chạy lại (một tin gộp), rồi xét dòng .turn mới của
+# mọi agent auto (kể cả khi agent không còn việc: tạm dừng vì đăng nhập, hạn mức vẫn phải báo).
+turn_pass() {
+  _tp_list=$(auto_agents)
+  [ -n "$_tp_list" ] || return 0
+  _tp_now=$(date +%s)
+  _tp_back=$(printf '%s\n' "$_tp_list" | while read -r _tp_id _tp_cmd; do
+    _tp_u=$(paused_until "$_tp_id")
+    [ -n "$_tp_u" ] && [ "$_tp_now" -ge "$_tp_u" ] || continue
+    rm -f "$RUN/$_tp_id.paused"
+    printf ' %s' "$_tp_id"
+  done)
+  [ -z "$_tp_back" ] || notify "Hết giờ chờ hạn mức, watch.sh cho chạy lại:$_tp_back (lượt bị hạn mức ngắt được chạy lại một lần)."
+  printf '%s\n' "$_tp_list" | while read -r _tp_id _tp_cmd; do
+    [ -n "$_tp_id" ] && turn_handle "$_tp_id" "$_tp_cmd" "$_tp_list" "$_tp_now"
+  done
+  return 0
+}
+
+# retry_hint <ID> <chữ ký file đang chờ>: lượt vừa rồi bị ngắt (transient, timeout, hay quota mà nay đã hết giờ chờ) khi
+# đang làm đúng các file này: in lời nhắc cho lượt chạy lại (mã 0); chỉ một lần cho mỗi chữ ký (.retried). Dòng .turn
+# phải mới hơn lần đánh thức (giờ sửa .sig), có file được giao (lượt chỉ có lời nhắn thì thôi).
+retry_hint() {
+  [ -f "$RUN/$1.turn" ] || return 1
+  [ "$(cat "$RUN/$1.retried" 2>/dev/null)" = "$2" ] && return 1
+  _rh_line=$(head -n 1 "$RUN/$1.turn" | tr -d '\r')
+  _rh_reason=$(turn_val "$_rh_line" reason)
+  case "$_rh_reason" in transient|timeout|quota) ;; *) return 1 ;; esac
+  case "$(turn_val "$_rh_line" files)" in ''|*[!0-9]*|0) return 1 ;; esac
+  _rh_at=$(turn_val "$_rh_line" at)
+  case "$_rh_at" in ''|*[!0-9]*) return 1 ;; esac
+  _rh_woke=$(mtime_of "$RUN/$1.sig")
+  case "$_rh_woke" in ''|*[!0-9]*) _rh_woke=0 ;; esac
+  [ "$_rh_at" -ge "$_rh_woke" ] || return 1
+  echo "lượt trước bị ngắt ($_rh_reason, mã $(turn_val "$_rh_line" exit)), xem git status và bàn giao trước khi làm tiếp"
 }
 
 # has_open_question <thư mục tính năng> <giá trị blocked_by>: còn câu hỏi nào chưa closed không
@@ -400,7 +634,7 @@ lint_pending() {
       _lp_base=$(repo_base "$_lp_repo")
       [ "$(is_merged_c "$_lp_repo" "$_lp_base" "$_lp_b")" = yes ] || continue
       _lp_name=$_lp_b; [ "$_lp_repo" = . ] || _lp_name="$_lp_repo:$_lp_b"
-      printf '`%s/SPEC.md`: việc treo tới lúc làm, %s đã vào %s: %s\n' "${1#"$W"/}" "$_lp_name" "$_lp_base" "$_lp_t"
+      printf '~ `%s/SPEC.md`: việc treo tới lúc làm, %s đã vào %s: %s\n' "${1#"$W"/}" "$_lp_name" "$_lp_base" "$_lp_t"
       break
     done
   done
@@ -428,7 +662,7 @@ lint_merged_branches() {
     for _lmb_b in $_lmb_list; do
       case "$_lmb_keep" in *" $_lmb_b "*) continue ;; esac
       [ "$(is_merged_c "$_lmb_repo" "$_lmb_base" "$_lmb_b")" = yes ] || continue
-      echo "${_lmb_label}nhánh $_lmb_b đã merge vào $_lmb_base (kể cả squash): Master dọn worktree và xoá nhánh"
+      echo "~ ${_lmb_label}nhánh $_lmb_b đã merge vào $_lmb_base (kể cả squash): Master dọn worktree và xoá nhánh"
     done
   done
 }
@@ -483,9 +717,42 @@ lint_team_value() {
   fi
 }
 
-# lint: in các trạng thái bất thường, mỗi dòng một chỗ (không in gì là ổn).
-# Cách chuyền lượt bằng to: hỏng nhất ở chỗ một việc không còn ai cầm; hàm này tìm những chỗ đó.
+# lint_paused: agent đang tạm dừng chờ Đại ca xem (đánh thức quá nhiều lần, lỗi đăng nhập, bị từ chối quyền). Tạm dừng vì
+# hạn mức (có until=) tự hết nên không báo. lint_notify nhận ra dòng này qua chữ "agent <ID> đang tạm dừng: ".
+lint_paused() {
+  for _lpa_f in "$RUN"/*.paused; do
+    [ -f "$_lpa_f" ] || continue
+    _lpa_id=${_lpa_f##*/}; _lpa_id=${_lpa_id%.paused}
+    case "$ids" in *" $_lpa_id "*) ;; *) continue ;; esac
+    [ -z "$(paused_until "$_lpa_id")" ] || continue
+    echo "! agent $_lpa_id đang tạm dừng: $(paused_text "$_lpa_id"); xong thì chạy: sh workflow/watch.sh --resume $_lpa_id"
+  done
+}
+
+# lint_slot_locks: khoá slot của run.sh (.run/slots/<n>/holder, dòng worktree=<đường dẫn>) mà worktree đã bị xoá: chỉ
+# báo, không xoá (run.sh slot tự lấy lại khoá mồ côi khi cần)
+lint_slot_locks() {
+  for _lsl_h in "$RUN"/slots/*/holder; do
+    [ -f "$_lsl_h" ] || continue
+    _lsl_n=${_lsl_h%/holder}; _lsl_n=${_lsl_n##*/}
+    _lsl_wt=$(sed -n 's/^worktree=//p' "$_lsl_h" | tail -n 1 | tr -d '\r')
+    [ -n "$_lsl_wt" ] && [ ! -d "$_lsl_wt" ] || continue
+    echo "~ slot $_lsl_n: khoá mồ côi (worktree $_lsl_wt không còn), run.sh slot sẽ tự lấy lại"
+  done
+}
+
+# lint: in các trạng thái bất thường, mỗi dòng một chỗ (không in gì là ổn), mỗi dòng có tiền tố mức độ: "! " chặn tiến
+# độ, "~ " dọn dẹp. Dòng nào chưa có tiền tố là "!": xếp nhầm một lỗi thật vào nhóm dọn dẹp thì nó bị im, nên mặc định
+# là chặn. Dòng "!" in trước. Chạy trong một tiến trình con (đường ống): biến lint_all đặt không lọt ra ngoài.
 lint() {
+  lint_all | awk 'NF == 0 { next }
+    /^~ / { h[++n] = $0; next }
+    { if ($0 !~ /^! /) $0 = "! " $0; print }
+    END { for (i = 1; i <= n; i++) print h[i] }'
+}
+
+# lint_all: mọi phép kiểm. Cách chuyền lượt bằng to: hỏng nhất ở chỗ một việc không còn ai cầm; hàm này tìm những chỗ đó.
+lint_all() {
   # Kết quả dò merge chỉ đúng cho lần lint này (nhánh, fetch có thể đã đổi)
   rm -f "$RUN/ismerged.cache"
   # Hook chặn mọi git push là lớp bảo vệ cho mọi công cụ AI; chưa cài thì Đại ca phải cài (agent không tự cài)
@@ -572,6 +839,10 @@ lint() {
   lint_port_offsets
   [ "$HOME_MODE" = 1 ] && lint_home
   lint_now
+  lint_paused
+  lint_slot_locks
+  # update-kit gặp bản cài cũ (luật chung còn nằm trong DECISIONS.md) thì để bản mới cạnh đó
+  [ -f "$W/DECISIONS.kit-new.md" ] && echo "~ DECISIONS.kit-new.md: bản cài theo khuôn cũ, Master tách luật chung theo KIT-CHANGES.md rồi xoá file này"
   lint_merged_branches
   return 0
 }
@@ -738,15 +1009,20 @@ EOF
   say "Mở cửa sổ cho $id ($role)."
 }
 
-wake() { # wake <id> <vai> <lệnh> <danh sách file>
-  id="$1"; role="$2"; cmd="$3"; files="$4"
+wake() { # wake <id> <vai> <lệnh> <danh sách file> [lời nhắc kèm theo, ví dụ khi chạy lại lượt bị ngắt]
+  id="$1"; role="$2"; cmd="$3"; files="$4"; _wk_msg=${5:-}
   # Nếu agent dùng claude, agy hoặc opencode và có agent.js, đánh thức qua agent.js để lưu & dùng lại session cũ.
   if [ -f "$W/agent.js" ] && command -v node >/dev/null 2>&1; then
     for tok in $cmd; do
       case "$(basename "$tok" 2>/dev/null)" in
         claude|agy|opencode)
           file_csv=$(printf '%s\n' "$files" | awk 'NF { printf "%s%s", (n++ ? "," : ""), $0 }')
-          node "$W/agent.js" wake "$id" --files "$file_csv" --timeout "$TIMEOUT"
+          # --from watch.sh: lời nhắc không phải tin của Đại ca, không ghi vào khung trò chuyện như tin Đại ca
+          if [ -n "$_wk_msg" ]; then
+            node "$W/agent.js" wake "$id" --files "$file_csv" --timeout "$TIMEOUT" --msg "$_wk_msg" --from watch.sh
+          else
+            node "$W/agent.js" wake "$id" --files "$file_csv" --timeout "$TIMEOUT"
+          fi
           _wk_rc=$?
           case $_wk_rc in
             0) return 0 ;;
@@ -769,6 +1045,7 @@ wake() { # wake <id> <vai> <lệnh> <danh sách file>
   fi
   job_of "$files" > "$RUN/$id.job"
   prompt=$(make_prompt "$id" "$role" "$files")
+  [ -z "$_wk_msg" ] || prompt="$prompt Lời nhắn từ watch.sh: $_wk_msg."
   log="$LOGS/$(date '+%Y%m%d-%H%M%S')-$id.log"
   tcmd=""
   [ "$TIMEOUT" -gt 0 ] && [ "$HAS_TIMEOUT" = 1 ] && tcmd="timeout ${TIMEOUT}m"
@@ -799,11 +1076,19 @@ write_status() { # write_status <kết quả scan>
     echo "## Chờ bạn"
     echo
     owner=$(echo "$data" | awk -F'|' '$1=="owner"')
-    if [ -n "$owner" ]; then owner_lines "$owner"; else echo "Không có."; fi
+    [ -z "$owner" ] || owner_lines "$owner"
+    [ -z "${NOW_WAITS:-}" ] || now_wait_lines "$NOW_WAITS"
+    [ -n "$owner" ] || [ -n "${NOW_WAITS:-}" ] || echo "Không có."
     echo
     echo "## Bất thường"
     echo
-    if [ -s "$RUN/lint.txt" ]; then sed 's/^/- /' "$RUN/lint.txt"; else echo "Không có."; fi
+    # Dòng chặn tiến độ trước, dòng dọn dẹp gom dưới một mục (lint.txt của bản cũ không có tiền tố: coi là chặn)
+    if [ -s "$RUN/lint.txt" ]; then
+      awk '/^~ / { h[++n] = substr($0, 3); next } NF { sub(/^! /, ""); print "- " $0 }
+           END { if (n) { print "- Dọn dẹp, không gấp (" n " dòng):"; for (i = 1; i <= n; i++) print "  - " h[i] } }' "$RUN/lint.txt"
+    else
+      echo "Không có."
+    fi
     echo
     echo "## Agent"
     echo
@@ -812,7 +1097,7 @@ write_status() { # write_status <kết quả scan>
     grep -v '^[[:space:]]*#' "$AGENTS" | grep -v '^[[:space:]]*$' | while read -r id role mode rest; do
       n=$(echo "$data" | awk -F'|' -v a="$id" '$1==a' | grep -c . )
       running="không"; running "$id" && running="**đang chạy**"
-      [ -f "$RUN/$id.paused" ] && running="⏸ **tạm dừng** từ $(cat "$RUN/$id.paused"), chạy lại: \`sh workflow/watch.sh --resume $id\`"
+      [ -f "$RUN/$id.paused" ] && running="⏸ **tạm dừng** từ $(paused_text "$id"), chạy lại: \`sh workflow/watch.sh --resume $id\`"
       list=$(echo "$data" | awk -F'|' -v a="$id" '$1==a {printf "%s ", $3}')
       warn=""
       if [ "$n" -gt 0 ] && ! running "$id" && [ -f "$RUN/$id.sig" ] && [ "$mode" = "auto" ]; then
@@ -866,11 +1151,13 @@ LAST_LINT=0; LAST_LINT_SIG=""; LINT_EVERY=300
 lint_sig() {
   if [ "$HOME_MODE" = 1 ]; then _ls_repos=$(repo_names 2>/dev/null); else _ls_repos=". $(unit_sub_repos)"; fi
   {
-    for f in "$W"/F-*/*.md "$W"/F-*/*/*.md "$RUN"/*.now "$RUN"/*.hist "$AGENTS" "$W/project.conf" "$REPOS" \
+    for f in "$W"/F-*/*.md "$W"/F-*/*/*.md "$RUN"/*.now "$RUN"/*.hist "$RUN"/*.paused "$RUN"/slots/*/holder \
+             "$AGENTS" "$W/project.conf" "$REPOS" "$W/DECISIONS.kit-new.md" \
              "$W"/stack/*.sh "$W"/streams/*.conf "$W/hooks/pre-push" "$W/hooks/install.sh"; do
       [ -f "$f" ] && printf '%s\n' "$f"
     done
-    cat "$W"/F-*/*.md "$W"/F-*/*/*.md "$RUN"/*.now "$RUN"/*.hist "$AGENTS" "$W/project.conf" "$REPOS" \
+    cat "$W"/F-*/*.md "$W"/F-*/*/*.md "$RUN"/*.now "$RUN"/*.hist "$RUN"/*.paused "$RUN"/slots/*/holder \
+        "$AGENTS" "$W/project.conf" "$REPOS" \
         "$W"/stack/*.sh "$W"/streams/*.conf "$W/hooks/pre-push" "$W/hooks/install.sh" 2>/dev/null
     for _ls_n in $_ls_repos; do
       if [ "$_ls_n" = . ]; then _ls_d=$ROOT; else _ls_d="$ROOT/$_ls_n"; fi
@@ -889,6 +1176,8 @@ tick() {
   # Đội và Master của từng tính năng: đọc một lần mỗi vòng, tra trong vòng lặp bằng case
   TEAMS_KV=$(teams_kv); FMASTERS_KV=$(feature_masters_kv)
   beat
+  # Lượt auto vừa kết thúc vì lỗi công cụ, hạn mức: tạm dừng (hay tự chạy lại khi hết giờ chờ) trước khi đánh thức ai
+  turn_pass
   # Agent trong agents.txt
   grep -v '^[[:space:]]*#' "$AGENTS" | grep -v '^[[:space:]]*$' | while read -r id role mode cmd; do
     # subagent: Master tự gọi trong phiên chat của nó, watch.sh không đánh thức và không báo
@@ -896,7 +1185,7 @@ tick() {
     # Dọn dấu "đang chạy" của tiến trình đã chết (ví dụ cửa sổ bị đóng bằng nút X)
     [ -f "$RUN/$id.pid" ] && ! running "$id" && rm -f "$RUN/$id.pid"
     files=$(echo "$data" | awk -F'|' -v a="$id" '$1==a {print $3}')
-    [ -n "$files" ] || { rm -f "$RUN/$id.sig" "$RUN/$id.queued" "$RUN/$id.served"; continue; }
+    [ -n "$files" ] || { rm -f "$RUN/$id.sig" "$RUN/$id.queued" "$RUN/$id.served" "$RUN/$id.retried"; continue; }
     [ "$mode" = "auto" ] && running "$id" && continue
     # Chữ ký tính trên MỌI file đang chờ agent, trước khi lọc theo đội: người chung luân phiên Master nên danh sách đã
     # lọc đổi mỗi vòng, tính trên đó thì vòng nào cũng "có gì mới" và agent bị đánh thức, bị báo lặp mãi. Tính trên cả
@@ -911,7 +1200,7 @@ tick() {
       # Luật đội: chỉ việc của đúng Master; người chung mỗi lượt làm cho một Master
       narrow_files "$id" "$files"
       files=$NARROWED
-      [ -n "$files" ] || { rm -f "$RUN/$id.sig" "$RUN/$id.queued" "$RUN/$id.served"; continue; }
+      [ -n "$files" ] || { rm -f "$RUN/$id.sig" "$RUN/$id.queued" "$RUN/$id.served" "$RUN/$id.retried"; continue; }
     fi
     if [ "$mode" = "window" ] && running "$id"; then
       # Cửa sổ đang mở: agent tự sửa file của nó là bình thường; chỉ báo khi có FILE MỚI chờ nó
@@ -923,12 +1212,20 @@ tick() {
       continue
     fi
     s=$(sig_of "$all_files")
+    hint=""
     if [ -f "$RUN/$id.sig" ] && [ "$s" = "$(cat "$RUN/$id.sig")" ]; then
-      # Không file nào đổi. Người chung có việc của nhiều Master: lượt trước chỉ làm cho một Master, Master còn lại chưa
-      # được giao lần nào ở trạng thái này (kể cả khi lượt trước hỏng, không đổi file) thì giao; mỗi Master một lần
-      # mỗi trạng thái (.run/<id>.served), hết thì thôi như cũ. Không có Master để chọn thì thôi luôn.
-      [ -n "$PICK" ] || continue
-      grep -qxF "$PICK" "$RUN/$id.served" 2>/dev/null && continue
+      # Không file nào đổi. Lượt auto vừa rồi bị ngắt giữa chừng (lỗi thoáng qua, quá giờ, hạn mức đã hồi): chạy lại
+      # đúng một lần, kèm lời nhắc kiểm trạng thái dở dang (retry_hint).
+      if [ "$mode" = "auto" ] && hint=$(retry_hint "$id" "$s"); then
+        :
+      else
+        hint=""
+        # Người chung có việc của nhiều Master: lượt trước chỉ làm cho một Master, Master còn lại chưa được giao lần
+        # nào ở trạng thái này (kể cả khi lượt trước hỏng, không đổi file) thì giao; mỗi Master một lần mỗi trạng thái
+        # (.run/<id>.served), hết thì thôi như cũ. Không có Master để chọn thì thôi luôn.
+        [ -n "$PICK" ] || continue
+        grep -qxF "$PICK" "$RUN/$id.served" 2>/dev/null && continue
+      fi
     else
       rm -f "$RUN/$id.served"
     fi
@@ -945,17 +1242,22 @@ tick() {
       # Đang tạm dừng: chờ chủ dự án xem rồi chạy --resume
       [ -f "$RUN/$id.paused" ] && continue
       if [ "$MAXWAKES" -gt 0 ] && [ "$(wake_count "$id")" -ge "$MAXWAKES" ]; then
-        date '+%d/%m %H:%M' > "$RUN/$id.paused"
+        pause_agent "$id" "đánh thức $MAXWAKES lần trong 1 giờ mà vẫn còn việc chờ, có thể đang lặp"
         notify "Tạm dừng $id ($role): đã đánh thức $MAXWAKES lần trong 1 giờ mà vẫn còn việc chờ nó, có thể đang lặp. Xem log trong workflow/logs/ và các file: $(echo $files). Xong thì chạy: sh workflow/watch.sh --resume $id"
         continue
       fi
       date +%s >> "$RUN/$id.wakes"
     fi
     echo "$s" > "$RUN/$id.sig"
+    # Ghi trước khi đánh thức: agent.js từ chối (mã 6) thì vòng sau không thử chạy lại mãi
+    if [ -n "$hint" ]; then
+      echo "$s" > "$RUN/$id.retried"
+      say "Chạy lại $id một lần: $hint."
+    fi
     case "$mode" in
       # .job của lượt chạy qua agent.js do agent.js ghi; wake ghi khi phải chạy lệnh thô. Không đánh thức được (mã 3, 6)
       # thì không tính là lượt của Master nào (không ghi .lastm)
-      auto) wake "$id" "$role" "$cmd" "$files" || continue ;;
+      auto) wake "$id" "$role" "$cmd" "$files" "$hint" || continue ;;
       window) job_of "$files" > "$RUN/$id.job"; echo "$files" > "$RUN/$id.list"; open_window "$id" "$role" "$cmd" "$files" ;;
       *)
         make_prompt "$id" "$role" "$files" > "$RUN/$id.prompt"
@@ -969,18 +1271,22 @@ tick() {
     esac
     [ -n "$PICK" ] && { echo "$PICK" > "$RUN/$id.lastm"; echo "$PICK" >> "$RUN/$id.served"; }
   done
-  # Việc chờ chủ dự án
-  ofiles=$(echo "$data" | awk -F'|' '$1=="owner" {print $3}')
-  if [ -n "$ofiles" ]; then
-    s=$(sig_of "$ofiles")
+  # Việc chờ chủ dự án: file to: owner, và Master đang "Chờ bạn" trong .now (chọn phương án, chờ push…)
+  orows=$(echo "$data" | awk -F'|' '$1=="owner"')
+  ofiles=$(echo "$orows" | awk -F'|' 'NF {print $3}')
+  NOW_WAITS=$(now_waits "$orows")
+  if [ -n "$ofiles" ] || [ -n "$NOW_WAITS" ]; then
+    # Chữ ký theo ID và nội dung dòng .now, không theo giờ sửa: Master ghi lại đúng dòng cũ thì không báo lại
+    s="$(sig_of "$ofiles") $(printf '%s\n' "$NOW_WAITS" | cut -d'|' -f2- | cksum | awk '{print $1}')"
     if [ ! -f "$RUN/owner.sig" ] || [ "$s" != "$(cat "$RUN/owner.sig")" ]; then
       echo "$s" > "$RUN/owner.sig"
       notify "Cần bạn:
-$(owner_lines "$(echo "$data" | awk -F'|' '$1=="owner"')" | tr -d '`')"
+$({ [ -z "$orows" ] || owner_lines "$orows"; [ -z "$NOW_WAITS" ] || now_wait_lines "$NOW_WAITS"; } | tr -d '`')"
     fi
   else
     rm -f "$RUN/owner.sig"
   fi
+  owner_remind "$orows" "$NOW_WAITS"
   beat
   # Trạng thái bất thường: ghi cho STATUS.md và monitor, báo khi danh sách thay đổi. Đây là bước nặng nhất (nhiều lệnh
   # fm, git): chỉ chạy lại khi lint_sig đổi, khi quá LINT_EVERY giây (lint kiểm "chờ quá STALE giờ", theo đồng hồ), hay
@@ -991,17 +1297,32 @@ $(owner_lines "$(echo "$data" | awk -F'|' '$1=="owner"')" | tr -d '`')"
     lint > "$RUN/lint.tmp" && mv "$RUN/lint.tmp" "$RUN/lint.txt"
     beat
   fi
-  if [ -s "$RUN/lint.txt" ]; then
-    s=$(cksum < "$RUN/lint.txt" | awk '{print $1}')
-    if [ ! -f "$RUN/lint.sig" ] || [ "$s" != "$(cat "$RUN/lint.sig")" ]; then
-      echo "$s" > "$RUN/lint.sig"
-      notify "Bất thường trong workflow (xem STATUS.md hoặc monitor; nói với Master \"Xử lý việc đang chờ\"):
-$(sed 's/^/- /' "$RUN/lint.txt" | tr -d '`')"
+  lint_notify
+  write_status "$data"
+}
+
+# lint_notify: chỉ báo khi tập dòng "!" (chặn tiến độ) đổi. Dòng agent tạm dừng đã được báo kèm cách sửa ngay lúc tạm
+# dừng nên không tính. Dòng "~" (dọn dẹp) chỉ báo số dòng, tối đa một lần mỗi ngày (.run/lint.house ghi ngày đã báo):
+# 41 dòng "nhánh đã merge" gửi lại cả danh sách mỗi lần đổi làm chìm dòng báo kẹt thật.
+lint_notify() {
+  _lnt_block=$(grep -v '^~ ' "$RUN/lint.txt" 2>/dev/null | grep -v '^! agent [^ ]* đang tạm dừng: ')
+  if [ -n "$_lnt_block" ]; then
+    _lnt_s=$(printf '%s\n' "$_lnt_block" | cksum | awk '{print $1}')
+    if [ ! -f "$RUN/lint.sig" ] || [ "$_lnt_s" != "$(cat "$RUN/lint.sig")" ]; then
+      echo "$_lnt_s" > "$RUN/lint.sig"
+      notify "Bất thường cần xử lý (xem STATUS.md hoặc monitor; nói với Master \"Xử lý việc đang chờ\"):
+$(printf '%s\n' "$_lnt_block" | sed 's/^! //; s/^/- /' | tr -d '`')"
     fi
   else
     rm -f "$RUN/lint.sig"
   fi
-  write_status "$data"
+  _lnt_house=$(grep -c '^~ ' "$RUN/lint.txt" 2>/dev/null)
+  case "$_lnt_house" in ''|*[!0-9]*) _lnt_house=0 ;; esac
+  _lnt_day=$(date +%Y%m%d)
+  if [ "$_lnt_house" -gt 0 ] && [ "$(cat "$RUN/lint.house" 2>/dev/null)" != "$_lnt_day" ]; then
+    echo "$_lnt_day" > "$RUN/lint.house"
+    notify "Dọn dẹp: $_lnt_house dòng (nhánh đã merge, việc treo tới lúc làm, khoá slot mồ côi…), không gấp. Xem STATUS.md mục Bất thường; Master dọn khi rảnh."
+  fi
 }
 
 # ---------- Chạy liên tục: một bản duy nhất, nhịp tim, kèm monitor ----------
@@ -1183,7 +1504,8 @@ done
 if [ "$STOP" = 1 ]; then do_stop; exit 0; fi
 if [ "$LINT" = "1" ]; then
   out=$(lint)
-  if [ -n "$out" ]; then echo "Bất thường:"; echo "$out" | sed 's/^/- /'; exit 1; fi
+  # Mã 1 khi có bất kỳ dòng nào (cả dòng dọn dẹp), như bản cũ
+  if [ -n "$out" ]; then echo "Bất thường (! chặn tiến độ, ~ dọn dẹp, không gấp):"; echo "$out" | sed 's/^/- /'; exit 1; fi
   echo "Không có gì bất thường."; exit 0
 fi
 if [ "$ONCE" = "1" ]; then tick; exit 0; fi

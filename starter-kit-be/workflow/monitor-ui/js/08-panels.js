@@ -49,7 +49,7 @@ function renderNeed(){
 function needItems(box,{anom,paused,ow}){
  if(anom.length||paused.length){const b=el('div','ask');b.dataset.key='need:anom';
   b.append(el('p','act','Bất thường ('+(anom.length+paused.length)+')'),el('p','muted','watch.sh phát hiện. Nói với Master: "Xử lý việc đang chờ", hoặc tự xem file.'));
-  paused.forEach(a=>{const p=el('p',null,a.id+' đang tạm dừng vì bị đánh thức quá nhiều lần. Xem log, rồi chạy: ');p.append(el('code',null,'sh workflow/watch.sh --resume '+a.id));b.append(p)});
+  paused.forEach(a=>{const p=el('p',null,a.id+' đang tạm dừng: '+pauseWhy(a)+'. '+(a.pausedUntil?'watch.sh tự chạy lại khi tới giờ; muốn chạy ngay: ':'Xem log, sửa xong thì chạy: '));p.append(el('code',null,'sh workflow/watch.sh --resume '+a.id));b.append(p)});
   anom.forEach(t=>b.append(el('p',null,'• '+t)));box.append(b)}
  if(!S.hasWorkflow){box.append(el('p','muted','Không thấy thư mục workflow/. Hãy chạy monitor tại thư mục dự án.'));return}
  S.owner.forEach(o=>box.append(ownerItem(o)));
@@ -199,9 +199,15 @@ document.addEventListener('keydown',e=>{
  else if(!$('#help').hidden)setHelpOpen(false,true);
  else if(openId)closeDetail();
 });
+// Lý do tạm dừng (monitor.js đọc .run/<ID>.paused). Bản cũ của watch.sh chỉ ghi ngày giờ, lý do duy nhất khi ấy là
+// đánh thức quá nhiều lần
+function pauseWhy(a){
+ const t=String(a.pausedWhy||'').replace(/^\d\d\/\d\d \d\d:\d\d\s*/,'');
+ return t||'bị đánh thức quá nhiều lần';
+}
 // Trạng thái chạy của agent trong bảng chi tiết. Master chạy trong phiên chat: lấy dòng .now
 function runLine(a){
- if(a.paused)return 'Tạm dừng (đánh thức quá nhiều lần): sh workflow/watch.sh --resume '+a.id;
+ if(a.paused)return 'Tạm dừng ('+pauseWhy(a)+'): sh workflow/watch.sh --resume '+a.id;
  if(a.running)return a.sub?'Đang chạy: Master gọi subagent ('+a.sub+')':'Đang chạy';
  if(a.now)return masterLine({id:a.id,text:a.now,at:a.nowAt}).replace(/^MASTER \S+: /,'');
  return 'Không chạy';

@@ -231,6 +231,23 @@ function readHome() {
   return { repos, streams };
 }
 
+// .run/lint.txt của watch.sh: mỗi dòng có tiền tố "! " (chặn tiến độ) hay "~ " (dọn dẹp); bản cũ không có tiền tố thì
+// coi là chặn. Giữ dạng cũ cho giao diện (anomalies là mảng chữ): dòng chặn trước, dòng dọn dẹp sau và mở đầu bằng
+// "Dọn dẹp: "; anomaliesBlocking là số dòng chặn ở đầu mảng. Bỏ dòng "agent <ID> đang tạm dừng: …": giao diện đã hiện
+// agent tạm dừng (kèm lý do) ở mục riêng.
+function readAnomalies() {
+  const block = [], house = [];
+  for (const raw of read(path.join(W, '.run', 'lint.txt')).split(/\r?\n/)) {
+    const line = raw.replace(/`/g, '').trim();
+    if (!line) continue;
+    if (line.startsWith('~ ')) { house.push('Dọn dẹp: ' + line.slice(2)); continue; }
+    const text = line.replace(/^! /, '');
+    if (/^agent \S+ đang tạm dừng: /.test(text)) continue;
+    block.push(text);
+  }
+  return { anomalies: [...block, ...house], anomaliesBlocking: block.length };
+}
+
 // Master ghi .run/<ID>.now một dòng: đang làm gì, hoặc "Chờ bạn: …". Rỗng là phiên rảnh hay đã xong.
 function readMasters() {
   const out = [];
@@ -334,13 +351,18 @@ function state() {
     a.running = !!(lg && !lg.finished && fs.existsSync(path.join(W, '.run', a.id + '.pid')));
     // Vừa đánh thức, tiến trình đã có mà log của lượt chưa kịp tạo: vẫn là đang chạy (kẻo trang cho gửi tin thứ hai ngay)
     if (!a.running) {
-      const pidFile = path.join(W, '.run', a.id + '.pid'), pid = Number(read(pidFile).trim());
+      // agent.js ghi được "<pid> ns=… boot=…": chỉ chữ đầu là pid
+      const pidFile = path.join(W, '.run', a.id + '.pid'), pid = Number(read(pidFile).trim().split(/\s+/)[0]);
       try {
         if (pid > 0 && (!lg || fs.statSync(pidFile).mtimeMs >= Date.parse(lg.mtime || 0))) { process.kill(pid, 0); a.running = true; }
       } catch {}
     }
     a.lastLog = lg; a.pending = []; a.features = [];
     a.paused = fs.existsSync(path.join(W, '.run', a.id + '.paused'));
+    // .paused: "<dd/mm HH:MM> <lý do>[ until=<giây>]" (bản cũ chỉ có ngày giờ); until= là chờ hạn mức, watch.sh tự chạy lại
+    const pausedLine = a.paused ? read(path.join(W, '.run', a.id + '.paused')).split(/\r?\n/)[0] : '';
+    a.pausedWhy = pausedLine.replace(/\s*until=\d+/, '').trim();
+    a.pausedUntil = (Number((pausedLine.match(/until=(\d+)/) || [])[1]) || 0) * 1000;
     a.cliTool = detectCliTool(a.mode, a.note);
     a.session = readAgentSession(a.id);
     // Subagent do Master gọi không có pid hay log của watch.sh: Master ghi .run/<id>.sub ("F-001 T-01") lúc gọi,
@@ -385,8 +407,8 @@ function state() {
   return {
     project: DEMO ? 'XEM THỬ (dữ liệu giả)' : path.basename(ROOT), now: new Date().toISOString(),
     hasWorkflow: isDir(W), agents, features, owner, unknown: [...unknown], masters, watch: readWatch(), home: readHome(),
-    // Do watch.sh ghi mỗi lần quét (việc không ai cầm, status/to lệch, thiếu Nguồn:, chờ quá lâu)
-    anomalies: read(path.join(W, '.run', 'lint.txt')).split(/\r?\n/).filter(Boolean).map(s => s.replace(/`/g, '')),
+    // Do watch.sh ghi mỗi lần quét (việc không ai cầm, status/to lệch, thiếu Nguồn:, chờ quá lâu): xem readAnomalies
+    ...readAnomalies(),
     // Phiên bản giao diện: tab đang mở thấy v khác lần đầu thì tự tải lại trang (uiVersion() ở cuối file)
     v: uiVersion(),
   };
