@@ -1,5 +1,11 @@
 {
   "attribution": { "commit": "", "pr": "" },
+  "sandbox": {
+    "excludedCommands": [
+      "sh workflow/agent.sh *",
+      "sh workflow/watch.sh *"
+    ]
+  },
   "permissions": {
     "allow": [
       "Bash(git status:*)",

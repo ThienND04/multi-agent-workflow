@@ -238,6 +238,22 @@ merge_claude_settings() {
         added++;
       }
     }
+    // sandbox.excludedCommands của kit (agent.sh, watch.sh phải chạy ngoài sandbox để worker nền không bị giết): thêm
+    // mục còn thiếu, không đụng các khoá sandbox khác của dự án. Khối sandbox hỏng (không phải object) thì để nguyên.
+    const kitExcluded = src.sandbox && Array.isArray(src.sandbox.excludedCommands) ? src.sandbox.excludedCommands : [];
+    const sandboxOk = dst.sandbox === undefined || (dst.sandbox !== null && typeof dst.sandbox === "object" && !Array.isArray(dst.sandbox));
+    if (sandboxOk && kitExcluded.length && (!dst.sandbox || dst.sandbox.excludedCommands === undefined || Array.isArray(dst.sandbox.excludedCommands))) {
+      const excluded = (dst.sandbox && dst.sandbox.excludedCommands) || [];
+      const haveExcluded = new Set(excluded);
+      for (const item of kitExcluded) {
+        if (haveExcluded.has(item)) continue;
+        excluded.push(item);
+        haveExcluded.add(item);
+        added++;
+        dst.sandbox = dst.sandbox || {};
+        dst.sandbox.excludedCommands = excluded;
+      }
+    }
     if (added > 0 && !dry) {
       fs.writeFileSync(process.argv[2], JSON.stringify(dst, null, 2) + "\n", "utf8");
     }

@@ -5,6 +5,16 @@ Mỗi mục có tiêu đề `## <phiên bản> <tên>` và phần **Việc cho d
 `sh update-kit.sh <thư mục dự án>` in các mục mới hơn `workflow/.kit-version` của dự án rồi ghi phiên bản mới.
 Phiên bản dạng `YYYY.MM.DD.NN`; mục mới đặt trên cùng và đổi `workflow/.kit-version` của kit cho khớp.
 
+## 2026.12.02.04 run.sh chỉ in tóm tắt test, lệnh nền của Master chạy ngoài sandbox
+
+- **`run.sh test|e2e|lint|build` in bản tóm tắt**: lệnh thật vẫn chạy y nguyên (đúng một lệnh, không thêm cờ) và mã thoát giữ nguyên, nhưng đầu ra đầy đủ ghi vào `<worktree>/.run-logs/<động từ>-<unit>-<ngày giờ>.log` (git bỏ qua, giữ 20 file mới nhất mỗi cặp động từ, unit). Màn hình chỉ có `exit code:`, dòng tổng Jest/Vitest/Go, khối test đỏ (tối đa 40 dòng), dòng coverage `All files` và của file đã đổi, rồi `log=<đường dẫn>`. Agent cần chi tiết thì đọc log bằng công cụ Read, không chạy lại cả bộ test. Unit dùng công cụ khác khai `stack_<động từ>_summary` (nhận đường dẫn log ở `$1`) để thay bộ lọc có sẵn.
+- **`.claude/settings.json` của kit có thêm `sandbox.excludedCommands`** cho `sh workflow/agent.sh *` và `sh workflow/watch.sh *`: Master gọi hai lệnh này ngoài sandbox của Claude Code nên worker nền không còn bị giết khi lệnh xong. `update-kit` chỉ thêm mục còn thiếu vào danh sách của dự án, giữ nguyên các khoá `sandbox` khác. Lệnh vẫn qua quy tắc quyền và hàng rào lệnh `guard.cjs` như thường.
+
+**Việc cho dự án**
+- Chạy `update-kit` để nhận khoá `sandbox.excludedCommands` (xem diff `.claude/settings.json` nếu dự án có cấu hình sandbox riêng). Nếu sandbox do quản trị viên bắt buộc thì mục trong `.claude/settings.json` bị Claude Code bỏ qua: thêm hai mục đó vào `~/.claude/settings.json`.
+- Master phải gọi đúng dạng `sh workflow/agent.sh wake <ID>` (một lệnh riêng, không kèm `cd`, `&&`, chuyển hướng, biến đầu lệnh) thì mới khớp mục loại khỏi sandbox.
+- Unit dùng bộ test không phải Jest, Vitest, Go thì khai `stack_test_summary` trong `workflow/stack/<unit>.sh` (không khai thì in 80 dòng cuối của log).
+
 ## 2026.12.02.03 Luật kit tách khỏi file dự án, phiên tự thay khi ngữ cảnh to, lượt hỏng, thông báo, khoá slot
 
 - **Luật chung của kit nằm trong `workflow/roles/`** (`checks.md`: lệnh code, kiểm thật, slot, commit, review; `session.md`: luật phiên). `CLAUDE.md`, `GEMINI.md` chỉ còn các dòng `@` trỏ tới `AGENTS.md` và `workflow/roles/session.md`; `DECISIONS.md` chỉ còn dữ liệu của dự án. Cập nhật kit ghi đè `roles/` nên luật mới tới được dự án.
@@ -21,9 +31,8 @@ Phiên bản dạng `YYYY.MM.DD.NN`; mục mới đặt trên cùng và đổi `
 - Unit không được dùng slot thấp (ví dụ teardown ở slot 0 xoá Redis DB 0 dùng chung) thì thêm `UNIT_MIN_SLOT=1` vào `workflow/stack/<unit>.sh`. Sửa dòng "slot 0 của Master" còn sót ở `DECISIONS.md` và `stack/<unit>.md`.
 - Chép luật code của Đại ca (từ `OWNER-RULES.md`, kèm ví dụ) vào mục "Luật code của Đại ca" của từng `workflow/stack/<unit>.md` (Master làm, Đại ca duyệt).
 - Khoá mới của `project.conf`, tuỳ chọn (thiếu thì dùng mặc định): `SESSION_MAX_CTX=150000`, `SESSION_IDLE_MIN=60`, `SESSION_IDLE_CTX=60000`, `OWNER_REMIND=4`, `WAKE_INIT_WAIT_MS=8000`, `FAIL_AUTH_RE`, `FAIL_DENIED_RE`, `FAIL_QUOTA_RE`.
-- Gọi `agent.sh wake` từ trong sandbox của Claude Code sẽ báo lỗi mã 4: chạy ngoài sandbox, hay thêm lệnh vào danh sách lệnh loại khỏi sandbox của Claude Code (kit chưa tự thêm).
+- Gọi `agent.sh wake` từ trong sandbox của Claude Code sẽ báo lỗi mã 4 (bản `2026.12.02.04` đã thêm khoá loại hai lệnh này khỏi sandbox).
 - Mở phiên Master mới để đọc lại `roles/`.
-- Chưa có trong bản này: `run.sh test` chỉ in tóm tắt, ghi log đầy đủ ra file (còn chờ làm).
 
 ## 2026.12.02.02 Khung trò chuyện trên monitor
 
