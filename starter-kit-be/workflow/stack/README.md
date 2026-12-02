@@ -70,6 +70,7 @@ stack_slot_env() { echo "PORT=$SLOT_PORT"; echo "MONGO_URI=mongodb://localhost:2
 | `stack_smoke` | `smoke` | Chạy thử cố định cho `cli`, hoặc `worker` có chế độ chạy một lần có giới hạn (`--once`/drain + timeout, tự thoát): một lệnh, đầu vào cố định, in kết quả để so với mong đợi. Worker chạy dài hạn dùng `stack_serve` (theo `workflow/roles/checks.md` mục 2), không để `smoke` treo vô hạn |
 | `stack_lint` | `lint` | Lint, kiểm định dạng (chỉ kiểm, không sửa file). Kiểm `node_modules` nếu có `package.json` |
 | `stack_doctor` | `doctor` | Kiểm tra bổ sung riêng của unit (ví dụ kết nối DB/Redis/Docker container, công cụ phụ thuộc), gọi sau phần kiểm `UNIT_TOOLS` và trạng thái `SLOT_PORT` của `run.sh doctor` |
+| `stack_test_summary`, `stack_e2e_summary`, `stack_lint_summary`, `stack_build_summary` | `test`, `e2e`, `lint`, `build` | Tuỳ chọn. `run.sh` ghi đầu ra đầy đủ vào `<wt>/.run-logs/` và tự lọc tóm tắt cho Jest, Vitest, Go; unit dùng công cụ khác (pytest, cargo…) khai hàm này nhận đường dẫn log ở `$1` và in tóm tắt thay bộ lọc có sẵn. `run.sh` vẫn in `exit code:` và `log=` quanh phần đó |
 | `stack_slot_env` | `slot` | In thêm dòng `KEY=giá_trị` cho file slot (mục 5) |
 | `stack_teardown` | `teardown` | Dọn tài nguyên của slot (DB tạm, container), chỉ tài nguyên mang `SLOT_NAME`. Xong thì `run.sh` xoá `.slot.<unit>.env` (cảnh báo nếu `SLOT_PORT` vẫn đang bận); lỗi (mã khác 0) thì giữ file để chạy lại. Với Redis chỉ dọn theo `REDIS_DB` hoặc prefix `${SLOT_NAME}:*`, **không bao giờ `FLUSHALL`** |
 

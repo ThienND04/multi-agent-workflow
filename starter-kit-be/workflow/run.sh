@@ -13,6 +13,7 @@
 #     teardown                               gọi stack_teardown (nếu có), xoá file slot, nhả khoá khi worktree hết dùng slot đó
 #     suite [F-NNN] [lọc]                    chạy bộ script kiểm thử API (workflow/suite.mjs) vào server đang serve
 #                                            của slot; F-NNN thêm ca của tính năng, lọc theo code/tiêu chí/tên ca
+#     test | e2e | lint | build              chạy đúng lệnh của unit nhưng ghi đầu ra vào <worktree>/.run-logs/, chỉ in tóm tắt + dòng log=
 # Đặc tả: workflow/stack/README.md. Mã thoát 2 là lỗi của run.sh; mã khác là của lệnh thật, trả nguyên.
 #
 # Hai chế độ:
@@ -163,6 +164,7 @@ load_unit() {
   UNIT_MIN_SLOT=0
   unset SLOT SLOT_PORT SLOT_NAME
   unset -f stack_setup stack_migrate stack_seed stack_test stack_e2e stack_build stack_serve stack_smoke stack_lint stack_doctor stack_teardown stack_slot_env
+  unset -f stack_test_summary stack_e2e_summary stack_lint_summary stack_build_summary
   . "$unit_file"
   [ -n "$UNIT_MIN_SLOT" ] || UNIT_MIN_SLOT=0
   is_uint "$UNIT_MIN_SLOT" && [ "${#UNIT_MIN_SLOT}" -le 5 ] ||
@@ -867,6 +869,195 @@ run_suite() {
   node "$ROOT/workflow/suite.mjs" "$@"
 }
 
+# ---------- Tóm tắt đầu ra (test, e2e, lint, build) ----------
+# Vì sao: đầu ra test/build dài hàng trăm dòng làm agent tốn ngữ cảnh mà thứ cần đọc chỉ vài dòng. run.sh vẫn chạy
+# đúng stack_<động từ> như cũ (cùng lệnh, cùng mã thoát) nhưng ghi toàn bộ đầu ra vào <worktree>/.run-logs/ và chỉ in
+# phần tóm tắt; cần chi tiết thì đọc file log in ở dòng cuối. Unit muốn tóm tắt riêng thì khai stack_<động từ>_summary
+# (nhận đường dẫn log ở $1), run.sh dùng hàm đó thay cho bộ lọc có sẵn.
+run_log_keep=20
+# Tên log: <động từ>-<unit>-<YYYYmmdd-HHMMSS>[-n].log; mẫu số này để dọn log không lẫn unit có tên là tiền tố của unit khác.
+run_log_stamp='[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9]'
+summary_fallback_lines=80
+summary_failure_tail_lines=40
+
+# Nhánh chính để tìm file đổi của việc: project.conf (một repo) hay cột 2 của repos.conf (nhà chung). Trống thì không biết.
+run_base_branch() {
+  if [ "$HOME_MODE" = 1 ]; then
+    awk -v n="$UNIT_REPO" '{ sub(/\r$/, "") } $0 !~ /^[[:space:]]*(#|$)/ && $1 == n { print $2; exit }' "$ROOT/workflow/repos.conf"
+  else
+    sed -n 's/^BASE_BRANCH=//p' "$ROOT/workflow/project.conf" 2>/dev/null | sed -n 1p | tr -d ' \r'
+  fi
+}
+
+# File đổi so với nhánh chính, mỗi dòng một đường dẫn (tính từ gốc repo). Không biết nhánh chính thì in rỗng, không báo lỗi.
+run_changed_files() {
+  _rcf_base=$(run_base_branch)
+  [ -n "$_rcf_base" ] || return 0
+  for _rcf_ref in "$_rcf_base" "origin/$_rcf_base"; do
+    git -C "$WT" -c core.quotePath=false diff --name-only "$_rcf_ref...HEAD" -- 2>/dev/null && return 0
+  done
+  return 0
+}
+
+# Bỏ màu ANSI và CR của log để bộ lọc và đoạn đuôi in ra là chữ thuần.
+plain_log() {
+  _pl_esc=$(printf '\033')
+  tr -d '\r' < "$1" | LC_ALL=C sed "s/${_pl_esc}\[[0-9;]*[A-Za-z]//g"
+}
+
+# Bộ lọc có sẵn cho Jest/Vitest/Go. Mã thoát của awk báo cho shell: bit 1 = lọc được dòng nào đó, bit 2 = có khối test hỏng.
+# Khối hỏng (● của Jest, FAIL ... > của Vitest, --- FAIL của Go) cắt ở 40 dòng; Jest in lại khối hỏng ở mục
+# "Summary of all failing tests" nên bỏ từ chỗ đó. Bảng coverage chỉ giữ tiêu đề, dòng All files và file đổi so với nhánh chính.
+run_summary_awk='
+function trim(s) { sub(/^[[:space:]]+/, "", s); sub(/[[:space:]]+$/, "", s); return s }
+function base_of(p,   n, a) { n = split(p, a, "/"); return a[n] }
+function is_changed(cell,   i, cut) {
+  if (cell == "") return 0
+  for (i = 1; i <= nchanged; i++) {
+    if (changed[i] == cell || changed_base[i] == cell) return 1
+    cut = length(changed[i]) - length(cell)
+    if (cut > 0 && substr(changed[i], cut + 1) == cell && substr(changed[i], cut, 1) == "/") return 1
+  }
+  return 0
+}
+function block_ends(s) {
+  if (s ~ /^[[:space:]]*●/) return 1
+  if (s ~ /^(Test Suites|Tests|Snapshots|Time):/) return 1
+  if (s ~ /^(Summary of all failing tests|Ran all test suites)/) return 1
+  if (s ~ /^(PASS|FAIL|ok)[[:space:]]/ || s == "FAIL" || s ~ /^panic:/) return 1
+  if (s ~ /^-+\|/ || s ~ /^[[:space:]]*⎯/) return 1
+  if (s ~ /^[[:space:]]*(Test Files|Duration)[[:space:]]/) return 1
+  if (s ~ /^[[:space:]]*--- FAIL/ || s ~ /^[[:space:]]*FAIL[[:space:]]+[^[:space:]]+ > /) return 1
+  return 0
+}
+function add_block(s) {
+  if (s == "" && last_blank) return
+  if (nblock >= max_block) { block_cut = 1; return }
+  blk[++nblock] = s
+  last_blank = (s == "")
+}
+function section_gap() { if (printed) print ""; printed = 1 }
+BEGIN {
+  max_block = 40
+  max_ok = 20
+  max_cov = 60
+  nchanged = split(ENVIRON["RUN_SUMMARY_CHANGED"], changed, "\n")
+  for (i = 1; i <= nchanged; i++) changed_base[i] = base_of(changed[i])
+}
+{
+  line = $0
+  prev_line = last_line
+  last_line = line
+  if (line ~ /^Summary of all failing tests/) in_summary = 1
+  if (in_block && (block_ends(line) || (btype == 2 && (line == "" || line !~ /^[[:space:]]/)))) in_block = 0
+
+  if (line ~ /^(Tests|Test Suites|Snapshots|Time):/ || line ~ /^[[:space:]]*(Test Files|Tests|Duration)[[:space:]]+[0-9]/) { sums[++nsums] = line; next }
+
+  if (line ~ /^[[:space:]]*● Console/) next
+  if (!in_summary && (line ~ /^[[:space:]]*●/ || line ~ /^[[:space:]]*FAIL[[:space:]]+[^[:space:]]+ > /)) {
+    in_block = 1; btype = 1; found_block = 1; add_block(line); next
+  }
+  if (!in_summary && line ~ /^[[:space:]]*--- FAIL/) {
+    in_block = 1; btype = 2; found_block = 1; add_block(line); next
+  }
+  if (in_block) {
+    if (line !~ /node_modules/) add_block(line)
+    next
+  }
+
+  if (line ~ /^ok[[:space:]]/) {
+    if (nok < max_ok) gos[++ngos] = line; else ok_extra++
+    nok++
+    next
+  }
+  if (line ~ /^FAIL([[:space:]]|$)/ || line ~ /^panic:/) { if (!seen_go[line]++) gos[++ngos] = line; next }
+
+  if (line ~ /% Stmts/ && line ~ /\|/) {
+    in_cov = 1; sep_seen = 0
+    if (prev_line ~ /^-+\|/) covs[++ncovs] = prev_line
+    covs[++ncovs] = line
+    next
+  }
+  if (in_cov) {
+    if (line !~ /\|/) { in_cov = 0; next }
+    if (line ~ /^-+\|/) { if (!sep_seen) covs[++ncovs] = line; sep_seen = 1; next }
+    cell = trim(substr(line, 1, index(line, "|") - 1))
+    if ((cell == "All files" || is_changed(cell)) && ncovs < max_cov) covs[++ncovs] = line
+  }
+}
+END {
+  matched = (nsums + ngos + ok_extra + nblock + ncovs > 0)
+  while (nblock > 0 && blk[nblock] == "") nblock--
+  if (nsums) { section_gap(); for (i = 1; i <= nsums; i++) print sums[i] }
+  if (ngos || ok_extra) {
+    section_gap()
+    for (i = 1; i <= ngos; i++) print gos[i]
+    if (ok_extra) print "ok ... (và " ok_extra " dòng ok nữa)"
+  }
+  if (nblock) {
+    section_gap()
+    for (i = 1; i <= nblock; i++) print blk[i]
+    if (block_cut) print "... (cắt bớt, xem file log)"
+  }
+  if (ncovs) { section_gap(); for (i = 1; i <= ncovs; i++) print covs[i] }
+  exit (matched ? 1 : 0) + (found_block ? 2 : 0)
+}'
+
+# In phần tóm tắt có sẵn của log $1 (mã thoát của lệnh thật là $2): dòng tổng kết, khối hỏng, coverage; lọc không ra
+# gì thì in 80 dòng cuối, lệnh hỏng mà không thấy khối hỏng nào thì thêm 40 dòng cuối.
+print_builtin_summary() {
+  _pbs_changed=$(run_changed_files)
+  _pbs_out=$(plain_log "$1" | RUN_SUMMARY_CHANGED=$_pbs_changed LC_ALL=C awk "$run_summary_awk")
+  _pbs_rc=$?
+  [ -z "$_pbs_out" ] || printf '%s\n' "$_pbs_out"
+  case $_pbs_rc in
+    0) plain_log "$1" | tail -n "$summary_fallback_lines" ;;
+    1) [ "$2" -eq 0 ] || plain_log "$1" | tail -n "$summary_failure_tail_lines" ;;
+  esac
+}
+
+print_run_summary() {
+  printf 'exit code: %s\n' "$2"
+  if has_function "stack_${verb}_summary"; then
+    ( "stack_${verb}_summary" "$1" ) || log "cảnh_báo=stack_${verb}_summary lỗi (mã $?), xem file log"
+  else
+    print_builtin_summary "$1" "$2"
+  fi
+  printf 'log=%s\n' "$1"
+}
+
+# Giữ run_log_keep log mới nhất (theo giờ sửa) của đúng cặp động từ + unit; không bao giờ xoá log vừa ghi ($1).
+prune_run_logs() {
+  ls -t "$WT/.run-logs/$verb-$UNIT-"$run_log_stamp*.log 2>/dev/null | sed -n "$((run_log_keep + 1)),\$p" |
+    while IFS= read -r _prl_old; do
+      [ "$_prl_old" = "$1" ] || rm -f "$_prl_old"
+    done
+}
+
+# Chạy stack_<động từ> như cũ nhưng đầu ra vào file log; mã thoát trả nguyên của lệnh thật. Chạy trong subshell để
+# `exec`/`exit` trong hàm của unit không giết run.sh trước khi kịp in tóm tắt. Không ghi được log thì chạy trực tiếp như trước.
+run_summarized() {
+  _rsm_dir="$WT/.run-logs"
+  _rsm_stamp=$(date +%Y%m%d-%H%M%S)
+  _rsm_log="$_rsm_dir/$verb-$UNIT-$_rsm_stamp.log"
+  _rsm_n=1
+  while [ -e "$_rsm_log" ]; do
+    _rsm_n=$((_rsm_n + 1))
+    _rsm_log="$_rsm_dir/$verb-$UNIT-$_rsm_stamp-$_rsm_n.log"
+  done
+  if ! mkdir -p "$_rsm_dir" 2>/dev/null || ! : > "$_rsm_log" 2>/dev/null; then
+    log "cảnh_báo=không ghi được log vào $_rsm_dir, chạy không tóm tắt"
+    "stack_$verb"
+    return $?
+  fi
+  ensure_excluded '.run-logs/' 'log chạy lệnh do run.sh sinh, không commit'
+  ( "stack_$verb" ) > "$_rsm_log" 2>&1
+  _rsm_rc=$?
+  prune_run_logs "$_rsm_log"
+  print_run_summary "$_rsm_log" "$_rsm_rc"
+  return "$_rsm_rc"
+}
+
 main() {
   [ $# -ge 3 ] || fail "thiếu đối số" "$usage"
   verb=$1
@@ -895,6 +1086,8 @@ main() {
     doctor) run_doctor ;;
     teardown) run_teardown ;;
     suite) run_suite ;;
+    # Đầu ra dài: lệnh thật chạy y như cũ, đầu ra vào .run-logs/, chỉ in tóm tắt.
+    test|e2e|lint|build) run_summarized ;;
     # Gọi ngay trong tiến trình này, không subshell: exec trong stack_serve thay chính run.sh,
     # nên dừng tác vụ nền là dừng server. Mã thoát của lệnh thật trả nguyên.
     *) "stack_$verb" ;;

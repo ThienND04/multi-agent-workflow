@@ -10,6 +10,8 @@
 - `doctor` (in `UNIT_TOOLS`, gọi `stack_doctor` nếu có, báo trạng thái `SLOT_PORT`), `teardown` (dọn tài nguyên slot, nhả khoá slot, cảnh báo nếu `SLOT_PORT` còn bận);
 - `suite` (tuỳ chọn `F-NNN` và chữ lọc, cần slot và server đang chạy; chạy bộ script kiểm thử API, mục 2).
 
+**`test`, `e2e`, `lint`, `build` chỉ in bản tóm tắt**, đầu ra đầy đủ ghi vào `<worktree>/.run-logs/<động từ>-<unit>-<ngày giờ>.log` (git bỏ qua, giữ 20 file mới nhất mỗi cặp). Tóm tắt gồm `exit code:` (đúng mã của lệnh thật), dòng tổng của Jest/Vitest/Go, các khối test đỏ (tối đa 40 dòng), bảng coverage chỉ với dòng `All files` và dòng của file đã đổi so với nhánh gốc, rồi dòng cuối `log=<đường dẫn tuyệt đối>`. Không nhận ra định dạng thì in 80 dòng cuối. Cần chi tiết thì **đọc log bằng công cụ Read** theo đường dẫn ở dòng `log=`, **không chạy lại cả bộ test** chỉ để xem phần bị cắt. Chạy lại `test` mỗi lần vẫn là một lệnh không thêm cờ. `serve`, `smoke`, `setup`, `migrate`, `seed` vẫn in thẳng như trước.
+
 Nếu unit có `package.json` nhưng thiếu `node_modules` ở cả `$UNIT_DIR` lẫn `$WT`, các lệnh `test`, `e2e`, `build`, `serve`, `lint` dừng sớm với mã 2 kèm `gợi_ý=sh workflow/run.sh setup ...`. Gặp `[run.sh] lỗi=… gợi_ý=…` (mã 2): làm theo gợi ý nếu trong quyền, không thì hỏi Master; không lách bằng lệnh khác.
 
 Biến môi trường nền cần khi chạy worktree (`JWT_SECRET`, `APP_KEY`…): Master đọc danh sách từ `.env.example` / `.env.sample` / `.env.template` (**tuyệt đối không đọc `.env` thật**; trong Claude Code `Read(**/.env.*)` trong `deny` có thể chặn cả công cụ `Read` với các file mẫu này, khi đó Master lấy danh sách tên biến qua shell hoặc hỏi Đại ca) và nạp giá trị thử qua `stack_slot_env`, không gõ tay. Tài khoản, khoá THỬ của từng unit ghi ở `DECISIONS.md` mục 1.
