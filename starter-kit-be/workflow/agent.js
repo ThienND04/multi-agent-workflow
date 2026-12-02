@@ -24,7 +24,32 @@ const DEFAULT_WAIT_POLL_MS = 2000;
 const DEFAULT_LOG_LINES = 40;
 const STOP_GRACE_MS = 3000;
 const WAKE_INIT_POLL_MS = 150;
-const WAKE_INIT_WAIT_MS = 3500;
+// Sau khi worker đã chạy: chờ thêm chừng này để phiên mới kịp ghi sessionId trước khi trả lời Master
+const WAKE_SESSION_WAIT_MS = 3500;
+// Worker phải xoá payload hay tạo log trong chừng này, không thì coi như không khởi động được (sandbox của Master giết
+// tiến trình nền ngay khi lệnh Bash xong). Ghi đè: biến môi trường hay khoá WAKE_INIT_WAIT_MS trong project.conf.
+const DEFAULT_WAKE_INIT_WAIT_MS = 8000;
+// Tiến trình ở PID namespace khác (sandbox) không kill -0 được: worker làm mới mtime của .pid mỗi phút, quá
+// PID_STALE_MS không làm mới là đã chết. Khoá .lock chỉ giữ vài giây nên coi là mồ côi sớm hơn.
+const PID_BEAT_MS = 60 * 1000;
+const PID_STALE_MS = 5 * 60 * 1000;
+const LOCK_STALE_MS = 60 * 1000;
+const SANDBOX_HINT = 'chạy lại ngoài sandbox (dangerouslyDisableSandbox, hay thêm lệnh vào sandbox.excludedCommands trong ~/.claude/settings.json)';
+// Lượt hỏng (.run/<ID>.turn): mẫu lỗi công cụ, chỉ so với stderr và câu trả lời/lỗi cuối, không với đầu ra công cụ.
+// Ghi đè bằng FAIL_AUTH_RE, FAIL_DENIED_RE, FAIL_QUOTA_RE trong project.conf (regex, không phân biệt hoa thường).
+const DEFAULT_FAIL_AUTH_RE = 'authentication required|authentication.error|not (logged|signed) in|please run /?login|invalid api key|oauth token (has )?expired|login required|unauthori[sz]ed';
+const DEFAULT_FAIL_DENIED_RE = 'auto-denied|permission to use \\S+ (has been|was) denied|requested permissions? to use|haven.t granted it yet|tool use was (denied|rejected)';
+const DEFAULT_FAIL_QUOTA_RE = 'usage limit|limit reached|hit your limit|rate.limit|quota|resource.exhausted|too many requests|credit balance is too low';
+// Hết hạn mức mà không đọc được giờ hồi: thử lại sau chừng này giây
+const QUOTA_DEFAULT_WAIT_SEC = 3600;
+// Chỉ giữ phần cuối của stderr để phân loại: CLI ghi lỗi chốt ở cuối, phần đầu thường là log khởi động
+const MAX_STDERR_KEEP = 64 * 1024;
+const TOOL_FAILURES = new Set(['auth', 'denied', 'quota']);
+// Tự mở phiên CLI mới khi ngữ cảnh đã to hay cache đã nguội (resume phải ghi lại cả ngữ cảnh vào cache).
+// 0 là tắt kiểm tương ứng. Ghi đè trong project.conf.
+const DEFAULT_SESSION_MAX_CTX = 150000;
+const DEFAULT_SESSION_IDLE_MIN = 60;
+const DEFAULT_SESSION_IDLE_CTX = 60000;
 const MAX_RESPONSE_PREVIEW_CHARS = 4000;
 const MAX_SESSION_HISTORY = 20;
 const DEFAULT_INBOX_TIMEOUT_MINUTES = 120;
@@ -139,19 +164,75 @@ function isPidAlive(pid) {
   }
 }
 
+// PID namespace và mã lần khởi động máy của tiến trình này (Linux; macOS, Windows không có /proc thì rỗng). Sandbox
+// của Master chạy lệnh trong PID namespace riêng: PID ghi từ đó không kill -0 được từ ngoài, và ngược lại.
+let pidContextCache = null;
+function pidContext() {
+  if (pidContextCache) return pidContextCache;
+  let ns = '';
+  try { ns = fs.readlinkSync('/proc/self/ns/pid'); } catch {}
+  pidContextCache = { ns, boot: readText('/proc/sys/kernel/random/boot_id').trim() };
+  return pidContextCache;
+}
+
+// Một dòng "<pid> ns=<namespace> boot=<boot_id>": token đầu luôn là PID trần (watch.sh kill -0 token đầu)
+function pidLine(pid) {
+  const { ns, boot } = pidContext();
+  return `${pid}${ns ? ` ns=${ns}` : ''}${boot ? ` boot=${boot}` : ''}\n`;
+}
+
+function writePidFile(id, pid) {
+  fs.writeFileSync(path.join(RUN_DIR, `${id}.pid`), pidLine(pid), 'utf8');
+}
+
+// .pid dạng mới hay dạng cũ (chỉ một số): { pid, ns, boot, mtimeMs } hoặc null
+function readPidRecord(id) {
+  const file = path.join(RUN_DIR, `${id}.pid`);
+  const [first, ...rest] = readText(file).trim().split(/\s+/);
+  const pid = Number(first);
+  if (!Number.isInteger(pid) || pid <= 0) return null;
+  const rec = { pid, ns: '', boot: '', mtimeMs: 0 };
+  for (const tok of rest) {
+    const m = tok.match(/^(ns|boot)=(.+)$/);
+    if (m) rec[m[1]] = m[2];
+  }
+  try { rec.mtimeMs = fs.statSync(file).mtimeMs; } catch {}
+  return rec;
+}
+
 function readPidFile(id) {
-  const raw = readText(path.join(RUN_DIR, `${id}.pid`)).trim();
-  const pid = Number(raw);
-  return Number.isInteger(pid) && pid > 0 ? pid : null;
+  const rec = readPidRecord(id);
+  return rec ? rec.pid : null;
+}
+
+// Tiến trình ghi ở rec còn sống không. Khác boot_id: máy đã khởi động lại, chết. Khác namespace: không kiểm được
+// bằng kill -0 (kết quả luôn sai), nên tin vào mtime của file (worker làm mới mỗi PID_BEAT_MS) tới staleMs.
+function isRecordAlive(rec, staleMs) {
+  const here = pidContext();
+  if (rec.boot && here.boot && rec.boot !== here.boot) return false;
+  if (rec.ns && rec.ns !== here.ns) return Date.now() - rec.mtimeMs < staleMs;
+  return isPidAlive(rec.pid);
+}
+
+function isForeignRecord(rec) {
+  return Boolean(rec && rec.ns && rec.ns !== pidContext().ns);
 }
 
 function isAgentRunning(id) {
-  const pid = readPidFile(id);
-  if (!pid) return false;
-  if (isPidAlive(pid)) return true;
+  const rec = readPidRecord(id);
+  if (!rec) return false;
+  if (isRecordAlive(rec, PID_STALE_MS)) return true;
   // Dọn file .pid cũ nếu tiến trình đã tắt đột ngột.
   try { fs.unlinkSync(path.join(RUN_DIR, `${id}.pid`)); } catch {}
   return false;
+}
+
+// Số trong project.conf (biến môi trường cùng tên được ưu tiên, để test và Đại ca thử nhanh); sai hay trống thì mặc định
+function confNumber(key, fallback) {
+  const fromEnv = process.env[key];
+  const raw = fromEnv !== undefined && fromEnv !== '' ? fromEnv : readProjectConf(key);
+  const n = Number(raw);
+  return raw !== '' && Number.isFinite(n) && n >= 0 ? n : fallback;
 }
 
 // Tách dòng lệnh theo shell cơ bản (hỗ trợ ngoặc đơn/kép và backslash) để giữ nguyên các tham số có khoảng trắng.
@@ -505,6 +586,9 @@ function upsertSessionHistory(history, entry) {
     repo: entry.repo || (prev && prev.repo) || '',
     turnCount: typeof entry.turnCount === 'number' ? entry.turnCount : ((prev && prev.turnCount) || 0),
   };
+  // Cỡ ngữ cảnh của lượt cuối trên phiên này: quyết định có resume tiếp không (rotationReasonOf)
+  const ctx = typeof entry.lastCtxTokens === 'number' ? entry.lastCtxTokens : (prev && prev.lastCtxTokens);
+  if (typeof ctx === 'number') merged.lastCtxTokens = ctx;
   return [merged, ...list].slice(0, MAX_SESSION_HISTORY);
 }
 
@@ -520,6 +604,7 @@ function saveSession(id, patch) {
       lastTask: next.lastTask,
       repo: patch.repo,
       turnCount: typeof patch.sessionTurnCount === 'number' ? patch.sessionTurnCount : undefined,
+      lastCtxTokens: patch.lastCtxTokens,
     });
     // Nhớ session theo repo để lần sau quay lại đúng repo thì dùng lại đúng session đó.
     if (patch.repo) {
@@ -548,15 +633,27 @@ function acquireAgentLock(id) {
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const fd = fs.openSync(lockPath, 'wx');
-      fs.writeFileSync(fd, JSON.stringify({ pid: process.pid, at: nowIsoLocal() }) + '\n', 'utf8');
+      const { ns, boot } = pidContext();
+      fs.writeFileSync(fd, JSON.stringify({ pid: process.pid, at: nowIsoLocal(), ns, boot }) + '\n', 'utf8');
       fs.closeSync(fd);
-      return () => {
-        try { fs.unlinkSync(lockPath); } catch {}
+      // fail() gọi process.exit nên khối catch của nơi gọi không chạy tới: nhả khoá cả lúc tiến trình thoát. Chỉ xoá
+      // khi khoá còn là của mình (wake nhả sớm, tiến trình khác có thể đã lấy khoá mới trước lúc này thoát).
+      const release = () => {
+        process.removeListener('exit', release);
+        const holder = readJson(lockPath);
+        if (holder && holder.pid === process.pid && (holder.ns || '') === ns) {
+          try { fs.unlinkSync(lockPath); } catch {}
+        }
       };
+      process.on('exit', release);
+      return release;
     } catch (err) {
       if (err && err.code !== 'EEXIST') throw err;
       const existing = readJson(lockPath);
-      if (existing && isPidAlive(existing.pid)) {
+      let lockMtime = 0;
+      try { lockMtime = fs.statSync(lockPath).mtimeMs; } catch {}
+      const lockRec = existing && { pid: existing.pid, ns: existing.ns || '', boot: existing.boot || '', mtimeMs: lockMtime };
+      if (lockRec && isRecordAlive(lockRec, LOCK_STALE_MS)) {
         fail(`Agent '${id}' đang có tiến trình khởi chạy khác giữ khoá (pid ${existing.pid}).`, EXIT_STATE);
       }
       // Khoá mồ côi do tiến trình trước chết ngang: dọn rồi thử lại một lần.
@@ -729,9 +826,163 @@ function notifyOwner(message) {
   } catch {}
 }
 
-function createStreamParser(tool, onSessionId, onText, onResult, logStream) {
+// ---------- Lượt hỏng: .run/<ID>.turn (watch.sh đọc để chạy lại một lần hay tạm dừng agent) ----------
+// Một dòng: "at=<giây epoch> exit=<mã> reason=<ok|transient|auth|denied|quota|stopped|timeout> retry_after=<giây epoch|0>
+// files=<số file của lượt>". Ghi đè sau mỗi lượt.
+
+function compileFailRe(key, fallback) {
+  const src = readProjectConf(key) || fallback;
+  try {
+    return new RegExp(src, 'i');
+  } catch {
+    console.error(`[agent.js] ${key} trong project.conf không phải regex hợp lệ, dùng mẫu mặc định.`);
+    return new RegExp(fallback, 'i');
+  }
+}
+
+function failPatterns() {
+  return {
+    auth: compileFailRe('FAIL_AUTH_RE', DEFAULT_FAIL_AUTH_RE),
+    denied: compileFailRe('FAIL_DENIED_RE', DEFAULT_FAIL_DENIED_RE),
+    quota: compileFailRe('FAIL_QUOTA_RE', DEFAULT_FAIL_QUOTA_RE),
+  };
+}
+
+// Giờ hồi hạn mức (giây epoch) đọc từ câu lỗi, 0 nếu không đọc được. Dạng đã gặp: "usage limit reached|1764320400",
+// "try again in 15 minutes", "resets in 2 hours", "resets 3pm", "resets at 14:30" (giờ của máy).
+function parseQuotaReset(text, nowSec) {
+  const epoch = text.match(/\|(\d{10})\b/);
+  if (epoch) return Number(epoch[1]);
+  const after = text.match(/(?:try again|retry|resets?)\s+(?:after|in)\s+(\d+)\s*(s|secs?|seconds?|m|mins?|minutes?|h|hrs?|hours?)\b/i);
+  if (after) {
+    const unit = after[2][0].toLowerCase();
+    return nowSec + Number(after[1]) * (unit === 'h' ? 3600 : unit === 'm' ? 60 : 1);
+  }
+  const at = text.match(/resets?\s+(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\b/i);
+  // "resets 3" (không phút, không am/pm) quá mơ hồ
+  if (!at || (!at[2] && !at[3])) return 0;
+  let hour = Number(at[1]) % 24;
+  const ampm = (at[3] || '').toLowerCase();
+  if (ampm === 'pm' && hour < 12) hour += 12;
+  if (ampm === 'am' && hour === 12) hour = 0;
+  const d = new Date(nowSec * 1000);
+  d.setHours(hour, Number(at[2] || 0), 0, 0);
+  const t = Math.floor(d.getTime() / 1000);
+  return t > nowSec ? t : t + 24 * 3600;
+}
+
+// Lý do kết thúc của một lượt: { reason, exit, retryAfter }. Mẫu lỗi chỉ so với stderr và câu trả lời/lỗi cuối (đầu ra
+// công cụ nằm trong JSON nên không có ở đây): khớp nhầm thì watch.sh tạm dừng agent oan. Lượt mã 0 mà stderr hay câu cuối
+// báo lệnh bị từ chối (agy in "auto-denied" rồi vẫn thoát 0) là denied, mã 1.
+function classifyFailure({ exitCode, timedOut = false, stopped = false, stderrText = '', finalText = '', nowSec = nowEpochSec(), patterns = failPatterns() }) {
+  const text = `${stderrText}\n${finalText}`;
+  const verdict = (reason, exit, retryAfter = 0) => ({ reason, exit, retryAfter });
+  if (stopped) return verdict('stopped', exitCode);
+  if (timedOut) return verdict('timeout', exitCode);
+  if (exitCode === 0) return patterns.denied.test(text) ? verdict('denied', 1) : verdict('ok', 0);
+  if (patterns.auth.test(text)) return verdict('auth', exitCode);
+  if (patterns.quota.test(text)) return verdict('quota', exitCode, parseQuotaReset(text, nowSec) || nowSec + QUOTA_DEFAULT_WAIT_SEC);
+  if (patterns.denied.test(text)) return verdict('denied', exitCode);
+  return verdict('transient', exitCode);
+}
+
+function writeTurnFile(id, { exit, reason, retryAfter, files }) {
+  const file = path.join(RUN_DIR, `${id}.turn`);
+  const tmp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, `at=${nowEpochSec()} exit=${exit} reason=${reason} retry_after=${retryAfter || 0} files=${files}\n`, 'utf8');
+  fs.renameSync(tmp, file);
+  try { fs.unlinkSync(path.join(RUN_DIR, `${id}.stopping`)); } catch {}
+}
+
+// Lượt gần nhất của agent: { at, exit, reason, retry_after, files } (chuỗi), null nếu chưa có
+function readTurn(id) {
+  const turn = {};
+  for (const tok of readText(path.join(RUN_DIR, `${id}.turn`)).trim().split(/\s+/)) {
+    const eq = tok.indexOf('=');
+    if (eq > 0) turn[tok.slice(0, eq)] = tok.slice(eq + 1);
+  }
+  return turn.reason ? turn : null;
+}
+
+const hhmmOf = epochSec => {
+  const d = new Date(Number(epochSec) * 1000);
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+};
+
+// Câu giải thích lý do và cách sửa, cho khung trò chuyện, thông báo và lời nhắn của lệnh canh
+function failureHint(reason, retryAfter) {
+  if (reason === 'auth') return 'công cụ chưa đăng nhập hay hết hạn đăng nhập: Đại ca đăng nhập lại CLI (agy: chạy agy rồi đăng nhập; claude: chạy claude rồi /login)';
+  if (reason === 'denied') return 'lệnh bị từ chối quyền khi chạy ngầm: thêm allow rule cho lệnh đó vào settings của CLI (.claude/settings.json hay cấu hình quyền của agy)';
+  if (reason === 'quota') return `hết hạn mức của tài khoản AI, thử lại sau ${hhmmOf(retryAfter)}`;
+  if (reason === 'timeout') return 'chạy quá giờ nên bị dừng';
+  if (reason === 'stopped') return 'bị dừng bằng agent.sh stop';
+  return 'lỗi thoáng qua (mất mạng, CLI chết giữa chừng)';
+}
+
+// Agent hỏng công cụ: lượt cuối hỏng vì đăng nhập, quyền hay hạn mức (chưa tới giờ hồi) và hiện không chạy. watch.sh
+// tạm dừng agent như vậy (.run/<ID>.paused), nên việc giao cho nó không tự đi tiếp.
+function toolFailureOf(id) {
+  const turn = readTurn(id);
+  if (!turn || !TOOL_FAILURES.has(turn.reason)) return null;
+  if (turn.reason === 'quota' && Number(turn.retry_after) <= nowEpochSec()) return null;
+  return isAgentRunning(id) ? null : turn;
+}
+
+// ---------- Tự mở phiên mới khi ngữ cảnh to hay cache đã nguội ----------
+
+function sessionLimits() {
+  return {
+    maxCtx: confNumber('SESSION_MAX_CTX', DEFAULT_SESSION_MAX_CTX),
+    idleMin: confNumber('SESSION_IDLE_MIN', DEFAULT_SESSION_IDLE_MIN),
+    idleCtx: confNumber('SESSION_IDLE_CTX', DEFAULT_SESSION_IDLE_CTX),
+  };
+}
+
+// Lý do không resume phiên (chuỗi rỗng là resume được). ctxTokens: cỡ ngữ cảnh lượt cuối của phiên; không có số (agy
+// không in usage) thì không kiểm. Ngữ cảnh to làm mỗi lần gọi model đắt; nghỉ lâu thì cache đã hết hạn, resume phải ghi
+// lại cả ngữ cảnh vào cache, đắt gần bằng đọc lại từ đầu.
+function sessionRotateReason({ ctxTokens, lastUsedAt, nowMs, limits }) {
+  if (typeof ctxTokens !== 'number') return '';
+  if (limits.maxCtx > 0 && ctxTokens > limits.maxCtx) {
+    return `ngữ cảnh ${ctxTokens} token > SESSION_MAX_CTX ${limits.maxCtx}`;
+  }
+  const usedMs = Date.parse(lastUsedAt || '');
+  if (limits.idleMin <= 0 || !Number.isFinite(usedMs)) return '';
+  const idleMin = Math.floor((nowMs - usedMs) / 60000);
+  if (idleMin > limits.idleMin && ctxTokens > limits.idleCtx) {
+    return `nghỉ ${idleMin} phút > SESSION_IDLE_MIN ${limits.idleMin} và ngữ cảnh ${ctxTokens} token > SESSION_IDLE_CTX ${limits.idleCtx}`;
+  }
+  return '';
+}
+
+// Phiên sắp resume (sessionState từ sessionForRepo) có nên thay bằng phiên mới không. `agent.sh use` vừa chọn phiên này
+// (noRotateOnce) thì lần tới vẫn resume đúng nó.
+function rotationReasonOf(sessionState) {
+  if (!sessionState || sessionState.forceNew || !sessionState.sessionId) return '';
+  if (sessionState.noRotateOnce === sessionState.sessionId) return '';
+  const hist = (Array.isArray(sessionState.history) ? sessionState.history : []).find(h => h && h.sessionId === sessionState.sessionId) || {};
+  return sessionRotateReason({ ctxTokens: hist.lastCtxTokens, lastUsedAt: hist.lastUsedAt, nowMs: Date.now(), limits: sessionLimits() });
+}
+
+// Cỡ ngữ cảnh của một lần gọi model: phần vào (kể cả phần ghi và đọc cache), null nếu không có số
+function ctxTokensOf(usage) {
+  if (!usage || typeof usage !== 'object') return null;
+  const num = v => (typeof v === 'number' && v > 0 ? v : 0);
+  const total = num(usage.input_tokens) + num(usage.cache_creation_input_tokens) + num(usage.cache_read_input_tokens)
+    + num(usage.prompt_token_count) + num(usage.promptTokenCount);
+  return total > 0 ? total : null;
+}
+
+// handlers: { onSessionId, onText, onResult, onUsage(cỡ ngữ cảnh của lần gọi model mới nhất), onErrorText }
+function createStreamParser(tool, handlers, logStream) {
+  const { onSessionId, onText, onResult } = handlers;
+  const onUsage = handlers.onUsage || (() => {});
+  const onErrorText = handlers.onErrorText || (() => {});
   let buffer = '';
   let lastWasDelta = false;
+  // Tin assistant có usage thì lấy số của tin cuối; usage của sự kiện result là tổng cả lượt (lớn hơn ngữ cảnh thật)
+  // nên chỉ dùng khi không có tin assistant nào kèm usage
+  let sawAssistantUsage = false;
 
   const writeLine = text => {
     if (lastWasDelta) {
@@ -748,6 +999,11 @@ function createStreamParser(tool, onSessionId, onText, onResult, logStream) {
       return;
     }
     if (obj.type === 'assistant' && obj.message && Array.isArray(obj.message.content)) {
+      const ctx = ctxTokensOf(obj.message.usage);
+      if (ctx) {
+        sawAssistantUsage = true;
+        onUsage(ctx);
+      }
       for (const block of obj.message.content) {
         if (block.type === 'text' && block.text) {
           onText(block.text);
@@ -759,6 +1015,8 @@ function createStreamParser(tool, onSessionId, onText, onResult, logStream) {
       return;
     }
     if (obj.type === 'result') {
+      const ctx = sawAssistantUsage ? null : ctxTokensOf(obj.usage);
+      if (ctx) onUsage(ctx);
       onResult({
         sessionId: obj.session_id || null,
         response: typeof obj.result === 'string' ? obj.result : '',
@@ -788,6 +1046,9 @@ function createStreamParser(tool, onSessionId, onText, onResult, logStream) {
     }
     if (obj.event === 'result' && obj.result) {
       if (obj.result.conversation_id) onSessionId(obj.result.conversation_id);
+      // agy chưa thấy in usage; có (dạng claude hay Gemini) thì dùng, không thì bỏ qua kiểm cỡ ngữ cảnh
+      const ctx = ctxTokensOf(obj.result.usage || obj.result.usage_metadata || obj.result.usageMetadata);
+      if (ctx) onUsage(ctx);
       onResult({
         sessionId: obj.result.conversation_id || null,
         response: typeof obj.result.response === 'string' ? obj.result.response : '',
@@ -834,18 +1095,44 @@ function createStreamParser(tool, onSessionId, onText, onResult, logStream) {
     if (obj.type === 'error') {
       opencodeSawError = true;
       const err = obj.error || {};
-      writeLine(`[lỗi opencode] ${err.message || err.name || 'không rõ'}`);
+      const errText = (err.data && err.data.message) || err.message || err.name || 'không rõ';
+      onErrorText(errText);
+      writeLine(`[lỗi opencode] ${errText}`);
       onResult({ sessionId: opencodeSessionId, response: '', isError: true, costUsd: opencodeCostUsd || null });
       return;
     }
     if (obj.type === 'step_finish') {
       if (typeof part.cost === 'number') opencodeCostUsd += part.cost;
+      // part.tokens: { input, output, reasoning, cache: { read, write } } của bước vừa xong
+      const tk = part.tokens || {};
+      const cache = tk.cache || {};
+      const ctx = ctxTokensOf({ input_tokens: tk.input, cache_read_input_tokens: cache.read, cache_creation_input_tokens: cache.write });
+      if (ctx) onUsage(ctx);
       onResult({
         sessionId: opencodeSessionId,
         response: opencodeStepText.trim(),
         isError: opencodeSawError,
         costUsd: opencodeCostUsd || null,
       });
+    }
+  };
+
+  // Dòng không phải JSON là lời của chính CLI (lỗi đăng nhập, hạn mức…), không phải đầu ra công cụ (nằm trong JSON):
+  // giữ lại để phân loại lượt hỏng
+  const handleRaw = raw => {
+    let obj = null;
+    try { obj = JSON.parse(raw); } catch {}
+    if (!obj || typeof obj !== 'object') {
+      onErrorText(raw);
+      writeLine(raw);
+      return;
+    }
+    try {
+      if (tool === 'claude') handleClaudeLine(obj);
+      else if (tool === 'opencode') handleOpencodeLine(obj);
+      else handleAgyLine(obj);
+    } catch {
+      writeLine(raw);
     }
   };
 
@@ -857,30 +1144,13 @@ function createStreamParser(tool, onSessionId, onText, onResult, logStream) {
         const raw = buffer.slice(0, nl).trim();
         buffer = buffer.slice(nl + 1);
         nl = buffer.indexOf('\n');
-        if (!raw) continue;
-        try {
-          const obj = JSON.parse(raw);
-          if (tool === 'claude') handleClaudeLine(obj);
-          else if (tool === 'opencode') handleOpencodeLine(obj);
-          else handleAgyLine(obj);
-        } catch {
-          writeLine(raw);
-        }
+        if (raw) handleRaw(raw);
       }
     },
     flush() {
       const rem = buffer.trim();
       buffer = '';
-      if (rem) {
-        try {
-          const obj = JSON.parse(rem);
-          if (tool === 'claude') handleClaudeLine(obj);
-          else if (tool === 'opencode') handleOpencodeLine(obj);
-          else handleAgyLine(obj);
-        } catch {
-          writeLine(rem);
-        }
-      }
+      if (rem) handleRaw(rem);
       if (lastWasDelta) {
         logStream.write('\n');
         lastWasDelta = false;
@@ -899,11 +1169,16 @@ async function executeWorker(payload) {
   const jobFile = path.join(RUN_DIR, `${id}.job`);
   const histFile = path.join(RUN_DIR, `${id}.hist`);
 
-  fs.writeFileSync(pidFile, `${process.pid}\n`, 'utf8');
+  writePidFile(id, process.pid);
   if (jobLabel) fs.writeFileSync(jobFile, `${jobLabel}\n`, 'utf8');
+  // Dấu dừng còn sót từ lượt trước bị giết ngang (SIGKILL): lượt này hỏng thì không được tính là bị dừng
+  try { fs.unlinkSync(path.join(RUN_DIR, `${id}.stopping`)); } catch {}
 
   const logStream = fs.createWriteStream(logPath, { flags: 'a', encoding: 'utf8' });
   logStream.write(`[bắt đầu ${startIso}, id=${id}, tool=${tool}, mode=${isResume ? 'resume' : 'new'}, session=${assignedSessionId || '(chờ init)'}]\n`);
+  if (payload.rotateReason) {
+    logStream.write(`[phiên mới thay phiên ${String(payload.rotatedFrom || '').slice(0, 8)}: ${payload.rotateReason}; quay lại phiên cũ: sh workflow/agent.sh use ${id} ${payload.rotatedFrom || '<sessionId>'}]\n`);
+  }
 
   let capturedSessionId = assignedSessionId || null;
   let capturedResult = null;
@@ -929,13 +1204,19 @@ async function executeWorker(payload) {
   // Nếu là claude với UUID sinh sẵn, lưu ngay từ đầu để tiến trình khác biết phiên đang được tạo.
   if (capturedSessionId) persistSessionId(capturedSessionId);
 
-  const parser = createStreamParser(
-    tool,
-    persistSessionId,
-    text => { streamedText += text; },
-    res => { capturedResult = res; },
-    logStream
-  );
+  // Lời của chính CLI (stderr, dòng không phải JSON, lỗi cuối): chỉ giữ phần cuối, để phân loại lượt hỏng
+  let cliText = '';
+  const keepCliText = text => {
+    cliText = `${cliText}${text}\n`.slice(-MAX_STDERR_KEEP);
+  };
+  let lastCtxTokens = null;
+  const parser = createStreamParser(tool, {
+    onSessionId: persistSessionId,
+    onText: text => { streamedText += text; },
+    onResult: res => { capturedResult = res; },
+    onUsage: n => { lastCtxTokens = n; },
+    onErrorText: keepCliText,
+  }, logStream);
 
   const childEnv = { ...process.env, ...envVars };
   // OWNER_PUSH=1 là cách duy nhất để Đại ca lách hook chặn push (workflow/hooks/pre-push). Agent không bao giờ
@@ -949,7 +1230,14 @@ async function executeWorker(payload) {
   });
 
   // Cập nhật .pid sang PID tiến trình con (hoặc giữ supervisor PID — cả hai đều sống trong suốt lượt chạy).
-  fs.writeFileSync(pidFile, `${child.pid}\n`, 'utf8');
+  if (child.pid) writePidFile(id, child.pid);
+  // Nhịp tim: làm mới mtime của .pid để tiến trình ở PID namespace khác vẫn biết lượt này còn sống (isRecordAlive).
+  // Chỉ đổi mtime: .pid đã bị stop hay watch.sh xoá thì không tạo lại.
+  const pidBeat = setInterval(() => {
+    const t = new Date();
+    try { fs.utimesSync(pidFile, t, t); } catch {}
+  }, PID_BEAT_MS);
+  pidBeat.unref();
 
   let killTimer = null;
   let forceKillTimer = null;
@@ -973,7 +1261,10 @@ async function executeWorker(payload) {
   child.stdout.setEncoding('utf8');
   child.stdout.on('data', chunk => parser.push(chunk));
   child.stderr.setEncoding('utf8');
-  child.stderr.on('data', chunk => logStream.write(`[stderr] ${chunk}`));
+  child.stderr.on('data', chunk => {
+    keepCliText(chunk);
+    logStream.write(`[stderr] ${chunk}`);
+  });
 
   const exitCode = await new Promise(resolve => {
     child.on('error', err => {
@@ -985,32 +1276,54 @@ async function executeWorker(payload) {
 
   if (killTimer) clearTimeout(killTimer);
   if (forceKillTimer) clearTimeout(forceKillTimer);
+  clearInterval(pidBeat);
   process.removeListener('SIGTERM', forwardSignal);
   process.removeListener('SIGINT', forwardSignal);
 
   parser.flush();
 
   const finalSessionId = (capturedResult && capturedResult.sessionId) || capturedSessionId;
-  const finalCode = timedOut ? 124 : (capturedResult && capturedResult.isError && exitCode === 0 ? 1 : exitCode);
+  const rawCode = timedOut ? 124 : (capturedResult && capturedResult.isError && exitCode === 0 ? 1 : exitCode);
+  const reply = ((capturedResult && capturedResult.response) || streamedText).trim();
+  // agent.sh stop đánh dấu .stopping trước khi dừng: lượt bị dừng chủ ý, watch.sh không chạy lại
+  const turn = classifyFailure({
+    exitCode: rawCode,
+    timedOut,
+    stopped: fs.existsSync(path.join(RUN_DIR, `${id}.stopping`)),
+    stderrText: cliText,
+    finalText: (capturedResult && capturedResult.response) || '',
+  });
+  const finalCode = turn.exit;
   const endHist = nowCompactHist();
 
+  if (turn.reason !== 'ok') logStream.write(`\n[lượt hỏng: ${turn.reason}, ${failureHint(turn.reason, turn.retryAfter)}]`);
   logStream.write(`\n[kết thúc, mã ${finalCode}]\n`);
   await new Promise(resolve => logStream.end(resolve));
 
-  // Khung trò chuyện: câu trả lời cuối của lượt (vai nào cũng trả lời ngắn khi xong)
-  const reply = ((capturedResult && capturedResult.response) || streamedText).trim();
+  // Khung trò chuyện: câu trả lời cuối của lượt (vai nào cũng trả lời ngắn khi xong), kèm lý do khi lượt hỏng
+  const replyText = reply || (timedOut ? `Hết giờ (${timeoutMin} phút), bị dừng.` : '(không có câu trả lời, xem log)');
   appendChat(id, {
     from: id,
     kind: 'reply',
     task: jobLabel || '',
     exit: finalCode,
-    text: reply || (timedOut ? `Hết giờ (${timeoutMin} phút), bị dừng.` : '(không có câu trả lời, xem log)'),
+    reason: turn.reason,
+    text: turn.reason === 'ok' ? replyText : `[Lượt hỏng: ${turn.reason}, ${failureHint(turn.reason, turn.retryAfter)}]\n${replyText}`,
   });
 
   const prev = loadSession(id) || {};
   const activeSid = finalSessionId || prev.sessionId || null;
   const prevHistEntry = Array.isArray(prev.history) ? prev.history.find(h => h && h.sessionId === activeSid) : null;
+  // Không đọc được usage ở lượt này (lỗi sớm, CLI không in): giữ số cũ của phiên
+  const ctxTokens = typeof lastCtxTokens === 'number' ? lastCtxTokens : (prevHistEntry && typeof prevHistEntry.lastCtxTokens === 'number' ? prevHistEntry.lastCtxTokens : null);
+  const rotation = payload.rotateReason
+    ? { lastRotateReason: payload.rotateReason, lastRotateAt: startIso, lastRotateFrom: payload.rotatedFrom || '' }
+    : {};
   saveSession(id, {
+    ...rotation,
+    lastCtxTokens: ctxTokens,
+    lastTurnReason: turn.reason,
+    noRotateOnce: prev.noRotateOnce && prev.noRotateOnce !== activeSid ? prev.noRotateOnce : null,
     role,
     tool,
     sessionId: activeSid,
@@ -1030,13 +1343,22 @@ async function executeWorker(payload) {
   const histSummary = `${startHist} ${endHist} ${jobLabel || '-'} exit=${finalCode}${finalSessionId ? ` session=${finalSessionId.slice(0, 8)}` : ''}\n`;
   fs.appendFileSync(histFile, histSummary, 'utf8');
 
+  // .turn ghi trước khi xoá .pid: watch.sh thấy agent hết chạy là đã có lý do của lượt
+  try {
+    writeTurnFile(id, { exit: finalCode, reason: turn.reason, retryAfter: turn.retryAfter, files: (files || []).length });
+  } catch (err) {
+    console.error(`[agent.js] Không ghi được .run/${id}.turn: ${err.message}`);
+  }
   try { fs.unlinkSync(pidFile); } catch {}
   try { fs.unlinkSync(jobFile); } catch {}
 
+  const logRel = path.relative(ROOT, logPath);
   if (timedOut) {
-    notifyOwner(`${id} (${role}) chạy quá ${timeoutMin} phút nên bị dừng. Xem log ${path.relative(ROOT, logPath)}`);
-  } else if (finalCode !== 0) {
-    notifyOwner(`${id} (${role}) kết thúc với lỗi (mã ${finalCode}). Xem log ${path.relative(ROOT, logPath)}`);
+    notifyOwner(`${id} (${role}) chạy quá ${timeoutMin} phút nên bị dừng. Xem log ${logRel}`);
+  } else if (TOOL_FAILURES.has(turn.reason)) {
+    notifyOwner(`${id} (${role}) hỏng vì ${failureHint(turn.reason, turn.retryAfter)}. Sửa xong: sh workflow/watch.sh --resume ${id}. Xem log ${logRel}`);
+  } else if (finalCode !== 0 && turn.reason !== 'stopped') {
+    notifyOwner(`${id} (${role}) kết thúc với lỗi (mã ${finalCode}). Xem log ${logRel}`);
   }
 
   return {
@@ -1046,6 +1368,8 @@ async function executeWorker(payload) {
     mode: isResume ? 'resumed' : 'new',
     sessionId: finalSessionId,
     exitCode: finalCode,
+    reason: turn.reason,
+    rotateReason: payload.rotateReason || '',
     logPath: path.relative(ROOT, logPath),
     repo,
     response: (capturedResult && capturedResult.response) || streamedText.trim(),
@@ -1128,7 +1452,9 @@ function preparePayload(opts) {
   // phiên của repo làm gần nhất
   const repo = HOME_MODE && agent.role !== 'master' ? (opts.repo || repoOfFiles(waitingFiles) || '*') : '';
   const sessionState = sessionForRepo(loadSession(agent.id), repo);
-  const willResume = Boolean(!opts.newSession && sessionState && !sessionState.forceNew && sessionState.sessionId);
+  // --new, `agent.sh new` đã ép phiên mới thì không cần xét; `agent.sh use` vừa chọn phiên thì rotationReasonOf bỏ qua
+  const rotateReason = opts.newSession ? '' : rotationReasonOf(sessionState);
+  const willResume = Boolean(!opts.newSession && !rotateReason && sessionState && !sessionState.forceNew && sessionState.sessionId);
   const prompt = buildPrompt({
     id: agent.id,
     role: agent.role,
@@ -1139,7 +1465,7 @@ function preparePayload(opts) {
     repo,
   });
 
-  const invocation = buildToolInvocation(toolCfg, sessionState, prompt, opts);
+  const invocation = buildToolInvocation(toolCfg, sessionState, prompt, rotateReason ? { ...opts, newSession: true } : opts);
   const logPath = path.join(LOGS_DIR, `${logTimestampPrefix()}-${agent.id}.log`);
   const jobLabel = jobLabelOf(waitingFiles);
 
@@ -1165,6 +1491,8 @@ function preparePayload(opts) {
     timeoutMin: opts.timeoutMin,
     logPath,
     repo,
+    rotateReason,
+    rotatedFrom: rotateReason ? sessionState.sessionId : '',
   };
 }
 
@@ -1242,8 +1570,39 @@ async function cmdRun(argv) {
   process.exitCode = res.exitCode;
 }
 
+// Chờ worker vừa tách nền thật sự chạy: nó xoá payload ngay khi đọc xong, rồi tạo log. Trả true nếu đã chạy, false nếu
+// chết trước đó hay quá hạn (sandbox của Master giết tiến trình nền, node không khởi động được).
+async function waitWorkerStarted(worker, payloadFile, logPath) {
+  let exited = false;
+  worker.once('exit', () => { exited = true; });
+  const deadline = Date.now() + confNumber('WAKE_INIT_WAIT_MS', DEFAULT_WAKE_INIT_WAIT_MS);
+  while (true) {
+    if (!fs.existsSync(payloadFile) || fs.existsSync(logPath)) return true;
+    if (exited || Date.now() >= deadline) return false;
+    await sleepMs(WAKE_INIT_POLL_MS);
+  }
+}
+
+// Worker không khởi động được: dọn .pid (nếu còn là của nó), payload, rồi báo rõ cách chạy lại
+function abortWake(payload, worker, payloadFile) {
+  try { process.kill(worker.pid, 'SIGKILL'); } catch {}
+  const rec = readPidRecord(payload.id);
+  if (rec && rec.pid === worker.pid) {
+    try { fs.unlinkSync(path.join(RUN_DIR, `${payload.id}.pid`)); } catch {}
+  }
+  try { fs.unlinkSync(payloadFile); } catch {}
+  try { fs.unlinkSync(path.join(RUN_DIR, `${payload.id}.job`)); } catch {}
+  appendChat(payload.id, { from: 'system', kind: 'reply', exit: EXIT_ENV, text: 'Không đánh thức được: worker không khởi động (có thể do chạy trong sandbox).' });
+  fail(`${payload.id}: worker không khởi động được, có thể do chạy trong sandbox: ${SANDBOX_HINT}.`, EXIT_ENV);
+}
+
 async function cmdWake(argv) {
   const opts = parseActionFlags(argv);
+  // Sandbox của Claude Code (biến SANDBOX_RUNTIME=1) giết mọi tiến trình nền khi lệnh Bash xong, và chặn ghi ngoài thư
+  // mục dự án (agy không ghi được ~/.gemini): worker tách nền ở đó chết ngay hay hỏng cả lượt
+  if (process.env.SANDBOX_RUNTIME === '1') {
+    fail(`không đánh thức ${opts.id || 'agent'} từ trong sandbox (tiến trình nền bị giết khi lệnh xong): ${SANDBOX_HINT}.`, EXIT_ENV);
+  }
   const release = acquireAgentLock(opts.id);
   let payload;
   try {
@@ -1266,11 +1625,16 @@ async function cmdWake(argv) {
     stdio: 'ignore',
   });
   // Ghi tạm PID của supervisor trước khi nhả khoá để chặn đánh thức trùng trong lúc tiến trình con đang khởi động.
-  if (worker.pid) {
-    fs.writeFileSync(path.join(RUN_DIR, `${payload.id}.pid`), `${worker.pid}\n`, 'utf8');
-  }
+  if (worker.pid) writePidFile(payload.id, worker.pid);
+  worker.on('error', () => {});
   worker.unref();
   release();
+
+  // Chỉ báo "Đã đánh thức" khi worker đã thật sự chạy: trước đây .pid do chính lệnh này vừa ghi làm vòng chờ thoát
+  // ngay, worker chết trong sandbox mà Master vẫn tưởng đã giao việc
+  if (!worker.pid || !(await waitWorkerStarted(worker, payloadFile, payload.logPath))) {
+    abortWake(payload, worker, payloadFile);
+  }
 
   // Chờ ngắn để phiên mới kịp ghi sessionId (hoặc hoàn tất sớm) trước khi trả lời Master.
   // Phiên của lượt này: claude có ID gán trước; agy/opencode thì chờ ID mới xuất hiện (nhà chung: trong byRepo của
@@ -1283,7 +1647,7 @@ async function cmdWake(argv) {
     const sid = payload.repo ? repoSidOf(s) : s.sessionId;
     return payload.isResume || sid !== beforeSid ? sid : null;
   };
-  const deadline = Date.now() + WAKE_INIT_WAIT_MS;
+  const deadline = Date.now() + WAKE_SESSION_WAIT_MS;
   while (Date.now() < deadline) {
     const s = loadSession(payload.id);
     const pid = readPidFile(payload.id);
@@ -1303,12 +1667,14 @@ async function cmdWake(argv) {
     pid: pid || worker.pid,
     files: payload.files,
     logPath: path.relative(ROOT, payload.logPath),
+    rotateReason: payload.rotateReason || '',
   };
 
   if (opts.json) {
     console.log(JSON.stringify(info, null, 2));
   } else {
     console.log(`Đã đánh thức ${info.id} (${info.role}, ${info.tool}, ${info.mode === 'resumed' ? 'resume phiên cũ' : 'tạo phiên mới'})`);
+    if (info.rotateReason) console.log(`Phiên mới thay phiên ${payload.rotatedFrom}: ${info.rotateReason}`);
     console.log(`Session: ${info.sessionId || '(đang khởi tạo)'} | PID: ${info.pid} | Log: ${info.logPath}`);
   }
 }
@@ -1381,6 +1747,8 @@ function cmdUse(argv) {
     tool: (found && found.tool) || prev.tool || '',
     forceNew: false,
     lastUsedAt: nowIsoLocal(),
+    // Đại ca chủ ý chọn phiên này: lần chạy tới resume đúng nó dù ngữ cảnh đã to (không tự mở phiên mới)
+    noRotateOnce: targetSessionId,
     repo,
   });
   console.log(`Đã chuyển phiên hoạt động của ${id} sang ${targetSessionId}${repo ? ` (repo ${repo})` : ''}.`);
@@ -1389,15 +1757,22 @@ function cmdUse(argv) {
 function cmdStop(argv) {
   const id = argv[0];
   findAgentOrFail(id);
-  const pid = readPidFile(id);
+  const rec = readPidRecord(id);
+  if (isForeignRecord(rec) && isRecordAlive(rec, PID_STALE_MS)) {
+    fail(`${id} đang chạy ở PID namespace khác (pid ${rec.pid}, ${rec.ns}), không dừng được từ đây: ${SANDBOX_HINT}.`, EXIT_ENV);
+  }
+  const pid = rec && !isForeignRecord(rec) ? rec.pid : null;
   if (!pid || !isPidAlive(pid)) {
     try { fs.unlinkSync(path.join(RUN_DIR, `${id}.pid`)); } catch {}
     console.log(`${id} hiện không chạy.`);
     return;
   }
+  // Đánh dấu dừng chủ ý trước khi gửi tín hiệu: worker ghi reason=stopped vào .turn, watch.sh không chạy lại lượt này
+  fs.writeFileSync(path.join(RUN_DIR, `${id}.stopping`), `${nowEpochSec()}\n`, 'utf8');
   try {
     process.kill(pid, 'SIGTERM');
   } catch (err) {
+    try { fs.unlinkSync(path.join(RUN_DIR, `${id}.stopping`)); } catch {}
     fail(`Không gửi được SIGTERM tới ${id} (pid ${pid}): ${err.message}`, EXIT_ENV);
   }
   const deadline = Date.now() + STOP_GRACE_MS;
@@ -1474,6 +1849,9 @@ function cmdStatus(argv) {
       lastExitCode: sess ? sess.lastExitCode : null,
       lastUsedAt: (sess && sess.lastUsedAt) || null,
       lastLog: (sess && sess.lastLog) || null,
+      lastCtxTokens: sess && typeof sess.lastCtxTokens === 'number' ? sess.lastCtxTokens : null,
+      lastRotateReason: (sess && sess.lastRotateReason) || null,
+      lastTurn: readTurn(a.id),
       history: Array.isArray(sess && sess.history) ? sess.history : [],
       waiting,
     };
@@ -1619,16 +1997,35 @@ function heldByTeams(id, files, teams) {
 // Việc của Master đang nằm ở agent khác: file trong tính năng Master cầm mà to: không phải none, owner hay chính nó
 // (trừ việc bị luật đội giữ lại: không ai làm). Hết việc như vậy thì không còn gì để canh (việc chờ Đại ca thì Đại ca
 // trả lời trong phiên chat).
-function outWithAgents(id, files, teams) {
+function withAgents(id, files, teams) {
   const owned = new Set(files.filter(f => f.rel.endsWith('/SPEC.md') && f.fm.master === id).map(f => f.dir));
   const held = new Set(heldByTeams(id, files, teams).map(f => f.rel));
   return files.filter(f => owned.has(f.dir) && !held.has(f.rel) && !['none', 'owner', id].includes(f.fm.to || 'none'));
 }
 
-// Những gì cần báo Master: file to: Master (trạng thái của nó) và việc bị luật đội giữ lại ("held:<người được giao>")
+// Việc của Master nằm ở agent hỏng công cụ (lượt cuối hỏng vì đăng nhập, quyền, hạn mức; watch.sh tạm dừng nó): không
+// tự đi tiếp, phải báo Master giao lại hay nhờ Đại ca sửa công cụ
+function deadWithAgents(id, files, teams) {
+  const failed = new Map();
+  const isDead = to => {
+    if (!failed.has(to)) failed.set(to, Boolean(toolFailureOf(to)));
+    return failed.get(to);
+  };
+  return withAgents(id, files, teams).filter(f => isDead(f.fm.to));
+}
+
+// Việc đang có người làm thật: trừ việc bị luật đội giữ lại và việc nằm ở agent hỏng công cụ
+function outWithAgents(id, files, teams) {
+  const dead = new Set(deadWithAgents(id, files, teams).map(f => f.rel));
+  return withAgents(id, files, teams).filter(f => !dead.has(f.rel));
+}
+
+// Những gì cần báo Master: file to: Master (trạng thái của nó), việc bị luật đội giữ lại ("held:<người được giao>") và
+// việc nằm ở agent hỏng công cụ ("dead:<agent>")
 function alertsOf(id, files, teams) {
   const alerts = inboxOf(id, files);
   for (const f of heldByTeams(id, files, teams)) alerts.set(f.rel, `held:${f.fm.to}`);
+  for (const f of deadWithAgents(id, files, teams)) alerts.set(f.rel, `dead:${f.fm.to}`);
   return alerts;
 }
 
@@ -1676,6 +2073,10 @@ function printInboxPrompt(id, alerts, known) {
     if (st.startsWith('held:')) {
       const who = st.slice('held:'.length);
       console.log(`- ${rel}: giao nhầm đội, ${who} không thuộc đội ${id} nên không ai đánh thức; giao lại người trong đội bạn hay người chung (${seen})`);
+    } else if (st.startsWith('dead:')) {
+      const who = st.slice('dead:'.length);
+      const turn = readTurn(who) || {};
+      console.log(`- ${rel}: ${who} dừng vì lỗi công cụ (${turn.reason || '?'}: ${failureHint(turn.reason, turn.retry_after)}), watch.sh tạm dừng nó; giao lại người khác hay nhờ Đại ca sửa công cụ rồi chạy sh workflow/watch.sh --resume ${who} (${seen})`);
     } else console.log(`- ${rel}: status ${st || '-'} (${seen})`);
   }
 }
@@ -1897,6 +2298,11 @@ async function main() {
   else fail(`Lệnh không hợp lệ: '${cmd}'. Chạy 'sh workflow/agent.sh --help' để xem cách dùng.`);
 }
 
-main().catch(err => {
-  fail(err && err.message ? err.message : String(err), EXIT_ENV);
-});
+// Chạy như lệnh (agent.sh, worker tách nền); require từ test thì chỉ lấy các hàm thuần để kiểm riêng
+if (require.main === module) {
+  main().catch(err => {
+    fail(err && err.message ? err.message : String(err), EXIT_ENV);
+  });
+}
+
+module.exports = { classifyFailure, parseQuotaReset, sessionRotateReason, ctxTokensOf, failPatterns };
