@@ -10,7 +10,7 @@
 
 ## b. Lens review
 
-Áp thêm khi review (12 stage ở `DECISIONS.md` mục 6). Vi phạm mục d là CRITICAL.
+Áp thêm khi review (12 stage ở `workflow/roles/checks.md` mục 5), cùng mục e. Vi phạm mục d là CRITICAL.
 - [ ] Controller mỏng: nhận request, gọi service. Nghiệp vụ ở service, truy vấn Prisma gói trong repository (không gọi `PrismaService` trực tiếp từ controller).
 - [ ] Mọi đầu vào ngoài (body, query, params) đi qua DTO zod ở biên; trường string có `max`, số phân trang có giới hạn trên.
 - [ ] **Prisma / SQL Transaction & An toàn dữ liệu:**
@@ -30,7 +30,7 @@
 
 ## c. Kiểm thật
 
-- Loại `UNIT_KIND=web-service`, làm theo `DECISIONS.md` mục 3:
+- Loại `UNIT_KIND=web-service`, làm theo `workflow/roles/checks.md` mục 2:
   1. `sh workflow/run.sh slot <wt> <unit> <n>` → `setup` → `migrate` → `seed` (tạo DB `<app>_s<n>`, chạy `prisma migrate deploy` + `prisma generate`, nạp dữ liệu thử).
   2. `sh workflow/run.sh doctor <wt> <unit>` kiểm tra `UNIT_TOOLS`, trạng thái `SLOT_PORT`, `node_modules`, `.prisma/client`, Postgres và Redis (hỗ trợ cả CLI trên máy lẫn `docker exec`).
   3. `sh workflow/run.sh test <wt> <unit>` xanh (và `sh workflow/run.sh e2e <wt> <unit>` nếu dự án có suite e2e).
@@ -58,3 +58,15 @@
 | `any`, kể cả `as any`, `any[]`, `Record<string, any>` | Kiểu cụ thể, generic `<T>`, union, `z.infer<typeof schema>`, kiểu sinh từ Prisma (`Prisma.<Model>GetPayload<...>`) | Không có |
 | `unknown` | Parse bằng zod ra DTO có kiểu (kể cả cột `Prisma.JsonValue`); type guard trả kiểu cụ thể. `catch (error)` không ghi kiểu, thu hẹp bằng `instanceof` (`Prisma.PrismaClientKnownRequestError`) | Không có |
 | Lách kiểm kiểu: `@ts-ignore`, ép `as` sang kiểu không liên quan | Sửa kiểu cho đúng | Hỏi Master, ghi lý do cạnh dòng đó |
+
+## e. Luật code của Đại ca
+
+Chép từ `workflow/OWNER-RULES.md` (mục I–IV, phần "Module", các dòng cấm, dòng "Code một số hàm util hoặc những hằng số của dto…"); OWNER-RULES của dự án khác bản kèm kit thì chép lại. Reviewer, Tester đối chiếu từng dòng, ghi nhãn `[luật Đại ca]`; WARNING là luật phán đoán, Master quyết chặn (`workflow/roles/checks.md` mục 5).
+- [ ] Module mới ở `src/modules/<tên>/` chia `controllers/` (nhiều file thì vào thư mục), `services/`, `repositories/` (bọc `PrismaService`), `dto/`, `interfaces/` (đầu vào của service, mỗi file một interface), `constants/`, `utils/`; model dữ liệu ở `prisma/schema.prisma` thay cho `schemas/` của Mongo (nguồn: "Module"; CRITICAL).
+- [ ] Mỗi DTO một file: zod schema và DTO suy ra từ schema export cùng nhau, mọi trường string có `.max(...)`, DTO trả ra có `@ApiProperty(...)` cho trường hiện trên Swagger (nguồn: "Module"; CRITICAL).
+- [ ] Hằng, schema zod, hàm util **chỉ dùng ở một chỗ và đơn giản thì inline** tại chỗ dùng, không tách file trong `constants/`, `utils/`: ví dụ `const PAGE_LIMIT_MAX = 100` chỉ dùng trong một DTO thì viết `z.number().max(100)`; `select` Prisma chỉ dùng trong một hàm repository thì viết thẳng trong hàm đó. Dùng nhiều chỗ hay phức tạp mới tách (nguồn: dòng inline cuối phần "Quy tắc dùng Bash"; WARNING).
+- [ ] Tên file khớp tên class hay hằng chính nó export: `CreateOrderDto` ở `dto/create-order.dto.ts`, `OrderRepository` ở `repositories/order.repository.ts` (nguồn: mục I.1; CRITICAL).
+- [ ] Đặt tên: boolean `is`/`has`, class là danh từ, hàm là động từ; tối đa 3 tham số, hơn thì gom object; không số hay chuỗi ma thuật dùng lại nhiều chỗ (nguồn: mục I.1, IV; WARNING).
+- [ ] Hàm làm một việc, khoảng 30 dòng trở xuống nếu vẫn dễ đọc, guard clause thay lồng `if`, hàm ghi (command) tách hàm đọc (query); DRY khi lặp từ 3 lần, không gộp code giống nhau mà khác luật nghiệp vụ (nguồn: mục I.2, I.4, II; WARNING).
+- [ ] Lỗi fail fast, exception cụ thể kèm ngữ cảnh, không nuốt lỗi; log key=value có correlation ID, không PII; comment nói vì sao, không để code bị comment (nguồn: mục I.6, I.8–I.10; CRITICAL khi nuốt lỗi hay log PII, còn lại WARNING).
+- [ ] Bàn giao của Coder giải thích ngắn từng hàm, tóm tắt, rủi ro, giả định (nguồn: mục III; WARNING).

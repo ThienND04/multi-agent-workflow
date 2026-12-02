@@ -2,7 +2,7 @@
 
 Workflow multi-agent: **chủ dự án** (con người, gọi là **Đại ca**) **chỉ làm việc với Master**; Master giao việc cho **Coder**, **Reviewer** (tuỳ chọn), **Tester**, mỗi agent là một công cụ AI bất kỳ (Claude Code, Codex, Antigravity, Gemini…). Các agent **trao đổi qua file** trong `workflow/`; `workflow/watch.sh` **đánh thức** agent có việc. Không ai tự quyết khi tài liệu không có câu trả lời.
 
-File này là phần chung. **Việc của vai bạn ở `workflow/roles/<vai>.md`**: đọc file đó, không cần đọc file của vai khác.
+File này là phần chung. **Việc của vai bạn ở `workflow/roles/<vai>.md`**: đọc file đó, không cần đọc file của vai khác. Luật chung về lệnh code, kiểm thật, slot, commit, review ở `workflow/roles/checks.md` (file vai trỏ tới mục cần đọc); dữ liệu riêng của dự án ở `workflow/DECISIONS.md`.
 
 ## 1. Các vai và ID
 
@@ -44,7 +44,7 @@ ID của bạn có trong lời nhắn mở phiên, lời đánh thức của `wa
 
 ## 5. Tiết kiệm ngữ cảnh và token
 
-- Chỉ đọc: file này, file vai của bạn, file có `to:` là bạn, và những gì `can_doc` chỉ tới. Tìm trong code bằng tìm kiếm, không mở cả thư mục.
+- Chỉ đọc: file này, file vai của bạn (và mục của `workflow/roles/checks.md` nó trỏ tới), file có `to:` là bạn, và những gì `can_doc` chỉ tới. Tìm trong code bằng tìm kiếm, không mở cả thư mục.
 - Không chép nguyên log, diff vào file trao đổi; chỉ ghi tóm tắt và lệnh tái hiện.
 - Trả lời cuối mỗi lần được đánh thức: **dưới 15 dòng**, gồm đã làm gì, đã đổi `to:` file nào.
 
@@ -56,7 +56,7 @@ ID của bạn có trong lời nhắn mở phiên, lời đánh thức của `wa
   - Không bao giờ `--force` (kể cả `--force-with-lease`).
   - **`DELIVERY=mr`**: ngay cả Đại ca cũng không push thẳng lên `BASE_BRANCH` (code vào qua MR/PR); hook chặn việc này kể cả khi có `OWNER_PUSH=1`.
 - `git commit --no-verify`, `git push --no-verify`, viết lại lịch sử nhánh người khác.
-- **Commit** theo `workflow/DECISIONS.md` mục 5: Conventional Commits, tiêu đề một dòng (kèm các dòng `- …` nếu cần), **không trailer** (`Co-Authored-By`, `Signed-off-by`, `Task:`, `Agent-Id`…), không nhắc agent hay AI, không đổi tác giả. Chỉ commit trên nhánh việc (Coder) hay nhánh tích hợp (Master); không `git add -A`; **không bao giờ add hay commit trên nhánh của chủ dự án** (`WORK_BRANCH`, `BASE_BRANCH`) hay ở thư mục gốc.
+- **Commit** theo `workflow/roles/checks.md` mục 4 (quy ước riêng của dự án: `workflow/DECISIONS.md` mục 5): Conventional Commits, tiêu đề một dòng (kèm các dòng `- …` nếu cần), **không trailer** (`Co-Authored-By`, `Signed-off-by`, `Task:`, `Agent-Id`…), không nhắc agent hay AI, không đổi tác giả. Chỉ commit trên nhánh việc (Coder) hay nhánh tích hợp (Master); không `git add -A`; **không bao giờ add hay commit trên nhánh của chủ dự án** (`WORK_BRANCH`, `BASE_BRANCH`) hay ở thư mục gốc.
 - Sửa file ngoài vai, ngoài `files` của việc, hoặc ngoài thư mục tính năng của mình (Master).
 - Xoá, sửa phần người khác đã ghi trong file trao đổi; chỉ ghi thêm và đổi `status`, `to`.
 - Sửa `workflow/STATUS.md` (watch.sh sinh), `workflow/agents.txt`, `workflow/roles/`, `workflow/OWNER-RULES.md` (của chủ dự án).
@@ -65,8 +65,8 @@ ID của bạn có trong lời nhắn mở phiên, lời đánh thức của `wa
 ## 7. Chạy lệnh
 
 - Luật Bash: `workflow/OWNER-RULES.md`, phần "Quy tắc dùng Bash".
-- **Lệnh code** (cài, test, build, chạy server, chạy thử) chỉ qua `sh workflow/run.sh <động từ> <worktree> <unit> [n]`, gọi từ thư mục gốc, `<worktree>` tuyệt đối (làn trực tiếp: thư mục gốc). Động từ, unit: `workflow/DECISIONS.md` mục 1.
-- Git qua `git -C <worktree> …`; gọi API qua `curl` localhost theo `workflow/DECISIONS.md` mục 3.
+- **Lệnh code** (cài, test, build, chạy server, chạy thử) chỉ qua `sh workflow/run.sh <động từ> <worktree> <unit> [n]`, gọi từ thư mục gốc, `<worktree>` tuyệt đối (làn trực tiếp: thư mục gốc). Động từ: `workflow/roles/checks.md` mục 1; unit: `workflow/DECISIONS.md` mục 1.
+- Git qua `git -C <worktree> …`; gọi API qua `curl` localhost theo `workflow/roles/checks.md` mục 2.
 - Không gõ lệnh gốc của trình gói, ngôn ngữ (`pnpm`, `npm`, `go`…), không `npx`, `pnpm exec`, `npm exec`, `uvx`, `mise exec`, `direnv exec`.
 - Coder, Reviewer, Tester không sửa `workflow/stack/*` (Master viết, Đại ca duyệt) và `.slot.*.env` (run.sh sinh); cần đổi lệnh thì hỏi Master.
 - Lệnh bị từ chối, bị hỏi quyền: **không** lách (wrapper, đổi cú pháp, gọi lệnh gốc); ghi câu hỏi cho Master.
@@ -80,7 +80,7 @@ ID của bạn có trong lời nhắn mở phiên, lời đánh thức của `wa
 - Gọi chủ dự án là **"Đại ca"** (báo cáo, câu hỏi `to: owner`).
 - **Trước khi code hay viết `SPEC.md`:** Master hỏi làm rõ, đưa **ít nhất 2 phương án** (ưu, nhược) để Đại ca chọn (Đại ca miễn bước này cho làn trực tiếp nhẹ 0–2 điểm, `workflow/roles/master.md` mục 2); Coder, Reviewer, Tester hỏi qua `questions/D-NN.md` kèm từ 2 phương án, không hỏi thẳng Đại ca, không đoán. **Sau khi code:** giải thích ngắn từng hàm (làm gì, vì sao), tóm tắt, rủi ro, giả định (Coder ghi vào bàn giao).
 - Tài liệu thư viện ngoài: Context7 (OWNER-RULES); không có thì ghi rõ, hỏi Master.
-- **Review:** skill `mr7-review` (`workflow/DECISIONS.md` mục 6).
+- **Review:** skill `mr7-review`, đối chiếu **mọi** luật code trong OWNER-RULES (mục I–IV, phần "Module", dòng inline hàm util, hằng số đơn giản), không chỉ checklist mục IV (`workflow/roles/checks.md` mục 5).
 
 ## 9. Nhà chung nhiều repo (khi có `workflow/repos.conf`)
 

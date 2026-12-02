@@ -11,7 +11,7 @@ sh workflow/run.sh <động từ> <worktree> <unit> [n]
 | File | Nội dung | Ai viết |
 |---|---|---|
 | `<unit>.sh` | Lệnh thật của unit (mục 1) | Master, sau khảo sát; Đại ca duyệt |
-| `<unit>.md` | Quy ước riêng, lens review, cách kiểm thật, bảng kiểu lỏng (mục 2) | Master; Đại ca duyệt |
+| `<unit>.md` | Quy ước riêng, lens review, cách kiểm thật, bảng kiểu lỏng, luật code của Đại ca (mục 2) | Master; Đại ca duyệt |
 | `_slots.sh` | `BASE_PORT` (mặc định 4000), `SLOT_STRIDE` (mặc định 10), hàm `slot_port_at <offset>` | Kit đặt mặc định; Master đổi khi cổng bận, Đại ca duyệt |
 | `examples/` | Mẫu để chép (mục 6). `run.sh` không đọc thư mục này | Kit |
 
@@ -45,7 +45,7 @@ stack_slot_env() { echo "PORT=$SLOT_PORT"; echo "MONGO_URI=mongodb://localhost:2
 |---|---|
 | `UNIT_PATH` | Thư mục unit, tính từ gốc worktree. `.` là chính gốc |
 | `UNIT_REPO` | Repo chứa code của unit. Một repo: bỏ trống (chính repo gốc). Nhà chung nhiều repo: **bắt buộc**, là tên repo trong `workflow/repos.conf`; `run.sh` chỉ nhận worktree của đúng repo đó (`AGENTS.md` mục 9) |
-| `UNIT_KIND` | `web-service`, `web-frontend`, `cli`, `library` hoặc `worker`. Quyết định cách kiểm thật (`DECISIONS.md` mục 3) |
+| `UNIT_KIND` | `web-service`, `web-frontend`, `cli`, `library` hoặc `worker`. Quyết định cách kiểm thật (`workflow/roles/checks.md` mục 2) |
 | `PORT_OFFSET` | Số nguyên ≥ 0, < `SLOT_STRIDE`. Khác mọi unit khác; nhà chung nhiều repo: khác mọi unit của **mọi repo**, vì các unit của một việc chạy chung một slot (`watch.sh --lint` báo trùng) |
 | `HEALTH_PATH` | Đường kiểm server sẵn sàng (`web-service`, `web-frontend`). Rỗng nếu không có: khi đó chờ dòng log báo sẵn sàng |
 
@@ -54,6 +54,7 @@ stack_slot_env() { echo "PORT=$SLOT_PORT"; echo "MONGO_URI=mongodb://localhost:2
 | Biến | Ý nghĩa |
 |---|---|
 | `UNIT_TOOLS` | Danh sách tên công cụ cách nhau bởi dấu cách (ví dụ `UNIT_TOOLS="pnpm node mongosh redis-cli"`). `run.sh doctor` hợp nhất `UNIT_TOOLS` với các lệnh tự đoán từ hàm một dòng, nên cần khai rõ khi hàm viết nhiều dòng hoặc dùng nhánh `if`/`docker exec`. Bị `run.sh` đặt lại khi nạp unit và không được ghi đè trong `stack_slot_env` |
+| `UNIT_MIN_SLOT` | Slot nhỏ nhất unit được dùng (mặc định 0). Đặt `1` khi slot 0 đụng tài nguyên dùng chung (ví dụ `teardown` ở slot 0 `FLUSHDB` đúng Redis DB 0 của môi trường dev chung); `run.sh slot` từ chối slot nhỏ hơn, `run.sh slot-free` không đưa ra số nhỏ hơn (`workflow/roles/checks.md` mục 3). Ghi lý do ở `DECISIONS.md` mục 4 |
 
 **Hàm** (chỉ khai hàm unit hỗ trợ; thiếu hàm thì `run.sh` báo "unit <u> không hỗ trợ <động từ>", mã 2):
 
@@ -66,7 +67,7 @@ stack_slot_env() { echo "PORT=$SLOT_PORT"; echo "MONGO_URI=mongodb://localhost:2
 | `stack_e2e` | `e2e` | Chạy kiểm thử E2E/tích hợp trên DB/tài nguyên của slot (giới hạn worker nếu có). Yêu cầu đã có `.slot.<unit>.env` và kiểm `node_modules` nếu có `package.json` |
 | `stack_build` | `build` | Build. Ngôn ngữ không cần build thì bỏ hàm. Kiểm `node_modules` nếu có `package.json` |
 | `stack_serve` | `serve` | Chạy server ở tiền cảnh bằng `exec` (dừng tác vụ nền là dừng server). Chỉ nghe cổng của slot: không mở cổng cố định nào khác (ví dụ `--inspect` mặc định 9229). Yêu cầu đã có `.slot.<unit>.env`, kiểm `node_modules` nếu có `package.json`, và **`run.sh` kiểm `SLOT_PORT` đang rảnh trước khi chạy (bận thì dừng ngay mã 2)**. Với Node/TS nên `stack_build` rồi `exec env NODE_ENV=development node ...`, tránh `--watch`/`start:dev` để không rò tiến trình con |
-| `stack_smoke` | `smoke` | Chạy thử cố định cho `cli`, hoặc `worker` có chế độ chạy một lần có giới hạn (`--once`/drain + timeout, tự thoát): một lệnh, đầu vào cố định, in kết quả để so với mong đợi. Worker chạy dài hạn dùng `stack_serve` (theo `DECISIONS.md` mục 3), không để `smoke` treo vô hạn |
+| `stack_smoke` | `smoke` | Chạy thử cố định cho `cli`, hoặc `worker` có chế độ chạy một lần có giới hạn (`--once`/drain + timeout, tự thoát): một lệnh, đầu vào cố định, in kết quả để so với mong đợi. Worker chạy dài hạn dùng `stack_serve` (theo `workflow/roles/checks.md` mục 2), không để `smoke` treo vô hạn |
 | `stack_lint` | `lint` | Lint, kiểm định dạng (chỉ kiểm, không sửa file). Kiểm `node_modules` nếu có `package.json` |
 | `stack_doctor` | `doctor` | Kiểm tra bổ sung riêng của unit (ví dụ kết nối DB/Redis/Docker container, công cụ phụ thuộc), gọi sau phần kiểm `UNIT_TOOLS` và trạng thái `SLOT_PORT` của `run.sh doctor` |
 | `stack_slot_env` | `slot` | In thêm dòng `KEY=giá_trị` cho file slot (mục 5) |
@@ -89,11 +90,11 @@ stack_smoke() { go -C "$UNIT_DIR" run ./cmd/tool --input testdata/smoke.txt; }
 - Biến riêng và hàm phụ đặt tiền tố `u_` (chữ thường), vì file được nạp vào chính tiến trình `run.sh`: tên khác dễ đè biến, hàm nội bộ của nó (`unit_file`, `unit_tools`, `stack_dir`…).
 - Không đọc, không in `.env` thật hay khoá thật. Giá trị trong file chỉ là GIÁ TRỊ THỬ.
 - Chỗ chưa chắc ghi `# cần kiểm`. Trước khi Đại ca duyệt, Master đã chạy thử và xoá hết `# cần kiểm`.
-- Kiểm cú pháp: `sh -n workflow/stack/<unit>.sh`. Chạy thử với slot 0 của Master: `sh workflow/run.sh slot <gốc> <unit> 0`, rồi `doctor`, `setup`, `migrate`, `seed` (nếu có), `test`, `e2e` (nếu có), và `serve` ngắn rồi dừng nền trước khi `teardown`.
+- Kiểm cú pháp: `sh -n workflow/stack/<unit>.sh`. Chạy thử với một slot rảnh: `sh workflow/run.sh slot-free <gốc> <unit>` lấy số `<s>`, `sh workflow/run.sh slot <gốc> <unit> <s>`, rồi `doctor`, `setup`, `migrate`, `seed` (nếu có), `test`, `e2e` (nếu có), và `serve` ngắn rồi dừng nền trước khi `teardown`.
 
 ## 2. File `<unit>.md`
 
-Bốn mục, chỉ ghi điều riêng của unit, mỗi điều có nguồn (file, dòng, hoặc câu trả lời của Đại ca):
+Năm mục, chỉ ghi điều riêng của unit, mỗi điều có nguồn (file, dòng, hoặc câu trả lời của Đại ca):
 
 ```markdown
 # Unit <tên> (<ngôn ngữ>, <framework>)
@@ -106,9 +107,11 @@ Bốn mục, chỉ ghi điều riêng của unit, mỗi điều có nguồn (fil
 - Tài khoản, dữ liệu thử: <lấy ở đâu; chỉ giá trị thử của slot>
 ## d. Kiểu lỏng
 | Cấm | Dùng thay | Ngoại lệ (phải ghi lý do trong code) |
+## e. Luật code của Đại ca
+- [ ] <một luật code của OWNER-RULES, viết thành câu kiểm được cho unit này, kèm ví dụ> (nguồn: OWNER-RULES <mục hay dòng>; mức: CRITICAL | WARNING)
 ```
 
-Không chép lại OWNER-RULES hay `DECISIONS.md`: chỉ tham chiếu. Coder, Tester nhận file này qua `can_doc` của việc.
+Mục a–d không chép lại OWNER-RULES hay `DECISIONS.md`: chỉ tham chiếu. **Mục e là ngoại lệ:** Master chép **mọi** luật code của `workflow/OWNER-RULES.md` áp cho unit (mục I–IV, phần "Module", các dòng cấm, dòng "Code một số hàm util hoặc những hằng số của dto… thì cứ cho inline luôn"), viết lại thành câu kiểm được, kèm ví dụ cụ thể theo ngôn ngữ của unit, vì người review hay chỉ đối chiếu checklist mục IV và bỏ sót luật nằm rải rác. Ví dụ: "hằng, schema, hàm util chỉ dùng ở một chỗ và ngắn thì inline, không tách file `constants/` hay `utils/` riêng"; "tên file khớp tên class (`CreateOrderDto` ở `create-order.dto.ts`)"; "mỗi DTO một file có zod schema và kiểu suy ra từ schema, trường string có `max`". Mức: luật rõ ràng là CRITICAL hay theo bảng; luật phán đoán ("đơn giản", "ít dùng", "dễ đọc") là WARNING, Master quyết chặn (`workflow/roles/checks.md` mục 5). Dòng thêm sau nghiệm thu ghi nguồn `F-NNN B-xx`, tối đa 10 dòng như vậy mỗi unit (`workflow/roles/checks.md` mục 5, "Lens giữ ngắn"). Đại ca thay OWNER-RULES thì Master chép lại mục e. Coder, Tester nhận file này qua `can_doc` của việc.
 
 ## 3. Nhận diện stack
 
@@ -141,7 +144,7 @@ Dự án thiếu script `test:cov` hay gói coverage của Jest/Vitest: Master *
 
 ## 5. Slot trong file unit
 
-- Cổng: `SLOT_PORT = BASE_PORT + n × SLOT_STRIDE + PORT_OFFSET`. Slot 0 là của Master. Server chỉ nghe `SLOT_PORT`. Khi unit cần thêm cổng phụ (gRPC, metrics, WebSocket) hoặc kết nối tới unit khác trong cùng slot, dùng hàm `slot_port_at <offset>` từ `_slots.sh` (được `run.sh` nạp trước mọi hàm `stack_*`, gồm cả `stack_slot_env` và `stack_doctor`): in ra `BASE_PORT + SLOT * SLOT_STRIDE + offset`, kiểm tra `offset < SLOT_STRIDE` và cổng `<= 65535`.
+- Cổng: `SLOT_PORT = BASE_PORT + n × SLOT_STRIDE + PORT_OFFSET`. Không slot nào cố định cho ai: mọi người (kể cả Master) giữ slot bằng khoá của `run.sh slot`, tìm số rảnh bằng `run.sh slot-free`; slot nhỏ hơn `UNIT_MIN_SLOT` bị từ chối (`workflow/roles/checks.md` mục 3). Server chỉ nghe `SLOT_PORT`. Khi unit cần thêm cổng phụ (gRPC, metrics, WebSocket) hoặc kết nối tới unit khác trong cùng slot, dùng hàm `slot_port_at <offset>` từ `_slots.sh` (được `run.sh` nạp trước mọi hàm `stack_*`, gồm cả `stack_slot_env` và `stack_doctor`): in ra `BASE_PORT + SLOT * SLOT_STRIDE + offset`, kiểm tra `offset < SLOT_STRIDE` và cổng `<= 65535`.
 - `stack_slot_env` in mỗi dòng `KEY=giá_trị`: tên chữ hoa, số, `_`; giá trị không có `` ` ``, `$`, `(`, `)`, `;`, `&`, `|`, `<`, `>`, hay ký tự điều khiển (`\r`, CRLF). Không được đè `SLOT`, `SLOT_PORT`, `SLOT_NAME`, `ROOT`, `REPO_ROOT`, `HOME_MODE`, `WT`, `UNIT`, `UNIT_REPO`, `UNIT_DIR`, `UNIT_PATH`, `UNIT_KIND`, `PORT_OFFSET`, `HEALTH_PATH`, `UNIT_TOOLS`, `BASE_PORT`, `SLOT_STRIDE`, `PATH`, `IFS`. `run.sh` kiểm khi ghi (động từ `slot`) và khi nạp; một dòng sai là dừng (mã `2`). Giá trị được gán nguyên văn: đừng bọc nháy (nháy sẽ nằm trong giá trị), tránh dấu cách. **Tuyệt đối không dùng `&` trong URI kết nối DB** (ví dụ không ghép nhiều tham số sau dấu `?` bằng ký tự `&`) và chuỗi kết nối không chứa `;`: khi cấu hình DB cần nhiều tham số, **tách thành các biến môi trường riêng** (`PGSSLMODE=disable`, `PGCONNECT_TIMEOUT=5`, `MONGO_AUTH_SOURCE=admin`…), hoặc app tự ghép từ khoá riêng (nếu đổi code app, hỏi Đại ca).
 - Chỉ GIÁ TRỊ THỬ: tài khoản DB cục bộ, khoá giả. Không bao giờ trỏ vào DB chung hay thật. Worktree mới không có `.env` (và quyền `Read(**/.env)` / `Read(**/.env.*)` bị chặn): Master đọc `.env.example` / `.env.sample` / `.env.template` để lấy danh sách biến khởi động bắt buộc (`JWT_SECRET`, `SECRET_KEY`…) và điền **giá trị thử** vào `stack_slot_env`.
 - Tài nguyên đặt tên theo `SLOT_NAME`: DB `<app>_<SLOT_NAME>`, compose project `<app>_<SLOT_NAME>`.
@@ -161,6 +164,6 @@ Dự án thiếu script `test:cov` hay gói coverage của Jest/Vitest: Master *
 | `express-npm` | web-service | `npm --prefix … run test:cov -- --maxWorkers=2` | `exec env NODE_ENV=development node …` (tránh `--watch`/`--inspect`) | Entry point, app đọc `PORT`, Postgres dev (nếu có `migrate`/`seed`). Dự án dùng pnpm: đổi theo mục 4 |
 | `go` | web-service | `go test -p 2 -parallel 2 -count=1 -cover` | build rồi `exec` file chạy | Gói main, quyền Postgres dev, `migrate`/`seed` (nếu có) |
 
-Mỗi mẫu có `.md` cùng tên: quy ước khác mặc định, lens review, cách kiểm thật, bảng kiểu lỏng.
+Mỗi mẫu có `.md` cùng tên: quy ước khác mặc định, lens review, cách kiểm thật, bảng kiểu lỏng, luật code của Đại ca (chép từ `OWNER-RULES.md` kèm theo kit; dự án có luật khác thì chép lại).
 
 **Dùng mẫu:** chép `examples/<mẫu>.sh` thành `workflow/stack/<unit>.sh` và `.md` tương ứng; sửa 4 dòng đầu, biến, lệnh theo nguồn đã khảo sát; giải quyết mọi `# cần kiểm`; `sh -n`; chạy thử (mục 1); điền `.md`; đưa Đại ca duyệt rồi ghi ngày vào dòng "Đại ca duyệt". Stack chưa có mẫu (kể cả unit `web-frontend`): viết theo mục 1, 2 và bất biến mục 4.

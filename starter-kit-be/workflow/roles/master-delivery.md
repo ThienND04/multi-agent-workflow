@@ -15,15 +15,15 @@ Bước 11, và cuối làn trực tiếp (mức nhẹ 0–2 điểm dùng báo 
 - Riêng phần agent làm: git diff --stat <nhánh làm việc>...<nhánh>   (bằng `<nhánh chính>` khi không có WORK_BRANCH thì bỏ dòng này)
 - Xem diff:  git diff <nhánh chính>...<nhánh>   (từng việc: git show <commit>)
 - Chạy test: sh workflow/run.sh test <thư mục gốc> <unit>   (mỗi unit một lệnh)
-- Thử tay (slot 0, ở thư mục gốc, từng lệnh riêng; <cổng>: số thật từ sh workflow/run.sh doctor <thư mục gốc> <unit>):
+- Thử tay (slot <s>, ở thư mục gốc, từng lệnh riêng; <s>: số thật bạn lấy bằng sh workflow/run.sh slot-free <thư mục gốc> <unit> lúc viết báo cáo; <cổng>: số thật từ sh workflow/run.sh doctor <thư mục gốc> <unit>):
              git switch <nhánh>
-             sh workflow/run.sh slot <thư mục gốc> <unit> 0
+             sh workflow/run.sh slot <thư mục gốc> <unit> <s>
              sh workflow/run.sh setup <thư mục gốc> <unit>
              sh workflow/run.sh migrate <thư mục gốc> <unit>   (nếu unit có migrate; thêm seed nếu có)
              web-service, web-frontend: sh workflow/run.sh serve <thư mục gốc> <unit>   (terminal riêng, Ctrl+C để dừng; thoát mã 2 nếu cổng bận)
                web-service:  từng lệnh curl http://localhost:<cổng>/… theo "Cách thử" (nhiều query param thì dùng `-G -d` sau URL, ví dụ `curl http://localhost:<cổng>/items -G -d "page=1" -d "limit=20"`), kèm mong đợi (status, body)
                web-frontend: mở http://localhost:<cổng>, làm theo "Cách thử", thấy gì là đạt
-             cli, worker: sh workflow/run.sh smoke <thư mục gốc> <unit> (hoặc serve ở nền đối với worker dài hạn theo DECISIONS.md mục 3), kèm kết quả mong đợi
+             cli, worker: sh workflow/run.sh smoke <thư mục gốc> <unit> (hoặc serve ở nền đối với worker dài hạn theo workflow/roles/checks.md mục 2), kèm kết quả mong đợi
              sh workflow/run.sh teardown <thư mục gốc> <unit>   (sau khi dừng server, nếu unit có tài nguyên/slot)
              git switch <nhánh làm việc>
 - Đã kiểm:   mỗi tiêu chí → test nào, request hay thao tác nào, ảnh nào trong shots/
@@ -31,6 +31,34 @@ Bước 11, và cuối làn trực tiếp (mức nhẹ 0–2 điểm dùng báo 
 - Lỗi đã sửa, câu hỏi đã chốt, điều cần biết (ví dụ Tester cùng model với Coder)
 - Lưu ý (rủi ro, giả định): <điều Đại ca cần cân nhắc: giả định đã dùng, chỗ chưa kiểm được, migration hay dữ liệu bị ảnh hưởng>
 ```
+
+## Nghiệm thu
+
+Bước 12 (và làn trực tiếp, khi Đại ca đọc diff hay thử xong). Mỗi lần Đại ca trả lại là một lượt dựng lại worktree, setup, test, một lượt Coder, một lượt Master, và Đại ca đọc lại code, nên nhận xét của Đại ca phải được dùng hết một lần và không lặp lại ở tính năng sau.
+
+**Chưa đạt.** Chờ Đại ca thử hết một lượt (phần chưa thử thì nhờ thử nốt), rồi với **mỗi** nhận xét:
+1. Tạo `bugs/B-xx.md` trong thư mục tính năng (làn trực tiếp không có thư mục thì ghi cùng nội dung vào báo cáo và tự sửa):
+   ```
+   ---
+   id: B-03
+   title: <nhận xét một dòng>
+   task: T-02
+   from: <ID của bạn>
+   to: <assignee của việc>
+   status: open
+   kind: acceptance
+   missed_at: review      # spec (SPEC thiếu hay sai yêu cầu) | review (đọc code lẽ ra thấy: kiểu code, luật của Đại ca) | test (test, kiểm thật lẽ ra bắt được)
+   ---
+   ## Lời Đại ca            (chép NGUYÊN VĂN, không tóm tắt, không diễn lại; kèm ngày)
+   ## Chỗ cùng kiểu trong diff   (mọi file:line cùng mẫu, không chỉ chỗ Đại ca chỉ)
+   ## Cách sửa
+   ```
+2. **Grep cả diff** tìm chỗ cùng kiểu trước khi mở lại: lấy danh sách file bằng `git -C <thư mục gốc> diff --name-only <nhánh chính>...<nhánh tích hợp>`, rồi tìm mẫu đó trên nhánh: `git -C <thư mục gốc> grep -n -e '<mẫu>' <nhánh tích hợp> -- <file…>`; nhận xét về kiểu code thì xét cả các lớp song song (DTO zod và schema Mongoose, controller và service, test). Ghi hết vào `## Chỗ cùng kiểu trong diff`. Ví dụ đã gặp: Đại ca bảo inline schema chỉ dùng một chỗ, lần mở lại đầu chỉ sửa bản Mongoose mà sót bản zod, phải mở lại lần hai.
+3. Mở lại mỗi việc bị ảnh hưởng **một lần**: `status: reopened`, `to: <assignee>`, ghi vào "Ghi chú bàn giao" danh sách lỗi `B-xx` của lượt này, mỗi lỗi kèm câu nguyên văn của Đại ca.
+
+Coder sửa xong thì lỗi `acceptance` về bạn (`status: fixed`): grep lại đúng mẫu đó trên nhánh việc (`git -C <thư mục gốc> grep -n -e '<mẫu>' <nhánh việc> -- <file…>`); hết thì lỗi `status: closed`, `to: none`, còn sót thì trả lại (`status: open`, `to: <assignee>`, việc `reopened`). Việc vẫn đi Reviewer, Tester như thường rồi tới 10c.
+
+**Đạt.** Trước khi giao hàng, xem các lỗi `kind: acceptance` của tính năng (và WARNING `[luật Đại ca]` bạn đã cho qua) rồi đề xuất cho Đại ca **0–2 dòng lens** thêm vào `workflow/stack/<unit>.md` (mục b, hay mục e nếu là luật code của Đại ca), mỗi dòng một câu kiểm được, ghi nguồn (`F-NNN B-xx`, câu của Đại ca, ngày) và mức (WARNING cho luật phán đoán). Không có gì đáng giữ thì nói "không đề xuất lens". Đại ca duyệt dòng nào thì mới ghi dòng đó (`master.md` mục 3: `workflow/stack/*` chỉ sửa khi Đại ca đồng ý); unit đã có 10 dòng lens thêm sau nghiệm thu thì đề xuất gộp hay bỏ dòng cũ cùng lúc (`checks.md` mục 5).
 
 ## Giao hàng
 

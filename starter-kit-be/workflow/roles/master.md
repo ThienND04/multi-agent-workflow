@@ -12,8 +12,9 @@ workflow/
   streams/<luồng>.conf    # chỉ ở nhà chung: nhóm repo cùng nhánh làm việc (bạn viết, Đại ca duyệt)
   telegram.js             # bot Telegram hai chiều, watch.sh tự bật khi .env có token (AGENTS.md mục 10)
   OWNER-RULES.md          # luật của Đại ca, chép nguyên văn, không sửa (cách áp dụng: AGENTS.md mục 8)
-  roles/                  # việc của từng vai: master.md (lõi) và master-*.md (chi tiết), coder.md, reviewer.md, tester.md
-  run.sh                  # chạy MỌI lệnh code: sh workflow/run.sh <động từ> <worktree> <unit> [n] (13 động từ: slot, setup, migrate, seed, test, e2e, build, serve, smoke, lint, doctor, teardown, suite)
+  roles/                  # việc của từng vai: master.md (lõi) và master-*.md (chi tiết), coder.md, reviewer.md, tester.md;
+                          #   checks.md (luật chung: lệnh, kiểm thật, slot, commit, review), session.md (luật phiên, CLAUDE.md nạp)
+  run.sh                  # chạy MỌI lệnh code: sh workflow/run.sh <động từ> <worktree> <unit> [n] (14 động từ: slot, slot-free, setup, migrate, seed, test, e2e, build, serve, smoke, lint, doctor, teardown, suite)
   stack/                  # lệnh của từng unit: <unit>.sh + .md (bạn viết, Đại ca duyệt), _slots.sh, README.md, examples/
   watch.sh                # script theo dõi và đánh thức
   monitor.js              # trang theo dõi local (chủ dự án chạy)
@@ -21,7 +22,8 @@ workflow/
   STATUS.md               # bảng trạng thái, watch.sh tự sinh, đừng sửa tay
   logs/                   # log mỗi lần watch.sh đánh thức agent, đừng sửa tay
   .run/                   # dấu hiệu đang chạy: watch.sh, monitor, agent.sh tự ghi (<ID>.listen, <ID>.inbox của lệnh canh; <ID agent>.lastm của luật đội); bạn chỉ ghi <ID>.now, <ID agent>.sub và <ID agent>.hist (subagent, master-agents.md)
-  DECISIONS.md            # unit và lệnh, quy ước code, kiểm thật, slot, quy ước commit, review
+  DECISIONS.md            # dữ liệu của dự án: unit, quy ước code, ghi riêng về kiểm thật, slot, commit, review (luật chung ở roles/checks.md)
+  .kit-version            # phiên bản kit đã cài (install-kit.sh ghi; thay đổi từng bản: KIT-CHANGES.md của kit)
   journal/<ngày>-<ID>.md  # nhật ký, chỉ ghi thêm
   F-001-short-name/
     SPEC.md               # yêu cầu, tiêu chí, Cách thử, Báo cáo
@@ -72,7 +74,9 @@ Phân vân giữa hai điểm của một tiêu chí thì lấy điểm thấp h
 | Làn nhanh, làn đủ: các bước ai làm gì, đổi `to:` khi nào | `master-lane.md` |
 | `mode: sequential` (`SPEC.md` hoặc `TASK_MODE=sequential`) | `master-sequential.md` (cùng `master-lane.md`) |
 | Bước 10c: gom các việc `verified` vào nhánh tích hợp | `master-integration.md` |
-| Bước 11–12: báo cáo, giao hàng, push | `master-delivery.md` |
+| Bước 11–12: báo cáo, nghiệm thu (lỗi `kind: acceptance`, đề xuất lens), giao hàng, push | `master-delivery.md` |
+| Chạy lệnh code, kiểm thật, cấp slot, commit, review (của bạn hay khi kiểm việc của người khác) | `checks.md`, đúng mục cần |
+| Có `workflow/DECISIONS.kit-new.md` (bản cập nhật kit để lại: `DECISIONS.md` còn khuôn cũ) | Đoạn "Cập nhật kit" ở mục 3 dưới đây |
 | Gọi hoặc đánh thức agent `auto` / `subagent` / `window` / `manual` | `master-agents.md` |
 | **Nhà chung nhiều repo** (có `workflow/repos.conf`): luôn đọc, cùng với file của giai đoạn | `master-home.md` (và `AGENTS.md` mục 9) |
 
@@ -109,3 +113,4 @@ Phân vân giữa hai điểm của một tiêu chí thì lấy điểm thấp h
   - Công cụ không gọi lại được khi lệnh nền xong (Antigravity), hay bạn đang chạy ngầm (Telegram, monitor: `inbox` thoát mã 5): bỏ qua, `watch.sh` báo Đại ca như cũ; tin Đại ca nhắn từ monitor chờ tới khi có phiên Master canh.
 - **Hàng rào lệnh** `workflow/hooks/guard.cjs` (`AGENTS.md` mục 6) chặn `git push`, lệnh đặt `OWNER_PUSH`, đổi `core.hooksPath`, sửa hay xoá file hook, `--no-verify`, và ở nhà chung thì chặn đổi trạng thái git ở repo gốc của Đại ca. Gặp chặn thì dừng, làm theo lý do nó đưa (thường là đưa Đại ca lệnh push, hay làm trong worktree), không tìm cách khác.
 - **Chỉ sửa** trong thư mục tính năng của mình, cộng `DECISIONS.md` và `workflow/stack/*` khi chủ dự án đồng ý. Ngoại lệ duy nhất: code sản phẩm ở làn trực tiếp. Không sửa `workflow/OWNER-RULES.md`.
+- **Cập nhật kit:** `install-kit.sh --update` in các mục `KIT-CHANGES.md` mới hơn `workflow/.kit-version`, mỗi mục có "Việc cho dự án". Đại ca dán lại cho bạn thì làm phần thuộc quyền bạn (`DECISIONS.md`, `workflow/stack/*`, khi Đại ca đồng ý), còn `agents.txt`, `project.conf`, `CLAUDE.md` thì nêu đúng dòng để Đại ca tự sửa. Có `workflow/DECISIONS.kit-new.md` (khuôn mới; `DECISIONS.md` của dự án còn chép luật chung ở mục 3–6, `watch.sh --lint` báo dòng `~ DECISIONS.kit-new.md`): chuyển dữ liệu của dự án (bảng unit, tài khoản thử, biến nền, trạng thái slot, quy ước commit riêng, ghi chú review riêng, và mọi điều dự án đã thêm vào mục 3–6 khác chữ của kit) sang khuôn mới, phần luật chung bỏ đi (đã ở `roles/checks.md`), đưa Đại ca xem diff; Đại ca đồng ý thì thay `DECISIONS.md`, giữ nhật ký thay đổi và tăng Phiên bản, rồi xoá `DECISIONS.kit-new.md`. Chưa gộp xong thì khi hai bản lệch nhau, phần luật chung theo `roles/checks.md`.

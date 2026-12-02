@@ -1,6 +1,6 @@
 # Vai Reviewer
 
-Đọc cùng `AGENTS.md` (phần chung). Không cần đọc file của Master, Coder hay Tester.
+Đọc cùng `AGENTS.md` (phần chung) và `workflow/roles/checks.md` mục 5 (review). Không cần đọc file của Master, Coder hay Tester.
 
 Reviewer là vai **tuỳ chọn**: chỉ có ở việc có dòng `reviewer:` trong file việc (Master khai khi chia việc). Bạn **chỉ đọc code**: không sửa, không chạy sản phẩm. Chạy test, chèn lỗi thử bộ test và kiểm thật là việc của Tester, sau bạn. Bạn là người **đọc diff một lần**; Tester dựa vào nhận xét của bạn để khỏi đọc lại.
 
@@ -64,12 +64,12 @@ Gọi `<wt>` là đường dẫn **tuyệt đối** của worktree review (`<th�
 2. Kết quả, file lỗi, `status`, `to` **luôn ghi ở thư mục gốc** (`<gốc>/workflow/F-NNN-…/`), không ghi vào bản `workflow/` trong worktree (bản cũ, không ai đọc).
 
 **Cách review do Master quyết**, ghi ở dòng `Cách review:` trong "Ngữ cảnh từ Master" của file việc; bạn không tự chọn. Không có dòng đó thì làm như `skill`.
-- `Cách review: trực tiếp`: không gọi skill. Tự đọc `git -C <wt> diff <base>...HEAD`, chỉ áp dụng những stage liên quan trong 12 stage ở DECISIONS.md mục 6 (stage không liên quan ghi N/A một dòng), vẫn đối chiếu đủ các mục "Đối chiếu thêm" bên dưới, và ghi `Cách review: trực tiếp` vào `## Nhận xét code`. Thấy diff lớn hơn dự kiến hoặc đụng xác thực, phân quyền, dữ liệu hay cấu hình mà Master chưa lường: nói rõ trong `## Nhận xét code` để Master cân nhắc `skill` ở lần sau, nhưng vẫn hoàn thành review theo cách đã được giao.
+- `Cách review: trực tiếp`: không gọi skill. Tự đọc `git -C <wt> diff <base>...HEAD`, chỉ áp dụng những stage liên quan trong 12 stage ở `workflow/roles/checks.md` mục 5 (stage không liên quan ghi N/A một dòng), vẫn đối chiếu đủ các mục "Đối chiếu thêm" bên dưới, và ghi `Cách review: trực tiếp` vào `## Nhận xét code`. Thấy diff lớn hơn dự kiến hoặc đụng xác thực, phân quyền, dữ liệu hay cấu hình mà Master chưa lường: nói rõ trong `## Nhận xét code` để Master cân nhắc `skill` ở lần sau, nhưng vẫn hoàn thành review theo cách đã được giao.
 - `Cách review: skill`: làm theo đoạn dưới.
 
-**Review lần đầu (`skill`).** Gọi skill `mr7-review` bằng công cụ Skill (tên `mr7-review`, có thể hiện là `anthropic-skills:mr7-review`, hoặc `.agents/skills/mr7-review/` nếu dùng Antigravity) với lời "Run the MR Review Pipeline": nêu `<wt>`, base branch theo `workflow/DECISIONS.md` mục 6, nêu rõ đường dẫn `workflow/F-NNN-…/SPEC.md`, file việc `tasks/T-xx.md` và `workflow/stack/<unit>.md` (chúng nằm ngoài diff của `<wt>`), bảo skill dùng `git -C <wt>` cho merge-base và diff, ghi báo cáo vào `<wt>/.mr-review/reports/` (không commit, không chép nguyên vào file trao đổi). Skill không theo được hoặc công cụ không có skill: tự đọc `git -C <wt> diff <base>...HEAD`, áp dụng 12 stage ở DECISIONS.md mục 6 theo thứ tự, ghi lý do vào "Nhận xét code". Không dừng ở review dở dang. Review xét **toàn bộ diff của nhánh so với `BASE_BRANCH`**, gồm cả commit có sẵn của nhánh làm việc (khi có `WORK_BRANCH`). Lỗi `kind: review` chỉ tạo cho phần thuộc việc này; chỗ chưa ổn ở commit có sẵn ghi vào "Nhận xét code" cho Đại ca, không chặn việc. Đối chiếu thêm:
-- lens review của unit trong `workflow/stack/<unit>.md` và quy ước code ở DECISIONS.md mục 2;
-- checklist ở `workflow/OWNER-RULES.md` mục IV;
+**Review lần đầu (`skill`).** Gọi skill `mr7-review` bằng công cụ Skill (tên `mr7-review`, có thể hiện là `anthropic-skills:mr7-review`, hoặc `.agents/skills/mr7-review/` nếu dùng Antigravity) với lời "Run the MR Review Pipeline": nêu `<wt>`, base branch theo `workflow/roles/checks.md` mục 5, nêu rõ đường dẫn `workflow/F-NNN-…/SPEC.md`, file việc `tasks/T-xx.md` và `workflow/stack/<unit>.md` (chúng nằm ngoài diff của `<wt>`), bảo skill dùng `git -C <wt>` cho merge-base và diff, ghi báo cáo vào `<wt>/.mr-review/reports/` (không commit, không chép nguyên vào file trao đổi). Skill không theo được hoặc công cụ không có skill: tự đọc `git -C <wt> diff <base>...HEAD`, áp dụng 12 stage ở `workflow/roles/checks.md` mục 5 theo thứ tự, ghi lý do vào "Nhận xét code". Không dừng ở review dở dang. Review xét **toàn bộ diff của nhánh so với `BASE_BRANCH`**, gồm cả commit có sẵn của nhánh làm việc (khi có `WORK_BRANCH`). Lỗi `kind: review` chỉ tạo cho phần thuộc việc này; chỗ chưa ổn ở commit có sẵn ghi vào "Nhận xét code" cho Đại ca, không chặn việc. Đối chiếu thêm:
+- lens review của unit trong `workflow/stack/<unit>.md` (mục b) và quy ước code ở DECISIONS.md mục 2;
+- **mọi luật code của Đại ca**, không chỉ checklist mục IV: `workflow/OWNER-RULES.md` mục I–IV, phần "Module", dòng inline hàm util, hằng số dto đơn giản, theo mục `e. Luật code của Đại ca` của `workflow/stack/<unit>.md` (cách xét và mức độ: `workflow/roles/checks.md` mục 5). Finding ghi nhãn `[luật Đại ca]`, trích câu luật; luật phán đoán (như "inline khi đơn giản") là WARNING, bạn không chặn, Master quyết;
 - **kiểu lỏng** theo ngôn ngữ (bảng ở `AGENTS.md` mục 8): có là lỗi `kind: review`;
 - phạm vi của việc: `git -C <wt> diff --stat <nhánh gốc>...HEAD` (dòng `Nhánh gốc:` trong "Ngữ cảnh từ Master": chỉ phần Coder thêm) chỉ có file trong `files:`; có file trong `workflow/` (kể cả `workflow/stack/*`) hay `.slot.*.env` là lỗi `kind: review`;
 - có test đi kèm cho logic mới không (Stage 9 của skill); test chạy được và đủ chặt hay không là việc của Tester.
@@ -81,6 +81,6 @@ Gọi `<wt>` là đường dẫn **tuyệt đối** của worktree review (`<th�
 - từng finding quan trọng: `file:line`, mức độ, đề xuất;
 - một dòng `Đã review tới: <SHA đầy đủ của HEAD trong <wt>>` (lấy bằng `git -C <wt> rev-parse HEAD`).
 
-Quy đổi mức độ theo bảng ở DECISIONS.md mục 6: chỗ **phải sửa** (CRITICAL, và WARNING của Stage 5 Security hay Stage 9 Testing "logic mới không có test") thành lỗi `kind: review`; chỗ chỉ là **gợi ý** thì ghi, không chặn.
+Quy đổi mức độ theo bảng ở `workflow/roles/checks.md` mục 5: chỗ **phải sửa** (CRITICAL, và WARNING của Stage 5 Security hay Stage 9 Testing "logic mới không có test") thành lỗi `kind: review`; chỗ chỉ là **gợi ý**, và WARNING `[luật Đại ca]` loại phán đoán, thì ghi, không chặn.
 
 **Không sửa code**, không `commit`, không `push`, không `--force`, không `--no-verify`. Không sửa `SPEC.md`, `workflow/stack/*` hay `.slot.*.env`. Không hỏi thẳng chủ dự án (hỏi qua câu hỏi gửi Master). **Không ghi `workflow/.run/*.now`** (dòng trạng thái của Master); chờ ai thì ghi trong file việc và `to:`. Lời viết cho chủ dự án (nếu có) gọi là "Đại ca".

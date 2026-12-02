@@ -1,0 +1,52 @@
+# Thay đổi của kit (mới nhất trước)
+
+Mỗi mục có tiêu đề `## <phiên bản> <tên>` và phần **Việc cho dự án**: những gì `update-kit.sh` không tự làm được
+(file của dự án như `agents.txt`, `project.conf`, `CLAUDE.md`, `DECISIONS.md`, `stack/<unit>.*` không bị ghi đè).
+`sh update-kit.sh <thư mục dự án>` in các mục mới hơn `workflow/.kit-version` của dự án rồi ghi phiên bản mới.
+Phiên bản dạng `YYYY.MM.DD.NN`; mục mới đặt trên cùng và đổi `workflow/.kit-version` của kit cho khớp.
+
+## 2026.12.02.03 Luật kit tách khỏi file dự án, phiên tự thay khi ngữ cảnh to, lượt hỏng, thông báo, khoá slot
+
+- **Luật chung của kit nằm trong `workflow/roles/`** (`checks.md`: lệnh code, kiểm thật, slot, commit, review; `session.md`: luật phiên). `CLAUDE.md`, `GEMINI.md` chỉ còn các dòng `@` trỏ tới `AGENTS.md` và `workflow/roles/session.md`; `DECISIONS.md` chỉ còn dữ liệu của dự án. Cập nhật kit ghi đè `roles/` nên luật mới tới được dự án.
+- **Review kiểm mọi luật code của Đại ca** (OWNER-RULES mục I–IV, phần "Module", dòng inline hàm util/hằng số/dto đơn giản), không chỉ mục IV. Master chép các luật đó vào mục "Luật code của Đại ca" của `workflow/stack/<unit>.md`. Mỗi nhận xét "chưa đạt" lúc nghiệm thu thành `bugs/B-xx` có `kind: acceptance` và `missed_at: spec|review|test`.
+- **Tự mở phiên CLI mới** khi ngữ cảnh lượt cuối quá `SESSION_MAX_CTX` token, hay phiên nghỉ quá `SESSION_IDLE_MIN` phút mà ngữ cảnh quá `SESSION_IDLE_CTX` (resume phiên nguội phải ghi lại cả ngữ cảnh vào cache). `agent.sh use <ID> <sessionId>` vẫn quay lại được phiên cũ. Lý do ghi trong log và `sessions/<ID>.json` (`lastRotateReason`).
+- **Đánh thức từ sandbox của Master:** `agent.sh wake` chỉ báo "Đã đánh thức" khi worker thật sự chạy; không thì thoát mã 4 kèm cách chạy lại ngoài sandbox. `.pid` ghi thêm `ns=` (PID namespace) và `boot=`; khoá agent nhả cả khi `fail()` thoát.
+- **Phân loại lượt hỏng:** `agent.js` ghi `workflow/.run/<ID>.turn` (`reason=ok|transient|auth|denied|quota|stopped|timeout`). `watch.sh` chạy lại đúng một lần lượt bị ngắt (transient, timeout), tạm dừng agent hỏng đăng nhập/quyền kèm cách sửa, tạm dừng mọi agent cùng công cụ tới giờ hồi khi hết hạn mức rồi tự chạy lại. Lệnh canh của Master báo `dead:<agent>` cho việc nằm ở agent hỏng công cụ.
+- **Thông báo cho Đại ca:** dòng `.now` "Chờ bạn: …" của Master để yên từ 60 giây cũng được báo (Telegram, `STATUS.md`, `/status`); chờ quá `OWNER_REMIND` giờ thì nhắc gộp. Dòng bất thường của `watch.sh --lint` có tiền tố `! ` (chặn tiến độ, báo khi đổi) hay `~ ` (dọn dẹp, chỉ báo số dòng một lần mỗi ngày).
+- **Khoá slot:** `run.sh slot` giữ khoá `workflow/.run/slots/<n>/`; slot đang bị worktree còn sống giữ thì dừng mã 2 kèm slot rảnh. Động từ mới `slot-free` (tổng 14 động từ) in slot rảnh thấp nhất. `UNIT_MIN_SLOT` trong `stack/<unit>.sh` chặn slot thấp. Không còn "slot 0 của Master".
+
+**Việc cho dự án**
+- Thay `CLAUDE.md` và `GEMINI.md` của dự án bằng bản của kit (hai file này không bị `update-kit` ghi đè; bản cũ vẫn chạy nhưng không nhận luật phiên mới).
+- `DECISIONS.md` còn khuôn cũ thì `update-kit` để `workflow/DECISIONS.kit-new.md` cạnh đó và `watch.sh --lint` nhắc: mở phiên Master mới, Master chuyển dữ liệu của dự án sang khuôn mới theo `roles/master.md` mục "Cập nhật kit", Đại ca duyệt diff rồi xoá file `.kit-new`.
+- Unit không được dùng slot thấp (ví dụ teardown ở slot 0 xoá Redis DB 0 dùng chung) thì thêm `UNIT_MIN_SLOT=1` vào `workflow/stack/<unit>.sh`. Sửa dòng "slot 0 của Master" còn sót ở `DECISIONS.md` và `stack/<unit>.md`.
+- Chép luật code của Đại ca (từ `OWNER-RULES.md`, kèm ví dụ) vào mục "Luật code của Đại ca" của từng `workflow/stack/<unit>.md` (Master làm, Đại ca duyệt).
+- Khoá mới của `project.conf`, tuỳ chọn (thiếu thì dùng mặc định): `SESSION_MAX_CTX=150000`, `SESSION_IDLE_MIN=60`, `SESSION_IDLE_CTX=60000`, `OWNER_REMIND=4`, `WAKE_INIT_WAIT_MS=8000`, `FAIL_AUTH_RE`, `FAIL_DENIED_RE`, `FAIL_QUOTA_RE`.
+- Gọi `agent.sh wake` từ trong sandbox của Claude Code sẽ báo lỗi mã 4: chạy ngoài sandbox, hay thêm lệnh vào danh sách lệnh loại khỏi sandbox của Claude Code (kit chưa tự thêm).
+- Mở phiên Master mới để đọc lại `roles/`.
+- Chưa có trong bản này: `run.sh test` chỉ in tóm tắt, ghi log đầy đủ ra file (còn chờ làm).
+
+## 2026.12.02.02 Khung trò chuyện trên monitor
+
+- Monitor có khung trò chuyện chung cho mọi agent: nhắn coder, tester, reviewer thì đánh thức kèm lời nhắn; nhắn Master thì xếp tin (`.ask`) cho lệnh canh `agent.sh inbox`. Bảng chi tiết agent giữ chiều cao đồng nhất giữa các agent, các tab.
+
+**Việc cho dự án:** không có. `watch.sh`/`monitor.js` đang chạy tự nạp bản mới (hoặc chạy lại `sh workflow/watch.sh`). Master dùng lệnh canh theo `roles/master.md` để nhận tin nhắn từ monitor.
+
+## 2026.12.01.03 Đội theo Master, Master tự làm tiếp khi agent xong
+
+- Mỗi Coder, Tester, Reviewer thuộc đội của một Master (dòng `#team <Master>: <ID> …` trong `agents.txt`); `watch.sh`, `agent.sh` không đánh thức người trong đội cho việc của Master khác. Lệnh canh `agent.sh inbox` giao việc về cho Master khi agent xong. `watch.sh --lint` báo giao nhầm đội. Khung chi tiết agent giữ nút đóng khi cuộn.
+
+**Việc cho dự án**
+- Có nhiều Master song song thì thêm dòng `#team <Master>: <ID> …` vào `workflow/agents.txt` (không có dòng nào thì mọi agent là người chung, vẫn chạy như cũ).
+- Mở phiên Master mới để đọc lại `roles/master.md`.
+
+## 2026.12.01.02 Bộ script kiểm thử API (`run.sh suite`)
+
+- Động từ `suite [F-NNN] [lọc]` chạy bộ script viết sẵn vào server đang `serve` của slot, thay `curl` tay (`workflow/suites/README.md`). Tester viết ca ở làn đủ, Coder ở làn nhanh.
+
+**Việc cho dự án:** tuỳ chọn viết ca trong `workflow/suites/`. `update-kit` tự gộp rule allow mới vào `.claude/settings.json`.
+
+## 2026.12.01.01 Master chấm điểm việc 0–10 để chọn làn và mức kiểm
+
+- Master chấm rủi ro 0–10 rồi chọn làn (trực tiếp nhẹ 0–2, trực tiếp thường 3–5, nhanh, đủ) và mức kiểm thật theo điểm (`roles/master.md` mục 2).
+
+**Việc cho dự án:** mở phiên Master mới. Nếu `CLAUDE.md` của dự án còn dòng "chọn làn theo cỡ việc" thì thay bằng bản của kit.

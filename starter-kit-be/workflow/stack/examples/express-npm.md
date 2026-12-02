@@ -11,7 +11,7 @@
 
 ## b. Lens review
 
-Áp thêm khi review (12 stage ở `DECISIONS.md` mục 6). Vi phạm mục d là CRITICAL.
+Áp thêm khi review (12 stage ở `workflow/roles/checks.md` mục 5), cùng mục e. Vi phạm mục d là CRITICAL.
 - [ ] Mọi `req.body`, `req.params`, `req.query` được validate bằng thư viện của dự án trước khi dùng; chuỗi có giới hạn độ dài.
 - [ ] Express 4: lỗi trong handler async được chuyển cho `next(error)`, không để promise reject lửng.
 - [ ] Thứ tự middleware đúng: health route (`/health`) đặt trước auth guard và global rate limiter; middleware xác thực đặt trước route cần bảo vệ; middleware xử lý lỗi đặt cuối.
@@ -23,7 +23,7 @@
 
 ## c. Kiểm thật
 
-- Loại `UNIT_KIND=web-service`, làm theo `DECISIONS.md` mục 3:
+- Loại `UNIT_KIND=web-service`, làm theo `workflow/roles/checks.md` mục 2:
   1. `sh workflow/run.sh slot <wt> <unit> <n>` → `setup` → `migrate` → `seed` (cài `node_modules`, tạo DB `<app>_s<n>`, chạy migration/seed nếu unit dùng).
   2. `sh workflow/run.sh doctor <wt> <unit>` kiểm tra `UNIT_TOOLS` (`npm node`), trạng thái `SLOT_PORT`, `node_modules` và Postgres (hỗ trợ cả CLI trên máy lẫn `docker exec` qua `u_pg_container`).
   3. `sh workflow/run.sh test <wt> <unit>` xanh (và `e2e` nếu unit có bật).
@@ -58,3 +58,14 @@ JavaScript thuần (chỉ khi dự án đã dùng JSDoc):
 |---|---|---|
 | `@type {*}`, `@param {any}`, `{Object}` chung chung | `@typedef` mô tả đúng trường, kiểu cụ thể | Không có |
 | Hàm export không có JSDoc khi file đó đã dùng JSDoc | Thêm `@param`, `@returns` | Hàm nội bộ ngắn |
+
+## e. Luật code của Đại ca
+
+Chép từ `workflow/OWNER-RULES.md` (mục I–IV, các dòng cấm, dòng "Code một số hàm util hoặc những hằng số của dto…"; phần "Module" viết cho NestJS, unit Express theo bố cục ở mục a); OWNER-RULES của dự án khác bản kèm kit thì chép lại. Reviewer, Tester đối chiếu từng dòng, ghi nhãn `[luật Đại ca]`; WARNING là luật phán đoán, Master quyết chặn (`workflow/roles/checks.md` mục 5).
+- [ ] Hằng, schema validate, hàm util **chỉ dùng ở một chỗ và đơn giản thì inline** tại chỗ dùng, không tách file hằng hay helper riêng: ví dụ giới hạn độ dài chỉ dùng trong một schema validate thì ghi số ngay trong schema đó; schema con một trường chỉ dùng một lần thì viết thẳng trong schema cha. Dùng nhiều chỗ hay phức tạp mới tách (nguồn: dòng inline cuối phần "Quy tắc dùng Bash"; WARNING).
+- [ ] Tên file khớp tên thứ chính nó export theo quy ước đặt tên file của dự án (mục a): `OrderService` ở `order.service.js` (nguồn: mục I.1; CRITICAL khi lệch quy ước đã ghi).
+- [ ] Đặt tên: boolean `is`/`has`, class là danh từ, hàm là động từ; tối đa 3 tham số, hơn thì gom object; không số hay chuỗi ma thuật dùng lại nhiều chỗ (nguồn: mục I.1, IV; WARNING).
+- [ ] Hàm làm một việc, khoảng 30 dòng trở xuống nếu vẫn dễ đọc, guard clause thay lồng `if`, hàm ghi (command) tách hàm đọc (query); DRY khi lặp từ 3 lần, không gộp code giống nhau mà khác luật nghiệp vụ (nguồn: mục I.2, I.4, II; WARNING).
+- [ ] Lỗi fail fast, lỗi cụ thể kèm ngữ cảnh, không nuốt lỗi; log key=value có correlation ID, không PII; comment nói vì sao, không để code bị comment (nguồn: mục I.6, I.8–I.10; CRITICAL khi nuốt lỗi hay log PII, còn lại WARNING).
+- [ ] Không `any`, `unknown` (TypeScript), theo bảng mục d (nguồn: dòng cấm; CRITICAL).
+- [ ] Bàn giao của Coder giải thích ngắn từng hàm, tóm tắt, rủi ro, giả định (nguồn: mục III; WARNING).

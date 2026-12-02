@@ -10,7 +10,7 @@
 
 ## b. Lens review
 
-Áp thêm khi review (12 stage ở `DECISIONS.md` mục 6). Vi phạm mục d là CRITICAL.
+Áp thêm khi review (12 stage ở `workflow/roles/checks.md` mục 5), cùng mục e. Vi phạm mục d là CRITICAL.
 - [ ] Controller mỏng: nhận request, gọi service. Nghiệp vụ ở service, truy cập DB ở repository.
 - [ ] Mọi đầu vào ngoài đi qua DTO zod ở biên; trường string có `max`.
 - [ ] Lỗi dùng exception cụ thể của Nest (`NotFoundException`, `ConflictException`…), có ngữ cảnh; không `catch` rỗng.
@@ -24,7 +24,7 @@
 
 ## c. Kiểm thật
 
-- Loại `UNIT_KIND=web-service`, làm theo `DECISIONS.md` mục 3:
+- Loại `UNIT_KIND=web-service`, làm theo `workflow/roles/checks.md` mục 2:
   1. `sh workflow/run.sh doctor <wt> <unit>` kiểm tra `UNIT_TOOLS`, trạng thái `SLOT_PORT`, `node_modules`, Mongo và Redis (hỗ trợ cả CLI trên máy lẫn `docker exec`).
   2. `sh workflow/run.sh test <wt> <unit>` xanh (cùng `seed` / `e2e` nếu unit có bật).
   3. `sh workflow/run.sh serve <wt> <unit>` ở nền (`run_in_background`, không `&`; chạy `stack_build` rồi `exec env NODE_ENV=development node dist/main.js`, không `--watch` hay `--inspect`; `run.sh` kiểm cổng rảnh trước và dừng mã 2 nếu đang bận).
@@ -51,3 +51,15 @@
 | `any`, kể cả `as any`, `any[]`, `Record<string, any>` | Kiểu cụ thể, generic `<T>`, union, `z.infer<typeof schema>` | Không có |
 | `unknown` | Parse bằng zod ra DTO có kiểu; type guard trả kiểu cụ thể. `catch (error)` không ghi kiểu, thu hẹp bằng `instanceof` | Không có |
 | Lách kiểm kiểu: `@ts-ignore`, ép `as` sang kiểu không liên quan | Sửa kiểu cho đúng | Hỏi Master, ghi lý do cạnh dòng đó |
+
+## e. Luật code của Đại ca
+
+Chép từ `workflow/OWNER-RULES.md` (mục I–IV, phần "Module", các dòng cấm, dòng "Code một số hàm util hoặc những hằng số của dto…"); OWNER-RULES của dự án khác bản kèm kit thì chép lại. Reviewer, Tester đối chiếu từng dòng, ghi nhãn `[luật Đại ca]`; WARNING là luật phán đoán, Master quyết chặn (`workflow/roles/checks.md` mục 5).
+- [ ] Module mới ở `src/modules/<tên>/` chia `controllers/` (nhiều file thì vào thư mục), `services/`, `repositories/`, `dto/`, `interfaces/` (đầu vào của service, mỗi file một interface), `schemas/` (Mongo, `@ApiProperty(...)` cho trường hiện trên Swagger), `constants/`, `utils/` (nguồn: "Module"; CRITICAL).
+- [ ] Mỗi DTO một file: zod schema và DTO suy ra từ schema export cùng nhau, mọi trường string có `.max(...)` (nguồn: "Module", dòng dto; CRITICAL).
+- [ ] Hằng, schema (zod hay Mongoose), hàm util **chỉ dùng ở một chỗ và đơn giản thì inline** tại chỗ dùng, không tách file trong `constants/`, `utils/`: ví dụ `const MAX_NAME_LENGTH = 100` chỉ dùng trong một DTO thì viết `z.string().max(100)`; schema lồng một trường chỉ dùng trong một DTO thì viết thẳng trong DTO đó. Dùng nhiều chỗ hay phức tạp mới tách. Sửa theo luật này thì sửa mọi lớp song song (bản zod và bản Mongoose) (nguồn: dòng inline cuối phần "Quy tắc dùng Bash"; WARNING).
+- [ ] Tên file khớp tên class hay hằng chính nó export: `CreateOrderDto` ở `dto/create-order.dto.ts`, `OrderService` ở `services/order.service.ts` (nguồn: mục I.1; CRITICAL).
+- [ ] Đặt tên: boolean `is`/`has`, class là danh từ, hàm là động từ; tối đa 3 tham số, hơn thì gom object; không số hay chuỗi ma thuật dùng lại nhiều chỗ (nguồn: mục I.1, IV; WARNING).
+- [ ] Hàm làm một việc, khoảng 30 dòng trở xuống nếu vẫn dễ đọc, guard clause thay lồng `if`, hàm ghi (command) tách hàm đọc (query); DRY khi lặp từ 3 lần, không gộp code giống nhau mà khác luật nghiệp vụ (nguồn: mục I.2, I.4, II; WARNING).
+- [ ] Lỗi fail fast, exception cụ thể kèm ngữ cảnh, không nuốt lỗi; log key=value có correlation ID, không PII; comment nói vì sao, không để code bị comment (nguồn: mục I.6, I.8–I.10; CRITICAL khi nuốt lỗi hay log PII, còn lại WARNING).
+- [ ] Bàn giao của Coder giải thích ngắn từng hàm, tóm tắt, rủi ro, giả định (nguồn: mục III; WARNING).

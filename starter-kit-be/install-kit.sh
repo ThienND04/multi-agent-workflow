@@ -165,6 +165,21 @@ copy_core_dir() {
   done
 }
 
+# print_kit_changes: in các mục của KIT-CHANGES.md (tiêu đề "## <phiên bản> …", mới nhất trước) có phiên bản lớn hơn
+# bản ghi ở <dự án>/workflow/.kit-version (chưa có file thì in hết). Phiên bản dạng YYYY.MM.DD.NN nên so chuỗi là đúng.
+print_kit_changes() {
+  changes="$KIT/KIT-CHANGES.md"
+  [ -f "$changes" ] || return 0
+  installed=$(sed -n 1p "$TARGET/workflow/.kit-version" 2>/dev/null | tr -d '\r ')
+  newest=$(sed -n 1p "$KIT/workflow/.kit-version" 2>/dev/null | tr -d '\r ')
+  [ "$installed" != "$newest" ] || return 0
+  echo
+  echo "=== Thay đổi của kit từ bản ${installed:-chưa ghi} tới ${newest:-?}: làm phần \"Việc cho dự án\" của từng mục ==="
+  awk -v inst="$installed" '/^## / { show = (inst == "" || $2 > inst) } show' "$changes"
+  echo "=== hết thay đổi của kit ==="
+  echo
+}
+
 # merge_claude_settings: thêm các rule allow/deny mới và hook PreToolUse của kit vào .claude/settings.json mà không xoá
 # rule hay hook riêng của dự án.
 merge_claude_settings() {
@@ -280,6 +295,16 @@ if [ "$UPDATE" = 1 ]; then
       echo "giữ nguyên $f (có thể đối chiếu điểm mới từ $KIT/$f nếu cần)"
     fi
   done
+
+  # Thay đổi của kit từ bản đã cài tới nay, kèm "Việc cho dự án" của từng mục; rồi ghi bản mới vào workflow/.kit-version
+  print_kit_changes
+  copy_core "workflow/.kit-version"
+  # DECISIONS.md còn khuôn cũ (luật chung kiểm thật, slot, review nằm trong đó): để bản mới cạnh đó cho Master tách,
+  # không ghi đè vì có dữ liệu của dự án (watch.sh --lint nhắc tới khi xoá file này)
+  if [ -f "$TARGET/workflow/DECISIONS.md" ] && grep -q 'Nguồn duy nhất; file vai chỉ trỏ về đây' "$TARGET/workflow/DECISIONS.md"; then
+    copy_core "workflow/DECISIONS.md" "$TARGET/workflow/DECISIONS.kit-new.md"
+    echo "DECISIONS.md của dự án còn khuôn cũ: Master tách luật chung ra theo workflow/DECISIONS.kit-new.md (xem mục \"Cập nhật kit\" trong workflow/roles/master.md)"
+  fi
 
   echo "giữ nguyên cấu hình/dữ liệu dự án: workflow/project.conf, agents.txt, OWNER-RULES.md, DECISIONS.md, stack/<unit>.*, repos.conf, streams/*.conf, F-*, .run/, logs/, .env"
 

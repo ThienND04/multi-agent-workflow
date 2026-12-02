@@ -17,7 +17,7 @@
 
 Không khảo sát mọi repo một lúc. Tính năng đầu tiên chạm một repo chưa có file unit (`watch.sh --lint` báo "chưa khảo sát") thì làm `master-first-run.md` bước 2–5 **cho riêng repo đó**, khác ở hai chỗ:
 - file unit khai `UNIT_REPO=<repo>`; `PORT_OFFSET` khác mọi unit khác **trong cả nhà** (các unit của mọi repo dùng chung một slot, `watch.sh --lint` báo trùng);
-- chạy thử không ở repo gốc mà trên worktree tạm: `git -C <nhà>/<repo> worktree add --detach <nhà>/.worktrees/survey-<repo> <nhánh chính>`, chạy `run.sh` trên đó (slot 0), xong `teardown` và `git -C <nhà>/<repo> worktree remove <nhà>/.worktrees/survey-<repo>`.
+- chạy thử không ở repo gốc mà trên worktree tạm: `git -C <nhà>/<repo> worktree add --detach <nhà>/.worktrees/survey-<repo> <nhánh chính>`, chạy `run.sh` trên đó (slot rảnh lấy bằng `slot-free`, `checks.md` mục 3), xong `teardown` và `git -C <nhà>/<repo> worktree remove <nhà>/.worktrees/survey-<repo>`.
 
 Nhiều repo cùng stack: viết file unit đầu tiên cho kỹ, các repo sau chép từ nó và chỉ đổi chỗ khác.
 
@@ -31,7 +31,7 @@ Nhiều repo cùng stack: viết file unit đầu tiên cho kỹ, các repo sau 
 
 ## 4. Tích hợp và giao hàng
 
-- Bước 10c (`master-integration.md`) làm **riêng từng repo**: `<worktree tích hợp>` = `<nhà>/.worktrees/<F-NNN>-integration-<repo>`, `<nhánh tích hợp>` = `<MR_PREFIX của repo><tên-ngắn>`. Gộp xong mọi repo thì chạy slot 0 cho **tất cả** unit bị chạm cùng lúc và kiểm thật các tiêu chí xuyên repo.
+- Bước 10c (`master-integration.md`) làm **riêng từng repo**: `<worktree tích hợp>` = `<nhà>/.worktrees/<F-NNN>-integration-<repo>`, `<nhánh tích hợp>` = `<MR_PREFIX của repo><tên-ngắn>`. Gộp xong mọi repo thì chạy một slot rảnh (số `slot-free` lớn nhất trong các unit, để mọi unit cùng nhận) cho **tất cả** unit bị chạm cùng lúc và kiểm thật các tiêu chí xuyên repo.
 - **Giữ các worktree tích hợp tới khi Đại ca nói "đạt"**: Đại ca thử tay trên chính các worktree đó, không `git switch` ở repo gốc. Mục "Thử tay" của báo cáo ghi lệnh với `<worktree tích hợp>` thay cho `<thư mục gốc>`, mỗi repo một khối.
 - Báo cáo (`master-delivery.md`) thêm bảng: `repo | nhánh tích hợp | số commit | lệnh push | thứ tự gộp`. Lệnh push đưa Đại ca: `OWNER_PUSH=1 git -C <nhà>/<repo> push -u origin <nhánh>`, đúng thứ tự gộp.
 - Giao hàng theo `DELIVERY` **của từng repo**:
@@ -49,7 +49,7 @@ Nhiều repo cùng stack: viết file unit đầu tiên cho kỹ, các repo sau 
 
 ## 5. Làn trực tiếp
 
-Không sửa ở repo gốc. Tạo worktree riêng: `git -C <nhà>/<repo> worktree add <nhà>/.worktrees/direct-<tên-ngắn> -b <MR_PREFIX><mã-hoặc-tên-ngắn> <nhánh làm việc>`, sửa, chạy `run.sh` (slot 0), review và commit ở đó; Đại ca thử tay trên worktree đó. Giao hàng như mục 4.
+Không sửa ở repo gốc. Tạo worktree riêng: `git -C <nhà>/<repo> worktree add <nhà>/.worktrees/direct-<tên-ngắn> -b <MR_PREFIX><mã-hoặc-tên-ngắn> <nhánh làm việc>`, sửa, chạy `run.sh` (slot rảnh lấy bằng `slot-free`), review và commit ở đó; Đại ca thử tay trên worktree đó. Giao hàng như mục 4.
 
 ## 6. Telegram
 
