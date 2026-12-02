@@ -6,10 +6,11 @@
 #
 # Dùng (ở thư mục gốc dự án; Windows dùng Git Bash):
 #   sh workflow/run.sh <động từ> <worktree tuyệt đối> <unit> [n]
-#     slot <n>                               ghi <worktree>/.slot.<unit>.env cho slot n
+#     slot <n>                               giữ khoá slot n (workflow/.run/slots/<n>/) rồi ghi <worktree>/.slot.<unit>.env
+#     slot-free                              in slot rảnh thấp nhất (từ UNIT_MIN_SLOT của unit): khoá trống, cổng rảnh
 #     setup | migrate | seed | test | e2e | build | serve | smoke | lint   gọi stack_<động từ> của file unit
-#     doctor                                 in cấu hình unit, slot, cổng, công cụ thiếu
-#     teardown                               gọi stack_teardown (nếu có) rồi xoá file slot
+#     doctor                                 in cấu hình unit, slot, khoá slot, cổng, công cụ thiếu
+#     teardown                               gọi stack_teardown (nếu có), xoá file slot, nhả khoá khi worktree hết dùng slot đó
 #     suite [F-NNN] [lọc]                    chạy bộ script kiểm thử API (workflow/suite.mjs) vào server đang serve
 #                                            của slot; F-NNN thêm ca của tính năng, lọc theo code/tiêu chí/tên ca
 # Đặc tả: workflow/stack/README.md. Mã thoát 2 là lỗi của run.sh; mã khác là của lệnh thật, trả nguyên.
@@ -28,10 +29,12 @@ max_port=65535
 # Dạng dòng env hợp lệ theo đặc tả: không có ký tự nào để shell hiểu thành lệnh (tuyệt đối chặn & và ký tự điều khiển).
 env_line_re='^[A-Z_][A-Z0-9_]*=[^`$();&|<>[:cntrl:]]*$'
 # Biến run.sh đặt cho file unit: file slot mà đè thì lệnh chạy sai thư mục, sai cổng hay sai PATH.
-reserved_re='^(ROOT|REPO_ROOT|HOME_MODE|WT|UNIT|UNIT_REPO|UNIT_DIR|UNIT_PATH|UNIT_KIND|PORT_OFFSET|HEALTH_PATH|UNIT_TOOLS|BASE_PORT|SLOT_STRIDE|PATH|IFS)='
+reserved_re='^(ROOT|REPO_ROOT|HOME_MODE|WT|UNIT|UNIT_REPO|UNIT_DIR|UNIT_PATH|UNIT_KIND|PORT_OFFSET|HEALTH_PATH|UNIT_TOOLS|UNIT_MIN_SLOT|BASE_PORT|SLOT_STRIDE|PATH|IFS)='
 # Ba biến header ở dòng 1-3 do run_slot() sinh: stack_slot_env và dòng 4+ của .slot.<unit>.env không được ghi đè.
 slot_reserved_re='^(SLOT|SLOT_PORT|SLOT_NAME)='
-usage='sh workflow/run.sh <slot|setup|migrate|seed|test|e2e|build|serve|smoke|lint|doctor|teardown|suite> <worktree tuyệt đối> <unit> [n | F-NNN lọc]'
+usage='sh workflow/run.sh <slot|slot-free|setup|migrate|seed|test|e2e|build|serve|smoke|lint|doctor|teardown|suite> <worktree tuyệt đối> <unit> [n | F-NNN lọc]'
+# Số slot slot-free dò tối đa trước khi bỏ cuộc (mỗi slot có thể phải kiểm cổng, tốn vài trăm ms).
+slot_scan_max=200
 
 log()  { printf '[run.sh] %s\n' "$*" >&2; }
 fail() { log "lỗi=$1 gợi_ý=$2"; exit 2; }
@@ -47,7 +50,7 @@ has_function() { [ "$(command -v "$1")" = "$1" ]; }
 
 check_verb() {
   case $1 in
-    slot|setup|migrate|seed|test|e2e|build|serve|smoke|lint|doctor|teardown|suite) ;;
+    slot|slot-free|setup|migrate|seed|test|e2e|build|serve|smoke|lint|doctor|teardown|suite) ;;
     *) fail "động từ lạ: $1" "$usage" ;;
   esac
 }
@@ -68,6 +71,13 @@ resolve_root() {
   fi
   REPO_ROOT=$ROOT
   stack_dir="$ROOT/workflow/stack"
+  # Khoá slot ở gốc (không ở worktree): mọi worktree, mọi repo của nhà chung cùng thấy một chỗ.
+  slots_dir="$ROOT/workflow/.run/slots"
+}
+
+# Tên các repo khai trong workflow/repos.conf (nhà chung).
+repo_names() {
+  awk '{ sub(/\r$/, "") } $0 !~ /^[[:space:]]*(#|$)/ { print $1 }' "$ROOT/workflow/repos.conf"
 }
 
 # repo_listed <tên>: tên có trong cột đầu của workflow/repos.conf không (bỏ dòng trống và chú thích).
@@ -109,7 +119,8 @@ resolve_unit() {
 check_args() {
   if [ "$verb" = slot ]; then
     [ $# -eq 1 ] || fail "slot cần đúng một số n" "sh workflow/run.sh slot $WT $UNIT <n>"
-    is_uint "$1" || fail "n phải là số nguyên >= 0: $1" "0 là của Master; Coder, Tester dùng số trong Ngữ cảnh từ Master"
+    is_uint "$1" && [ "${#1}" -le 5 ] ||
+      fail "n phải là số nguyên >= 0: $1" "dùng số Master ghi trong Ngữ cảnh từ Master, hoặc số in ra bởi sh workflow/run.sh slot-free $WT $UNIT"
     return 0
   fi
   if [ "$verb" = suite ]; then
@@ -149,9 +160,13 @@ load_unit() {
   PORT_OFFSET=0
   HEALTH_PATH=
   UNIT_TOOLS=
+  UNIT_MIN_SLOT=0
   unset SLOT SLOT_PORT SLOT_NAME
   unset -f stack_setup stack_migrate stack_seed stack_test stack_e2e stack_build stack_serve stack_smoke stack_lint stack_doctor stack_teardown stack_slot_env
   . "$unit_file"
+  [ -n "$UNIT_MIN_SLOT" ] || UNIT_MIN_SLOT=0
+  is_uint "$UNIT_MIN_SLOT" && [ "${#UNIT_MIN_SLOT}" -le 5 ] ||
+    fail "UNIT_MIN_SLOT=$UNIT_MIN_SLOT không hợp lệ" "Master sửa workflow/stack/$UNIT.sh: số nguyên >= 0, bỏ trống là 0"
   resolve_unit_repo
 }
 
@@ -259,9 +274,19 @@ load_slot_env() {
   while IFS= read -r line || [ -n "$line" ]; do export "$line"; done < "$slot_file"
 }
 
+# File slot tạo trước khi unit khai UNIT_MIN_SLOT (hay chép từ worktree khác) có thể trỏ tài nguyên dùng chung:
+# slot 0 của unit dùng Redis DB 0 chung thì migrate, e2e, serve sẽ ghi lên dữ liệu dev của cả nhóm. Dừng trước.
+check_slot_floor() {
+  [ -n "${SLOT:-}" ] && is_uint "$SLOT" && [ "${#SLOT}" -le 5 ] || return 0
+  [ "$SLOT" -lt "$UNIT_MIN_SLOT" ] || return 0
+  fail "file slot ghi slot $SLOT, nhỏ hơn UNIT_MIN_SLOT=$UNIT_MIN_SLOT của unit $UNIT (lý do ở workflow/stack/$UNIT.sh)" \
+    "sh workflow/run.sh teardown $WT $UNIT, rồi sh workflow/run.sh slot-free $WT $UNIT và sh workflow/run.sh slot $WT $UNIT <số in ra>"
+}
+
 # Kiểm trước khi in dòng log, để agent thấy lỗi rõ thay vì lệnh chạy dở.
 check_supported() {
-  case $verb in slot|doctor|teardown) return 0 ;; esac
+  case $verb in slot|slot-free|doctor|teardown) return 0 ;; esac
+  check_slot_floor
   if [ "$verb" = suite ]; then
     [ -n "${SLOT_PORT:-}" ] ||
       fail "suite cần slot, chưa có $slot_file" "sh workflow/run.sh slot $WT $UNIT <n>, rồi serve ở nền"
@@ -407,24 +432,254 @@ check_prereqs() {
   esac
 }
 
-# .slot.*.env là của máy này (cổng, DB tạm): bỏ qua cục bộ để không lọt vào commit,
+# Thêm một mẫu vào info/exclude nếu chưa có: file run.sh sinh trên máy này (slot, log) không lọt vào commit, mà
 # không đụng .gitignore của dự án. info/exclude dùng chung cho mọi worktree.
-exclude_slot_files() {
+ensure_excluded() {
   exclude=$(git -C "$REPO_ROOT" rev-parse --git-path info/exclude) || fail "không tìm được .git/info/exclude" "xem git -C $REPO_ROOT status"
   case $exclude in /*|[A-Za-z]:*) ;; *) exclude="$REPO_ROOT/$exclude" ;; esac
-  grep -qxF "$slot_pattern" "$exclude" 2>/dev/null && return 0
+  grep -qxF "$1" "$exclude" 2>/dev/null && return 0
   mkdir -p "$(dirname "$exclude")"
-  printf '\n# workflow multi-agent: file slot do run.sh sinh, không commit\n%s\n' "$slot_pattern" >> "$exclude" ||
+  printf '\n# workflow multi-agent: %s\n%s\n' "$2" "$1" >> "$exclude" ||
     fail "không ghi được $exclude" "kiểm quyền ghi thư mục .git"
 }
 
-# Hai agent cùng slot sẽ tranh cổng và DB tạm. Chỉ cảnh báo: Master là người chia slot.
-warn_slot_in_use() {
-  list_worktrees | while IFS= read -r other; do
-    [ "$other" != "$WT" ] || continue
-    grep -qxF "SLOT=$SLOT" "$other/.slot.$UNIT.env" 2>/dev/null &&
-      log "cảnh_báo=slot $SLOT của unit $UNIT đang có ở $other gợi_ý=báo Master nếu không cố ý"
+exclude_slot_files() { ensure_excluded "$slot_pattern" 'file slot do run.sh sinh, không commit'; }
+
+# ---------- Khoá slot ----------
+# Khoá = thư mục workflow/.run/slots/<n>/ tạo bằng mkdir (nguyên tử: hai agent cùng giành thì chỉ một người thắng).
+# Trong đó file holder, mỗi dòng khoá=giá_trị: worktree=<đường dẫn tuyệt đối> (người giữ), shared=<worktree> (nhà chung:
+# worktree cùng nhóm kiểm ghép nối, xem slot_group), unit=<unit> (mỗi unit đang dùng một dòng), at=<giây epoch>.
+# watch.sh --lint đọc cùng định dạng này để báo khoá mồ côi.
+# Vì sao khoá cả slot chứ không theo unit: slot n là một khối cổng và DB, Redis DB n dùng chung mọi unit; hai worktree cùng
+# slot thì teardown của người này xoá dữ liệu của người kia.
+
+lock_users() { sed -n -e 's/^worktree=//p' -e 's/^shared=//p' "$1/holder" 2>/dev/null; }
+lock_owner() { sed -n 's/^worktree=//p' "$1/holder" 2>/dev/null | sed -n 1p; }
+lock_units() { sed -n 's/^unit=//p' "$1/holder" 2>/dev/null | awk 'NF && !seen[$0]++' | tr '\n' ',' | sed 's/,$//'; }
+
+# Worktree còn sống: thư mục còn và vẫn nằm trong git worktree list của repo chứa nó (bị xoá tay hay đã prune thì không).
+worktree_alive() {
+  [ -d "$1" ] || return 1
+  git -C "$1" worktree list --porcelain 2>/dev/null | sed -n 's/^worktree //p' |
+    while IFS= read -r _wa_p; do real_dir "$_wa_p"; done | grep -qxF "$1"
+}
+
+# Mọi worktree mà slot có thể đụng: một repo là repo gốc (và repo con của unit), nhà chung là mọi repo trong repos.conf.
+all_worktrees() {
+  if [ "$HOME_MODE" = 1 ]; then
+    for _aw_r in $(repo_names); do
+      [ -d "$ROOT/$_aw_r" ] || continue
+      git -C "$ROOT/$_aw_r" worktree list --porcelain 2>/dev/null | sed -n 's/^worktree //p'
+    done
+  else
+    git -C "$ROOT" worktree list --porcelain 2>/dev/null | sed -n 's/^worktree //p'
+    [ "$REPO_ROOT" = "$ROOT" ] || git -C "$REPO_ROOT" worktree list --porcelain 2>/dev/null | sed -n 's/^worktree //p'
+  fi | while IFS= read -r _aw_p; do real_dir "$_aw_p"; done
+}
+
+# Nhà chung: việc kiểm ghép nối chạy mọi unit của nhiều repo cùng một slot, mỗi repo một worktree tên <tên>-<repo>
+# (master-home.md). Hai worktree cùng thư mục cha, tên chỉ khác hậu tố -<repo> thì là một nhóm, dùng chung khoá.
+# In khoá nhóm (thư mục cha/tên bỏ hậu tố repo dài nhất khớp); không thuộc nhóm nào thì trả 1.
+slot_group() {
+  [ "$HOME_MODE" = 1 ] || return 1
+  _sg_base=${1##*/}
+  _sg_best=
+  for _sg_r in $(repo_names); do
+    case $_sg_base in
+      ?*-"$_sg_r") [ "${#_sg_r}" -le "${#_sg_best}" ] || _sg_best=$_sg_r ;;
+    esac
   done
+  [ -n "$_sg_best" ] || return 1
+  printf '%s/%s\n' "${1%/*}" "${_sg_base%-"$_sg_best"}"
+}
+
+same_group() {
+  _sgp_a=$(slot_group "$1") || return 1
+  _sgp_b=$(slot_group "$2") || return 1
+  [ "$_sgp_a" = "$_sgp_b" ]
+}
+
+# slot_units_at <worktree> <n>: tên các unit có .slot.<unit>.env ghi SLOT=n ở worktree đó (bỏ file tạm của run_slot).
+slot_units_at() {
+  for _sua_f in "$1"/.slot.*.env; do
+    [ -f "$_sua_f" ] || continue
+    case $_sua_f in *.tmp.env) continue ;; esac
+    [ "$(sed -n 1p "$_sua_f")" = "SLOT=$2" ] || continue
+    _sua_u=${_sua_f##*/.slot.}
+    printf '%s\n' "${_sua_u%.env}"
+  done
+}
+
+# Dòng "<n> <worktree>" cho mỗi file slot ở worktree khác (không cùng nhóm): slot đã dùng từ trước khi có khoá
+# (run.sh cũ), hay khoá bị xoá tay. Coi như đang bị giữ để không ai lấy trùng.
+foreign_slot_pairs() {
+  all_worktrees | while IFS= read -r _fsp_w; do
+    [ "$_fsp_w" != "$WT" ] || continue
+    same_group "$_fsp_w" "$WT" && continue
+    for _fsp_f in "$_fsp_w"/.slot.*.env; do
+      [ -f "$_fsp_f" ] || continue
+      case $_fsp_f in *.tmp.env) continue ;; esac
+      _fsp_n=$(sed -n '1s/^SLOT=//p' "$_fsp_f")
+      is_uint "$_fsp_n" && printf '%s %s\n' "$_fsp_n" "$_fsp_w"
+    done
+  done
+}
+
+# write_holder <thư mục khoá> <người giữ> <các worktree dùng chung> <các unit> <at>: danh sách cách nhau bằng xuống dòng.
+# Ghi file tạm rồi mv: người khác đọc holder không bao giờ thấy file dở.
+write_holder() {
+  _wh_tmp="$1/holder.tmp.$$"
+  {
+    printf 'worktree=%s\n' "$2"
+    printf '%s\n' "$3" | awk -v me="$2" 'NF && $0 != me && !seen[$0]++ { print "shared=" $0 }'
+    printf '%s\n' "$4" | awk 'NF && !seen[$0]++ { print "unit=" $0 }'
+    printf 'at=%s\n' "$5"
+  } > "$_wh_tmp" && mv -f "$_wh_tmp" "$1/holder"
+}
+
+# lock_state <n>: đặt lock_st = free | mine | busy, lock_who = worktree còn sống đang giữ (khi busy).
+# mine: worktree này (hay worktree cùng nhóm) đang giữ. Khoá mà mọi người giữ đã mất worktree là khoá bỏ lại: free.
+# Thư mục khoá chưa có holder: người khác vừa mkdir, chưa kịp ghi; chờ một nhịp, vẫn trống thì là khoá hỏng.
+lock_state() {
+  lock_st=free
+  lock_who=
+  _lst_dir="$slots_dir/$1"
+  [ -d "$_lst_dir" ] || return 0
+  _lst_users=$(lock_users "$_lst_dir")
+  if [ -z "$_lst_users" ]; then
+    sleep 1
+    _lst_users=$(lock_users "$_lst_dir")
+    [ -n "$_lst_users" ] || return 0
+  fi
+  if printf '%s\n' "$_lst_users" | grep -qxF "$WT"; then lock_st=mine; return 0; fi
+  while IFS= read -r _lst_u; do
+    [ -n "$_lst_u" ] || continue
+    worktree_alive "$_lst_u" || continue
+    lock_who=$_lst_u
+    if same_group "$_lst_u" "$WT"; then lock_st=mine; else lock_st=busy; fi
+    return 0
+  done <<EOF
+$_lst_users
+EOF
+  return 0
+}
+
+# find_free_slot: in slot rảnh thấp nhất từ UNIT_MIN_SLOT: khoá trống (hay của worktree này, cùng nhóm), không worktree
+# khác có file slot số đó, cổng của unit ở slot đó không có tiến trình lắng nghe. Không tìm được thì trả 1.
+find_free_slot() {
+  _ffs_taken=" $(foreign_slot_pairs | awk '{ print $1 }' | sort -un | tr '\n' ' ')"
+  _ffs_n=$UNIT_MIN_SLOT
+  _ffs_i=0
+  while [ "$_ffs_i" -lt "$slot_scan_max" ]; do
+    _ffs_port=$(port_of "$_ffs_n") || return 1
+    lock_state "$_ffs_n"
+    if [ "$lock_st" = mine ]; then
+      echo "$_ffs_n"
+      return 0
+    fi
+    if [ "$lock_st" = free ]; then
+      case $_ffs_taken in
+        *" $_ffs_n "*) ;;
+        *)
+          _ffs_ps=0
+          port_status "$_ffs_port" || _ffs_ps=$?
+          if [ "$_ffs_ps" != 0 ]; then
+            echo "$_ffs_n"
+            return 0
+          fi ;;
+      esac
+    fi
+    _ffs_n=$((_ffs_n + 1))
+    _ffs_i=$((_ffs_i + 1))
+  done
+  return 1
+}
+
+# Lời gợi ý khi slot n không dùng được: kèm slot rảnh thấp nhất nếu tìm ra.
+free_slot_hint() {
+  if _fsh_n=$(find_free_slot); then
+    printf 'dùng slot rảnh %s: sh workflow/run.sh slot %s %s %s (tìm bằng sh workflow/run.sh slot-free %s %s); cần đúng slot này thì hỏi Master' \
+      "$_fsh_n" "$WT" "$UNIT" "$_fsh_n" "$WT" "$UNIT"
+  else
+    printf 'không còn slot rảnh từ %s; hỏi Master dọn slot cũ (sh workflow/run.sh teardown <worktree> <unit>)' "$UNIT_MIN_SLOT"
+  fi
+}
+
+# acquire_slot_lock <n>: giữ khoá cho worktree này. Trả 0 khi giữ được (mới, đã giữ từ trước, hay dùng chung nhóm),
+# 1 khi đang bị giữ: lock_err, lock_hint là lời báo cho fail. Khoá bỏ lại (worktree giữ đã mất) thì lấy lại, có báo.
+acquire_slot_lock() {
+  mkdir -p "$slots_dir" || { lock_err="không tạo được $slots_dir"; lock_hint="kiểm quyền ghi thư mục workflow/.run"; return 1; }
+  _asl_dir="$slots_dir/$1"
+  _asl_try=0
+  while [ "$_asl_try" -lt 3 ]; do
+    _asl_try=$((_asl_try + 1))
+    if [ ! -d "$_asl_dir" ]; then
+      _asl_legacy=$(foreign_slot_pairs | awk -v n="$1" '$1 == n { sub(/^[^ ]* /, ""); print; exit }')
+      if [ -n "$_asl_legacy" ]; then
+        lock_err="slot $1 đang có file slot ở worktree $_asl_legacy (chưa có khoá)"
+        lock_hint="$(free_slot_hint); hoặc chạy teardown ở worktree đó nếu đã xong việc"
+        return 1
+      fi
+    fi
+    if mkdir "$_asl_dir" 2>/dev/null; then
+      write_holder "$_asl_dir" "$WT" "" "$UNIT" "$(date +%s)" ||
+        { rm -rf "$_asl_dir"; lock_err="không ghi được $_asl_dir/holder"; lock_hint="kiểm quyền ghi thư mục workflow/.run"; return 1; }
+      return 0
+    fi
+    lock_state "$1"
+    case $lock_st in
+      mine)
+        printf '%s\n' "$(lock_users "$_asl_dir")" | grep -qxF "$WT" && return 0
+        # Cùng nhóm kiểm ghép nối: ghi thêm worktree này vào shared=
+        write_holder "$_asl_dir" "$(lock_owner "$_asl_dir")" "$(lock_users "$_asl_dir")
+$WT" "$(sed -n 's/^unit=//p' "$_asl_dir/holder")
+$UNIT" "$(sed -n 's/^at=//p' "$_asl_dir/holder" | sed -n 1p)" && return 0 ;;
+      busy)
+        lock_err="slot $1 đang do worktree $lock_who giữ (unit $(lock_units "$_asl_dir"))"
+        lock_hint=$(free_slot_hint)
+        return 1 ;;
+      free)
+        [ -d "$_asl_dir" ] || continue
+        _asl_old=$(lock_owner "$_asl_dir")
+        log "thông_báo=khoá slot $1 bị bỏ lại (worktree ${_asl_old:-không rõ} không còn), lấy lại cho $WT"
+        rm -rf "$_asl_dir" ;;
+    esac
+  done
+  lock_err="không giữ được khoá slot $1 sau 3 lần thử (có agent khác đang giành)"
+  lock_hint="chạy lại sau ít giây, hoặc dùng slot khác: sh workflow/run.sh slot-free $WT $UNIT"
+  return 1
+}
+
+# sync_slot_lock <n>: ghi lại holder theo file slot thật của những worktree đang giữ; không còn ai dùng slot n thì nhả
+# khoá. Gọi sau khi ghi hay xoá file slot (slot, teardown), chỉ khi worktree này có trong khoá: không đụng khoá của người khác.
+sync_slot_lock() {
+  _ssl_dir="$slots_dir/$1"
+  [ -d "$_ssl_dir" ] || return 0
+  _ssl_users=$(lock_users "$_ssl_dir")
+  printf '%s\n' "$_ssl_users" | grep -qxF "$WT" || return 0
+  _ssl_at=$(sed -n 's/^at=//p' "$_ssl_dir/holder" | sed -n 1p)
+  _ssl_keep=
+  _ssl_units=
+  while IFS= read -r _ssl_u; do
+    [ -n "$_ssl_u" ] || continue
+    if [ "$_ssl_u" != "$WT" ]; then worktree_alive "$_ssl_u" || continue; fi
+    _ssl_us=$(slot_units_at "$_ssl_u" "$1")
+    [ -n "$_ssl_us" ] || continue
+    _ssl_keep="$_ssl_keep$_ssl_u
+"
+    _ssl_units="$_ssl_units$_ssl_us
+"
+  done <<EOF
+$_ssl_users
+EOF
+  if [ -z "$_ssl_keep" ]; then
+    rm -rf "$_ssl_dir" || { log "cảnh_báo=không xoá được khoá $_ssl_dir"; return 0; }
+    log "khoá_slot=$1 đã_nhả"
+    return 0
+  fi
+  _ssl_owner=$(printf '%s' "$_ssl_keep" | sed -n 1p)
+  write_holder "$_ssl_dir" "$_ssl_owner" "$_ssl_keep" "$_ssl_units" "${_ssl_at:-$(date +%s)}" ||
+    log "cảnh_báo=không ghi lại được $_ssl_dir/holder"
 }
 
 write_slot_lines() {
@@ -432,15 +687,19 @@ write_slot_lines() {
   if has_function stack_slot_env; then stack_slot_env; fi
 }
 
-# Ghi ra file tạm, kiểm, rồi mới thay file cũ: lỗi giữa chừng không để lại file nửa vời cho động từ sau nạp.
+# Ghi ra file tạm, kiểm, giữ khoá, rồi mới thay file cũ: lỗi giữa chừng không để lại file nửa vời cho động từ sau
+# nạp, và không để lại khoá mà không có file slot nào dùng.
 run_slot() {
+  [ "$1" -ge "$UNIT_MIN_SLOT" ] ||
+    fail "slot $1 nhỏ hơn UNIT_MIN_SLOT=$UNIT_MIN_SLOT của unit $UNIT (slot thấp chạm tài nguyên dùng chung, lý do ở workflow/stack/$UNIT.sh)" \
+      "dùng slot từ $UNIT_MIN_SLOT trở lên: sh workflow/run.sh slot-free $WT $UNIT"
   # Kiểm giới hạn qua port_of để tránh tràn số 64-bit và bảo đảm cổng <= max_port.
   SLOT_PORT=$(port_of "$1") ||
     fail "slot $1 cho cổng vượt $max_port" "dùng n nhỏ hơn, hoặc giảm BASE_PORT trong workflow/stack/_slots.sh"
   SLOT=$1
   SLOT_NAME="s$1"
   exclude_slot_files
-  warn_slot_in_use
+  _rs_old=$(sed -n '1s/^SLOT=//p' "$slot_file" 2>/dev/null)
   tmp="$WT/.slot.$UNIT.tmp.env"
   write_slot_lines > "$tmp" || { rm -f "$tmp"; fail "stack_slot_env lỗi" "Master xem workflow/stack/$UNIT.sh"; }
   bad=$(bad_env_lines "$tmp")
@@ -453,12 +712,31 @@ run_slot() {
     rm -f "$tmp"
     fail "stack_slot_env không được ghi đè SLOT/SLOT_PORT/SLOT_NAME (dòng ${bad_slot% })" "Master sửa workflow/stack/$UNIT.sh: bỏ SLOT, SLOT_PORT, SLOT_NAME khỏi stack_slot_env"
   fi
-  mv -f "$tmp" "$slot_file" || fail "không ghi được $slot_file" "kiểm quyền ghi worktree"
-  log "slot=$SLOT slot_port=$SLOT_PORT slot_name=$SLOT_NAME file=$slot_file"
+  if ! acquire_slot_lock "$SLOT"; then
+    rm -f "$tmp"
+    fail "$lock_err" "$lock_hint"
+  fi
+  if ! mv -f "$tmp" "$slot_file"; then
+    rm -f "$tmp"
+    sync_slot_lock "$SLOT"
+    fail "không ghi được $slot_file" "kiểm quyền ghi worktree"
+  fi
+  sync_slot_lock "$SLOT"
+  # Đổi sang slot khác: slot cũ không còn unit nào của worktree này dùng thì nhả.
+  if is_uint "$_rs_old" && [ "$_rs_old" != "$SLOT" ]; then sync_slot_lock "$_rs_old"; fi
+  log "slot=$SLOT slot_port=$SLOT_PORT slot_name=$SLOT_NAME file=$slot_file khoá=$slots_dir/$SLOT"
+}
+
+# slot-free: in đúng một số ra stdout (dễ đọc lại), chi tiết ra stderr.
+run_slot_free() {
+  _rsf_n=$(find_free_slot) ||
+    fail "không còn slot rảnh từ $UNIT_MIN_SLOT (đã dò $slot_scan_max slot hoặc tới giới hạn cổng)" "hỏi Master dọn slot cũ: sh workflow/run.sh teardown <worktree> <unit>"
+  log "slot_rảnh=$_rsf_n cổng=$(port_of "$_rsf_n") slot_tối_thiểu=$UNIT_MIN_SLOT gợi_ý=sh workflow/run.sh slot $WT $UNIT $_rsf_n"
+  echo "$_rsf_n"
 }
 
 supported_verbs() {
-  verbs='slot doctor teardown'
+  verbs='slot slot-free doctor teardown'
   for v in $stack_verbs; do
     if has_function "stack_$v"; then verbs="$verbs $v"; fi
   done
@@ -467,11 +745,18 @@ supported_verbs() {
 
 print_slot_state() {
   if [ -z "${SLOT:-}" ]; then
-    printf 'slot=- cổng_nếu_slot_0=%s gợi_ý=sh workflow/run.sh slot %s %s <n>\n' "$(port_of 0)" "$WT" "$UNIT"
+    printf 'slot=- slot_tối_thiểu=%s gợi_ý=sh workflow/run.sh slot-free %s %s rồi sh workflow/run.sh slot %s %s <n>\n' \
+      "$UNIT_MIN_SLOT" "$WT" "$UNIT" "$WT" "$UNIT"
   else
-    printf 'slot=%s slot_name=%s slot_port=%s file=%s\n' "$SLOT" "${SLOT_NAME:-}" "${SLOT_PORT:-}" "$slot_file"
+    printf 'slot=%s slot_name=%s slot_port=%s slot_tối_thiểu=%s file=%s\n' "$SLOT" "${SLOT_NAME:-}" "${SLOT_PORT:-}" "$UNIT_MIN_SLOT" "$slot_file"
     if ! _pss_port=$(port_of "$SLOT") || [ "${SLOT_PORT:-}" != "$_pss_port" ]; then
       printf 'cảnh_báo=cổng trong file slot khác cấu hình hiện tại gợi_ý=chạy lại sh workflow/run.sh slot %s %s <n>\n' "$WT" "$UNIT"
+    fi
+    if is_uint "$SLOT" && [ "${#SLOT}" -le 5 ] && [ "$SLOT" -lt "$UNIT_MIN_SLOT" ]; then
+      printf 'cảnh_báo=slot %s nhỏ hơn UNIT_MIN_SLOT=%s gợi_ý=sh workflow/run.sh teardown %s %s rồi slot-free\n' "$SLOT" "$UNIT_MIN_SLOT" "$WT" "$UNIT"
+    fi
+    if is_uint "$SLOT" && ! printf '%s\n' "$(lock_users "$slots_dir/$SLOT")" | grep -qxF "$WT"; then
+      printf 'cảnh_báo=worktree này chưa giữ khoá slot %s gợi_ý=chạy lại sh workflow/run.sh slot %s %s %s\n' "$SLOT" "$WT" "$UNIT" "$SLOT"
     fi
   fi
   if [ -n "${SLOT_PORT:-}" ]; then
@@ -483,6 +768,24 @@ print_slot_state() {
       *) printf 'cổng_trạng_thái=không_kiểm_được cổng=%s\n' "$SLOT_PORT" ;;
     esac
   fi
+}
+
+# Mọi khoá slot trên máy, để Master thấy slot nào đang bị ai giữ (còn_sống=không là khoá bỏ lại, slot lấy lại được).
+print_slot_locks() {
+  _psl_any=0
+  for _psl_d in "$slots_dir"/*; do
+    [ -d "$_psl_d" ] || continue
+    _psl_n=${_psl_d##*/}
+    is_uint "$_psl_n" || continue
+    _psl_any=1
+    _psl_owner=$(lock_owner "$_psl_d")
+    _psl_alive=không
+    [ -z "$_psl_owner" ] || ! worktree_alive "$_psl_owner" || _psl_alive=có
+    _psl_shared=$(sed -n 's/^shared=//p' "$_psl_d/holder" 2>/dev/null | tr '\n' ',' | sed 's/,$//')
+    printf 'khoá_slot=%s worktree=%s dùng_chung=%s unit=%s lúc=%s còn_sống=%s\n' "$_psl_n" "${_psl_owner:--}" "${_psl_shared:--}" \
+      "$(lock_units "$_psl_d")" "$(sed -n 's/^at=//p' "$_psl_d/holder" 2>/dev/null | sed -n 1p)" "$_psl_alive"
+  done
+  [ "$_psl_any" = 1 ] || printf 'khoá_slot=-\n'
 }
 
 # Công cụ đoán từ chữ đầu của các hàm stack_* viết một dòng, bỏ exec/env/VAR=val ở đầu.
@@ -525,6 +828,7 @@ run_doctor() {
     "$UNIT" "${UNIT_KIND:--}" "${UNIT_REPO:-.}" "$UNIT_DIR" "$PORT_OFFSET" "${HEALTH_PATH:--}"
   printf 'động_từ=%s\n' "$(supported_verbs)"
   print_slot_state
+  print_slot_locks
   print_tools || _dr_rc=1
   if has_function stack_doctor; then
     stack_doctor || _dr_rc=$?
@@ -533,15 +837,21 @@ run_doctor() {
 }
 
 # Không có file slot thì không dọn gì: stack_teardown thiếu SLOT_NAME có thể xoá nhầm tài nguyên.
-# Dọn lỗi thì giữ file slot để chạy lại teardown sau.
+# Dọn lỗi thì giữ file slot (và khoá) để chạy lại teardown sau.
+# Slot dưới UNIT_MIN_SLOT trỏ tài nguyên dùng chung (Redis DB 0 của cả nhóm): không gọi stack_teardown, chỉ xoá file slot.
 run_teardown() {
   if [ ! -f "$slot_file" ]; then
     log "teardown=bỏ_qua lý_do=không có $slot_file"
     return 0
   fi
-  if has_function stack_teardown; then stack_teardown || return $?; fi
+  if is_uint "${SLOT:-}" && [ "${#SLOT}" -le 5 ] && [ "$SLOT" -lt "$UNIT_MIN_SLOT" ]; then
+    log "cảnh_báo=slot $SLOT nhỏ hơn UNIT_MIN_SLOT=$UNIT_MIN_SLOT: không gọi stack_teardown (dọn sẽ xoá dữ liệu dùng chung), chỉ xoá file slot"
+  elif has_function stack_teardown; then
+    stack_teardown || return $?
+  fi
   rm -f "$slot_file" || fail "không xoá được $slot_file" "kiểm quyền ghi worktree"
   log "teardown=xong đã_xoá=$slot_file"
+  if is_uint "${SLOT:-}" && [ "${#SLOT}" -le 5 ]; then sync_slot_lock "$SLOT"; fi
   if [ -n "${SLOT_PORT:-}" ] && port_status "$SLOT_PORT"; then
     log "cảnh_báo=cổng $SLOT_PORT vẫn đang có tiến trình lắng nghe gợi_ý=dừng server cũ nếu còn chạy"
   fi
@@ -581,6 +891,7 @@ main() {
   cd "$UNIT_DIR" || fail "không vào được $UNIT_DIR" "kiểm quyền thư mục"
   case $verb in
     slot) run_slot "$1" ;;
+    slot-free) run_slot_free ;;
     doctor) run_doctor ;;
     teardown) run_teardown ;;
     suite) run_suite ;;
