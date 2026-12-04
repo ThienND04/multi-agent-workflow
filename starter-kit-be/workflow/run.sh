@@ -885,7 +885,7 @@ run_base_branch() {
   if [ "$HOME_MODE" = 1 ]; then
     awk -v n="$UNIT_REPO" '{ sub(/\r$/, "") } $0 !~ /^[[:space:]]*(#|$)/ && $1 == n { print $2; exit }' "$ROOT/workflow/repos.conf"
   else
-    sed -n 's/^BASE_BRANCH=//p' "$ROOT/workflow/project.conf" 2>/dev/null | sed -n 1p | tr -d ' \r'
+    sed -n 's/^BASE_BRANCH=//p' "$ROOT/workflow/project.conf" 2>/dev/null | tail -n 1 | tr -d '\r" '
   fi
 }
 

@@ -51,6 +51,7 @@ test('settings.json của kit: sandbox.excludedCommands có agent.sh và watch.s
   const settings = readJson(path.join(KIT_DIR, '.claude', 'settings.json'));
   assert.deepEqual(settings.sandbox.excludedCommands, KIT_EXCLUDED);
   assert.deepEqual(Object.keys(settings.sandbox), ['excludedCommands']);
+  assert.ok(settings.permissions.allow.includes('Bash(sh workflow/run.sh slot-free *)'), 'permissions.allow phải cho phép run.sh slot-free');
 });
 
 test('update-kit: dự án cũ chưa có khối sandbox nhận excludedCommands của kit, chạy lại không nhân đôi', t => {

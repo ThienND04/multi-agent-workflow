@@ -394,3 +394,24 @@ test('thiếu node_modules vẫn dừng mã 2 trước khi chạy và không t�
   assert.equal(r.stdout, '');
   assert.equal(fs.existsSync(p.logDir), false);
 });
+
+test('project.conf có BASE_BRANCH bọc nháy kép hoặc khai lặp: run_base_branch vẫn lọc đúng dòng coverage của file đổi', async t => {
+  const p = await createProject(t, 'stack_test() { cat "$WT/cov.txt"; }');
+  fs.writeFileSync(path.join(p.repo, 'workflow', 'project.conf'), 'BASE_BRANCH=old-branch\nBASE_BRANCH="main"\n');
+  writeFiles(p.wt, {
+    'cov.txt': [
+      '----------------|---------|----------|---------|---------|-------------------',
+      'File            | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s',
+      '----------------|---------|----------|---------|---------|-------------------',
+      'All files       |   80.00 |    70.00 |   80.00 |   80.00 |',
+      ' src/changed.service.ts   |  100.00 |   100.00 |  100.00 |  100.00 |',
+      ' src/unchanged.service.ts |   50.00 |    50.00 |   50.00 |   50.00 |',
+      '----------------|---------|----------|---------|---------|-------------------',
+    ].join('\n') + '\n',
+  });
+  const r = p.sh('test');
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /All files/);
+  assert.match(r.stdout, /src\/changed\.service\.ts/);
+  assert.doesNotMatch(r.stdout, /src\/unchanged\.service\.ts/);
+});

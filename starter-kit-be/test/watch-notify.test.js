@@ -606,11 +606,12 @@ test('watch.sh --lint: khoá slot mà worktree giữ không còn là dòng "~" (
     '.run/slots/3/holder': `worktree=${gone}\nunit=api\nat=1000\n`,
     '.run/slots/4/holder': `worktree=${p.root}\nunit=api\nat=1000\n`,
     '.run/slots/5/holder': '',
+    '.run/slots/6/holder': `worktree=${gone}\nshared=${p.root}\nunit=api\nat=1000\n`,
   });
   const r = p.lint();
   assert.equal(r.status, 1);
   assert.match(r.stdout, new RegExp(`^- ~ slot 3: khoá mồ côi \\(worktree ${gone.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} không còn\\), run\\.sh slot sẽ tự lấy lại$`, 'm'));
-  assert.doesNotMatch(r.stdout, /slot 4|slot 5/);
+  assert.doesNotMatch(r.stdout, /slot 4|slot 5|slot 6/);
   assert.ok(p.hasRun('slots/3/holder'), 'lint không xoá khoá');
   assert.doesNotMatch(r.stdout, /^- ! /m);
 });
