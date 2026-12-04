@@ -880,23 +880,46 @@ run_log_stamp='[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9
 summary_fallback_lines=80
 summary_failure_tail_lines=40
 
-# Nhánh chính để tìm file đổi của việc: project.conf (một repo) hay cột 2 của repos.conf (nhà chung). Trống thì không biết.
-run_base_branch() {
+# Các nhánh gốc có thể của việc: nhánh làm việc (WORK_BRANCH trong project.conf hoặc streams/*.conf ở nhà chung)
+# và nhánh chính (BASE_BRANCH trong project.conf hoặc cột 2 repos.conf). Mỗi dòng một tên nhánh, không trùng.
+run_base_branches() {
   if [ "$HOME_MODE" = 1 ]; then
-    awk -v n="$UNIT_REPO" '{ sub(/\r$/, "") } $0 !~ /^[[:space:]]*(#|$)/ && $1 == n { print $2; exit }' "$ROOT/workflow/repos.conf"
+    for _rbb_f in "$ROOT"/workflow/streams/*.conf; do
+      [ -f "$_rbb_f" ] || continue
+      awk -v n="$UNIT_REPO" '{ sub(/\r$/, "") } $0 !~ /^[[:space:]]*(#|$)/ && $1 == n && NF >= 2 && $2 !~ /^#/ { print $2 }' "$_rbb_f"
+    done
+    awk -v n="$UNIT_REPO" '{ sub(/\r$/, "") } $0 !~ /^[[:space:]]*(#|$)/ && $1 == n && NF >= 2 { print $2; exit }' "$ROOT/workflow/repos.conf"
   else
-    sed -n 's/^BASE_BRANCH=//p' "$ROOT/workflow/project.conf" 2>/dev/null | sed -n 1p | tr -d ' \r'
-  fi
+    awk '{ sub(/\r$/, "") }
+      /^WORK_BRANCH=/ { v = substr($0, 13); sub(/[[:space:]]*#.*/, "", v); gsub(/[[:space:]]/, "", v); wb = v }
+      /^BASE_BRANCH=/ { v = substr($0, 13); sub(/[[:space:]]*#.*/, "", v); gsub(/[[:space:]]/, "", v); bb = v }
+      END { if (wb != "") print wb; if (bb != "") print bb }' "$ROOT/workflow/project.conf" 2>/dev/null
+  fi | awk 'NF && !seen[$0]++'
 }
 
-# File đổi so với nhánh chính, mỗi dòng một đường dẫn (tính từ gốc repo). Không biết nhánh chính thì in rỗng, không báo lỗi.
+# File đổi so với nhánh gốc gần HEAD nhất (WORK_BRANCH của luồng/dự án hoặc BASE_BRANCH), mỗi dòng một đường dẫn
+# (tính từ gốc repo). Không biết nhánh gốc thì in rỗng, không báo lỗi.
 run_changed_files() {
-  _rcf_base=$(run_base_branch)
-  [ -n "$_rcf_base" ] || return 0
-  for _rcf_ref in "$_rcf_base" "origin/$_rcf_base"; do
-    git -C "$WT" -c core.quotePath=false diff --name-only "$_rcf_ref...HEAD" -- 2>/dev/null && return 0
-  done
-  return 0
+  _rcf_branches=$(run_base_branches)
+  [ -n "$_rcf_branches" ] || return 0
+  _rcf_best=
+  _rcf_best_n=
+  while IFS= read -r _rcf_b; do
+    [ -n "$_rcf_b" ] || continue
+    for _rcf_ref in "$_rcf_b" "origin/$_rcf_b"; do
+      git -C "$WT" rev-parse --verify --quiet "$_rcf_ref^{commit}" >/dev/null 2>&1 || continue
+      _rcf_n=$(git -C "$WT" rev-list --count "$_rcf_ref..HEAD" 2>/dev/null) || continue
+      case $_rcf_n in ''|*[!0-9]*) continue ;; esac
+      if [ -z "$_rcf_best_n" ] || [ "$_rcf_n" -lt "$_rcf_best_n" ]; then
+        _rcf_best=$_rcf_ref
+        _rcf_best_n=$_rcf_n
+      fi
+    done
+  done <<EOF
+$_rcf_branches
+EOF
+  [ -n "$_rcf_best" ] || return 0
+  git -C "$WT" -c core.quotePath=false diff --name-only "$_rcf_best...HEAD" -- 2>/dev/null || return 0
 }
 
 # Bỏ màu ANSI và CR của log để bộ lọc và đoạn đuôi in ra là chữ thuần.
@@ -907,18 +930,75 @@ plain_log() {
 
 # Bộ lọc có sẵn cho Jest/Vitest/Go. Mã thoát của awk báo cho shell: bit 1 = lọc được dòng nào đó, bit 2 = có khối test hỏng.
 # Khối hỏng (● của Jest, FAIL ... > của Vitest, --- FAIL của Go) cắt ở 40 dòng; Jest in lại khối hỏng ở mục
-# "Summary of all failing tests" nên bỏ từ chỗ đó. Bảng coverage chỉ giữ tiêu đề, dòng All files và file đổi so với nhánh chính.
+# "Summary of all failing tests" nên bỏ từ chỗ đó. Bảng coverage chỉ giữ tiêu đề, dòng All files và file đổi so với nhánh
+# gốc (ưu tiên khớp đường dẫn tương đối / hậu tố đường dẫn, kể cả cây thư mục Istanbul; chỉ rơi về basename khi không trùng).
 run_summary_awk='
 function trim(s) { sub(/^[[:space:]]+/, "", s); sub(/[[:space:]]+$/, "", s); return s }
+function norm_path(p) { gsub(/\\/, "/", p); sub(/^\.\//, "", p); return p }
 function base_of(p,   n, a) { n = split(p, a, "/"); return a[n] }
-function is_changed(cell,   i, cut) {
-  if (cell == "") return 0
-  for (i = 1; i <= nchanged; i++) {
-    if (changed[i] == cell || changed_base[i] == cell) return 1
-    cut = length(changed[i]) - length(cell)
-    if (cut > 0 && substr(changed[i], cut + 1) == cell && substr(changed[i], cut, 1) == "/") return 1
+function lead_spaces(s,   m) { m = s; sub(/[^ ].*$/, "", m); return length(m) }
+function path_matches(ch, cand,   cut) {
+  if (ch == cand) return 1
+  if (index(cand, "/") > 0) {
+    cut = length(ch) - length(cand)
+    if (cut > 0 && substr(ch, cut + 1) == cand && substr(ch, cut, 1) == "/") return 1
   }
   return 0
+}
+function flush_cov(   k, i, cur_dir, c, cand, is_dir, bare_cnt, keep, matched_ch, sep_out) {
+  if (nraw == 0) return
+  cur_dir = ""
+  split("", is_dir)
+  split("", cand)
+  split("", bare_cnt)
+  split("", keep)
+  split("", matched_ch)
+  for (k = 1; k <= nraw; k++) {
+    if (raw_kind[k] == "all") { cur_dir = ""; continue }
+    if (raw_kind[k] != "row") continue
+    if (k < nraw && raw_kind[k + 1] == "row" && raw_ind[k + 1] > raw_ind[k]) {
+      is_dir[k] = 1
+      cur_dir = norm_path(raw_cell[k])
+      continue
+    }
+    c = norm_path(raw_cell[k])
+    if (raw_ind[k] >= 2 && cur_dir != "" && index(c, "/") == 0) cand[k] = cur_dir "/" c
+    else {
+      if (raw_ind[k] <= 1) cur_dir = ""
+      cand[k] = c
+    }
+    if (cand[k] != "" && index(cand[k], "/") == 0) bare_cnt[cand[k]]++
+  }
+  for (k = 1; k <= nraw; k++) {
+    if (cand[k] == "") continue
+    for (i = 1; i <= nchanged; i++) {
+      if (path_matches(changed[i], cand[k])) {
+        keep[k] = 1
+        matched_ch[i] = 1
+      }
+    }
+  }
+  for (k = 1; k <= nraw; k++) {
+    if (cand[k] == "" || keep[k] || index(cand[k], "/") > 0) continue
+    if (bare_cnt[cand[k]] != 1) continue
+    for (i = 1; i <= nchanged; i++) {
+      if (!matched_ch[i] && changed_base[i] == cand[k]) {
+        keep[k] = 1
+        break
+      }
+    }
+  }
+  sep_out = 0
+  for (k = 1; k <= nraw; k++) {
+    if (ncovs >= max_cov) break
+    if (raw_kind[k] == "hdr" || raw_kind[k] == "all" || keep[k]) {
+      covs[++ncovs] = raw_line[k]
+    } else if (raw_kind[k] == "sep" && !sep_out) {
+      covs[++ncovs] = raw_line[k]
+      sep_out = 1
+    }
+  }
+  nraw = 0
 }
 function block_ends(s) {
   if (s ~ /^[[:space:]]*●/) return 1
@@ -941,8 +1021,15 @@ BEGIN {
   max_block = 40
   max_ok = 20
   max_cov = 60
-  nchanged = split(ENVIRON["RUN_SUMMARY_CHANGED"], changed, "\n")
-  for (i = 1; i <= nchanged; i++) changed_base[i] = base_of(changed[i])
+  n = split(ENVIRON["RUN_SUMMARY_CHANGED"], tmp_ch, "\n")
+  nchanged = 0
+  for (i = 1; i <= n; i++) {
+    c = norm_path(trim(tmp_ch[i]))
+    if (c != "") {
+      changed[++nchanged] = c
+      changed_base[nchanged] = base_of(c)
+    }
+  }
 }
 {
   line = $0
@@ -973,19 +1060,28 @@ BEGIN {
   if (line ~ /^FAIL([[:space:]]|$)/ || line ~ /^panic:/) { if (!seen_go[line]++) gos[++ngos] = line; next }
 
   if (line ~ /% Stmts/ && line ~ /\|/) {
-    in_cov = 1; sep_seen = 0
-    if (prev_line ~ /^-+\|/) covs[++ncovs] = prev_line
-    covs[++ncovs] = line
+    if (in_cov) flush_cov()
+    in_cov = 1
+    if (prev_line ~ /^-+\|/) { raw_kind[++nraw] = "hdr"; raw_line[nraw] = prev_line }
+    raw_kind[++nraw] = "hdr"; raw_line[nraw] = line
     next
   }
   if (in_cov) {
-    if (line !~ /\|/) { in_cov = 0; next }
-    if (line ~ /^-+\|/) { if (!sep_seen) covs[++ncovs] = line; sep_seen = 1; next }
-    cell = trim(substr(line, 1, index(line, "|") - 1))
-    if ((cell == "All files" || is_changed(cell)) && ncovs < max_cov) covs[++ncovs] = line
+    if (line !~ /\|/) { flush_cov(); in_cov = 0; next }
+    if (line ~ /^-+\|/) { raw_kind[++nraw] = "sep"; raw_line[nraw] = line; next }
+    raw_cell_str = substr(line, 1, index(line, "|") - 1)
+    cell = trim(raw_cell_str)
+    if (cell == "All files") {
+      raw_kind[++nraw] = "all"; raw_line[nraw] = line
+    } else {
+      raw_kind[++nraw] = "row"; raw_line[nraw] = line
+      raw_ind[nraw] = lead_spaces(raw_cell_str)
+      raw_cell[nraw] = cell
+    }
   }
 }
 END {
+  if (in_cov) flush_cov()
   matched = (nsums + ngos + ok_extra + nblock + ncovs > 0)
   while (nblock > 0 && blk[nblock] == "") nblock--
   if (nsums) { section_gap(); for (i = 1; i <= nsums; i++) print sums[i] }
