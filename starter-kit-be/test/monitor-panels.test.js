@@ -91,10 +91,11 @@ test('monitor --demo: trang có nút và bảng chú thích, nút báo khi cần
 function fakeEl() {
   const style = { setProperty(k, v) { style[k] = v; } };
   return {
-    kids: [], addEventListener() {}, setAttribute() {}, removeAttribute() {}, getAttribute: () => null,
+    kids: [], get childNodes() { return this.kids; }, get innerHTML() { return textOf(this); },
+    addEventListener() {}, setAttribute() {}, removeAttribute() {}, getAttribute: () => null,
     appendChild(k) { this.kids.push(k); }, append(...ks) { this.kids.push(...ks); }, replaceChildren(...ks) { this.kids = ks; },
     classList: { toggle() {}, add() {}, remove() {}, contains: () => false }, style, dataset: {},
-    querySelector: () => null, querySelectorAll: () => [], contains: () => false, focus() {}, hidden: true, textContent: '',
+    querySelector: () => null, querySelectorAll: () => [], contains: () => false, focus() {}, hidden: true, textContent: '', value: '',
   };
 }
 const textOf = n => [n.textContent || ''].concat((n.kids || []).map(textOf)).filter(Boolean).join('\n');
@@ -271,4 +272,163 @@ test('monitor-ui: v đổi thì tải lại trang (hoãn khi đang gõ), ghi ch�
   const view = JSON.parse(app.ctx.sessionStorage.getItem('monitor.view'));
   assert.equal(view.open, 'coder-01', 'nhớ bảng chi tiết đang mở');
   assert.equal(view.y, 0);
+});
+
+// Chạy monitor.js thật trên thư mục dự án tạm (có workflow/repos.conf để ROOT = thư mục tạm, không cần git)
+async function startRealMonitor(t, setupFn) {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'monitor-real-'));
+  const wf = path.join(base, 'workflow');
+  const runDir = path.join(wf, '.run');
+  fs.mkdirSync(runDir, { recursive: true });
+  fs.copyFileSync(path.join(KIT_DIR, 'workflow', 'monitor.js'), path.join(wf, 'monitor.js'));
+  fs.cpSync(path.join(KIT_DIR, 'workflow', 'monitor-ui'), path.join(wf, 'monitor-ui'), { recursive: true });
+  fs.writeFileSync(path.join(wf, 'repos.conf'), 'api develop mr feature/\n');
+  setupFn({ base, wf, runDir });
+  const port = await new Promise(resolve => { const s = http.createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => resolve(p)); }); });
+  const mon = cp.spawn(process.execPath, [path.join(wf, 'monitor.js'), '--port', String(port)], { cwd: base, stdio: 'ignore' });
+  t.after(() => { try { mon.kill('SIGTERM'); } catch {} fs.rmSync(base, { recursive: true, force: true }); });
+  await waitForAsync(async () => { try { return await getText(port, '/api/state'); } catch { return null; } });
+  return { port, base, wf, runDir };
+}
+
+test('monitor API: đọc .turn (auth/denied/quota/timeout/transient/ok), slots (sống/mồ côi/pid) và "Chờ Đại ca" trong .now', async t => {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const resetSec = nowSec + 3600;
+  let aliveWt = '';
+  const { port } = await startRealMonitor(t, ({ base, wf, runDir }) => {
+    aliveWt = path.join(base, 'wt-live');
+    fs.mkdirSync(aliveWt, { recursive: true });
+    fs.writeFileSync(path.join(wf, 'agents.txt'), [
+      'master-01 master manual phiên chat',
+      'coder-01 coder auto claude --permission-mode acceptEdits',
+      'coder-02 coder auto agy --mode accept-edits',
+      'coder-03 coder auto claude --permission-mode acceptEdits',
+      'coder-04 coder auto claude --permission-mode acceptEdits',
+    ].join('\n') + '\n');
+    fs.writeFileSync(path.join(runDir, 'master-01.now'), 'Chờ Đại ca: duyệt F-201\n');
+    fs.writeFileSync(path.join(runDir, 'coder-01.turn'), `at=${nowSec - 60} exit=1 reason=auth retry_after=0 files=2\n`);
+    fs.writeFileSync(path.join(runDir, 'coder-02.turn'), `at=${nowSec - 120} exit=1 reason=quota retry_after=${resetSec} files=1\n`);
+    fs.writeFileSync(path.join(runDir, 'coder-03.turn'), `at=${nowSec - 30} exit=1 reason=denied retry_after=0 files=1\n`);
+    fs.writeFileSync(path.join(runDir, 'coder-04.turn'), `at=${nowSec - 10} exit=0 reason=ok retry_after=0 files=0\n`);
+
+    const s1 = path.join(runDir, 'slots', '1');
+    const s2 = path.join(runDir, 'slots', '2');
+    const s10 = path.join(runDir, 'slots', '10');
+    fs.mkdirSync(s1, { recursive: true });
+    fs.mkdirSync(s2, { recursive: true });
+    fs.mkdirSync(s10, { recursive: true });
+    fs.writeFileSync(path.join(s1, 'holder'), `worktree=${aliveWt}\nunit=api\nunit=worker\npid=${process.pid}\nat=${nowSec - 300}\n`);
+    fs.writeFileSync(path.join(s2, 'holder'), `worktree=${path.join(base, 'wt-missing')}\nunit=web\nat=${nowSec - 900}\n`);
+    fs.writeFileSync(path.join(s10, 'holder'), `worktree=${aliveWt}\nunit=api\npid=999999\nat=${nowSec - 600}\n`);
+  });
+
+  const st = JSON.parse(await getText(port, '/api/state'));
+  const html = await getText(port, '/');
+  assert.ok(html.includes('id="bTurn"') && html.includes('id="bSlot"') && html.includes('id="slotsBox"'));
+
+  const m1 = st.agents.find(a => a.id === 'master-01');
+  assert.equal(m1.nowWait, true, '"Chờ Đại ca:" phải được nhận diện là waitOwner');
+
+  const c1 = st.agents.find(a => a.id === 'coder-01');
+  assert.equal(c1.lastTurn.reason, 'auth');
+  assert.equal(c1.lastTurn.exit, 1);
+  assert.equal(c1.lastTurn.files, 2);
+  assert.match(c1.lastTurn.hint, /claude \/login/);
+
+  const c2 = st.agents.find(a => a.id === 'coder-02');
+  assert.equal(c2.lastTurn.reason, 'quota');
+  assert.equal(c2.lastTurn.retryAfter, resetSec * 1000);
+  assert.match(c2.lastTurn.hint, /hạn mức/i);
+
+  const c3 = st.agents.find(a => a.id === 'coder-03');
+  assert.equal(c3.lastTurn.reason, 'denied');
+  assert.match(c3.lastTurn.hint, /allow rule/i);
+
+  const c4 = st.agents.find(a => a.id === 'coder-04');
+  assert.equal(c4.lastTurn.reason, 'ok');
+  assert.equal(c4.lastTurn.hint, '');
+
+  assert.deepEqual(st.slots.map(s => s.slot), [1, 2, 10], 'slot sắp xếp tăng dần theo số');
+  assert.equal(st.slots[0].alive, true);
+  assert.equal(st.slots[0].orphan, false);
+  assert.deepEqual(st.slots[0].units, ['api', 'worker']);
+  assert.equal(st.slots[0].pid, process.pid);
+  assert.equal(st.slots[0].pidAlive, true);
+
+  assert.equal(st.slots[1].alive, false);
+  assert.equal(st.slots[1].orphan, true, 'worktree không tồn tại là mồ côi');
+
+  assert.equal(st.slots[2].alive, false);
+  assert.equal(st.slots[2].orphan, true, 'PID chết là mồ côi dù thư mục worktree còn');
+});
+
+test('monitor-ui: lượt hỏng (.turn), bảng Slot đang giữ, làm nổi bật chờ Đại ca và lọc nhanh chat/log', () => {
+  const app = loadApp();
+  const now = Date.now();
+  app.run(`(()=>{
+   const base={note:'',pending:[],hist:[],running:false,paused:false,session:null,sub:'',job:'',runIn:[],asks:0,chat:[],now:'',nowWait:false,nowAt:0,listening:false};
+   S={project:'du-an',hasWorkflow:true,features:[],_all:[],owner:[],masters:[{id:'master-01',text:'Chờ Đại ca: duyệt F-201',waitOwner:true,at:${now - 45 * MIN_MS}}],
+    watch:{state:'running',at:${now}},
+    slots:[
+     {slot:1,worktree:'/tmp/wt-api',shared:[],units:['api'],pid:1234,pidAlive:true,at:${now - 20 * MIN_MS},alive:true,orphan:false},
+     {slot:2,worktree:'/tmp/wt-gone',shared:[],units:['worker'],pid:null,pidAlive:null,at:${now - 90 * MIN_MS},alive:false,orphan:true}
+    ],
+    agents:[
+     Object.assign({},base,{id:'master-01',role:'master',mode:'manual',cliTool:'',now:'Chờ Đại ca: duyệt F-201',nowWait:true,nowAt:${now - 45 * MIN_MS},lastLog:null,lastTurn:null}),
+     Object.assign({},base,{id:'coder-01',role:'coder',mode:'auto',cliTool:'claude',lastLog:{name:'1.log',mtime:new Date().toISOString(),tail:'line one ok\\nERROR auth failed\\nline three'},
+      lastTurn:{at:${now - 5 * MIN_MS},exit:1,reason:'auth',retryAfter:0,files:1,hint:'Đăng nhập lại Claude CLI (claude /login), rồi chạy: sh workflow/watch.sh --resume coder-01'}}),
+     Object.assign({},base,{id:'coder-02',role:'coder',mode:'auto',cliTool:'agy',lastLog:null,
+      lastTurn:{at:${now - 2 * MIN_MS},exit:1,reason:'quota',retryAfter:${now + 40 * MIN_MS},files:1,hint:'Đã chạm hạn mức'}}),
+     Object.assign({},base,{id:'coder-03',role:'coder',mode:'auto',cliTool:'claude',lastLog:null,
+      lastTurn:{at:${now - 2 * MIN_MS},exit:0,reason:'ok',retryAfter:0,files:0,hint:''}})
+    ]};
+   renderBadges();
+   renderMgr();
+   renderSlots();
+  })()`);
+
+  assert.equal(app.el('#bTurn').hidden, false);
+  assert.equal(app.el('#bTurn').textContent, '2 LƯỢT HỎNG');
+  assert.equal(app.el('#bSlot').hidden, false);
+  assert.equal(app.el('#bSlot').textContent, '2 SLOT · 1 MỒ CÔI');
+
+  const mgrText = textOf(app.el('#mgrList'));
+  assert.match(mgrText, /Chờ bạn · 45 phút/);
+  assert.match(mgrText, /Lỗi: auth/);
+  assert.match(mgrText, /Hết hạn mức/);
+
+  const slotsText = textOf(app.el('#slotsList'));
+  assert.equal(app.el('#slotsBox').hidden, false);
+  assert.match(slotsText, /1 đang giữ · 1 mồ côi/);
+  assert.match(slotsText, /#1[\s\S]*Đang giữ[\s\S]*wt-api[\s\S]*api · PID 1234/);
+  assert.match(slotsText, /#2[\s\S]*Mồ côi[\s\S]*wt-gone[\s\S]*worker/);
+  assert.match(slotsText, /Chép teardown/);
+
+  // Panel chi tiết của agent có lượt hỏng .turn hiện đầy đủ lý do, gợi ý sửa, nút chép ID và chép lệnh resume
+  app.run(`openId='coder-01';KEY_DETAIL='';OPEN.set('tab:coder-01','info');showDetail()`);
+  const detText = textOf(app.el('#detail'));
+  assert.match(detText, /Chép ID/);
+  assert.match(detText, /Lượt hỏng: Lỗi đăng nhập \(auth · mã 1/);
+  assert.match(detText, /Gợi ý sửa: Đăng nhập lại Claude CLI/);
+  assert.match(detText, /Chép lệnh resume/);
+
+  // Lọc nhanh tin nhắn trò chuyện và dòng log
+  const chatFilteredErr = app.run(`filterChatItems([
+    {from:'owner',text:'Chạy test đi'},
+    {from:'coder-01',exit:1,text:'Lỗi auth'},
+    {from:'coder-01',exit:0,text:'Xong rồi'}
+  ], {q:'',mode:'err'})`);
+  assert.equal(chatFilteredErr.length, 1);
+  assert.equal(chatFilteredErr[0].text, 'Lỗi auth');
+
+  const chatFilteredMe = app.run(`filterChatItems([
+    {from:'owner',text:'Chạy test đi'},
+    {from:'coder-01',exit:0,text:'Xong rồi'}
+  ], {q:'test',mode:'me'})`);
+  assert.equal(chatFilteredMe.length, 1);
+
+  const logFiltered = JSON.parse(app.run(`JSON.stringify(filterLogLines('info start\\nERROR timeout\\nok done', 'error'))`));
+  assert.equal(logFiltered.total, 3);
+  assert.equal(logFiltered.matched, 1);
+  assert.deepEqual(logFiltered.lines, ['ERROR timeout']);
 });

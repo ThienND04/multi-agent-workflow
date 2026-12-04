@@ -6,7 +6,7 @@
 </head>
 <body><main>
 <header class="pix"><h1 id="proj">VĂN PHÒNG AGENT</h1>
-<div class="badges"><span class="badge" id="bFeat"></span><span class="badge" id="bRun"></span><span class="badge" id="bNeed"></span><span class="badge" id="bWatch"></span><span class="badge" id="bConn">…</span>
+<div class="badges"><span class="badge" id="bFeat"></span><span class="badge" id="bRun"></span><span class="badge" id="bNeed"></span><span class="badge" id="bTurn" hidden></span><span class="badge" id="bSlot" hidden></span><span class="badge" id="bWatch"></span><span class="badge" id="bConn">…</span>
 <button type="button" class="badge hbtn" id="bHelp" aria-expanded="false" aria-controls="help"><span class="hicon" aria-hidden="true">?</span>CHÚ THÍCH</button></div>
 <label class="scopeSel" id="scopeBox" hidden>Xem<select id="fScope" aria-label="Lọc theo luồng việc hoặc repo"></select></label>
 <div class="hctl"><button type="button" class="badge hbtn" id="bNotify" aria-pressed="false">Báo khi cần bạn<span id="notifyState" aria-hidden="true">: tắt</span></button></div></header>
@@ -37,6 +37,7 @@
 <div id="mgrMsg" class="msgStatus" hidden></div>
 <div id="mgrList"></div>
 </section>
+<section class="pix" id="slotsBox" data-key="slots" hidden><h2>Slot đang giữ</h2><div id="slotsList"></div></section>
 <section class="pix"><h2>File của từng tính năng</h2><div id="files"></div></section>
 <p class="muted">Tự làm mới 3 giây một lần. Bấm vào nhân vật để xem chi tiết hoặc đánh thức/đổi session. Trả lời và duyệt file: nói với Master.</p>
 </main>
