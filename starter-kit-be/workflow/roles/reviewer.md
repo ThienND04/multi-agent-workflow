@@ -24,6 +24,7 @@ Trong `workflow/F-NNN-short-name/` của tính năng:
   (từ 2 phương án trở lên, mỗi phương án kèm ưu/nhược)
   ## Trả lời
   ```
+  *(Nhận câu hỏi `kind: clarify` từ Coder)*: nếu là câu hỏi kỹ thuật nội bộ (file:dòng finding, chi tiết review), ghi câu trả lời kèm dòng `Nguồn: <file:dòng>` vào `## Trả lời`, tăng `hops: 1`, đặt `status: answered`, `to: <người hỏi>`. Câu hỏi chạm `SPEC.md`, hành vi hay phạm vi thì không tự quyết: chuyển `to: <master>`.
 - `bugs/B-xx.md`: chỗ phải sửa bạn báo, luôn `kind: review`:
   ```
   ---

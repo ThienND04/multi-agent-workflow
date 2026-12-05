@@ -24,6 +24,7 @@ Trong `workflow/F-NNN-short-name/` của tính năng:
   (từ 2 phương án trở lên, mỗi phương án kèm ưu/nhược)
   ## Trả lời
   ```
+  *(Hỏi kỹ thuật ngang hàng `kind: clarify` — tối đa 1 hop)*: với câu hỏi **thuần kỹ thuật nội bộ** (chỉ định file/dòng trong finding `B-xx`, tên biến/hạt giống test ở slot), có thể đặt `kind: clarify`, `hops: 0`, `max_hops: 1`, `to: <reviewer>` hoặc `<tester>`; Reviewer/Tester trả lời kèm `Nguồn:` (file:dòng), tăng `hops: 1` và trả về bạn. **Tuyệt đối CẤM** dùng `clarify` cho hành vi, `SPEC.md`, API contract, schema hay phạm vi — những thứ đó bắt buộc `to: <master>`; nếu trả lời xong vẫn chưa rõ (hết 1 hop), bắt buộc chuyển `to: <master>`.
 
 ## 2. Các bước của bạn
 

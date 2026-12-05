@@ -61,6 +61,7 @@ from: coder-01
 to: master-01
 status: open           # open | answered | closed
 task: T-01
+# kind: clarify        # tuỳ chọn: hỏi kỹ thuật ngang hàng Coder <-> Reviewer/Tester (hops: 0, max_hops: 1); chạm SPEC/hành vi bắt buộc to: master
 ---
 ## Ngữ cảnh
 ## Các phương án thấy được
@@ -68,7 +69,7 @@ task: T-01
 (câu trả lời, rồi một dòng riêng bắt đầu bằng "Nguồn:")
 Nguồn: <mục tài liệu, DECISIONS.md, hoặc câu chủ dự án đã trả lời và ngày>
 ```
-Câu trả lời không có dòng `Nguồn:` sẽ bị `watch.sh` báo là bất thường.
+Câu trả lời không có dòng `Nguồn:` (kể cả `kind: clarify`), hoặc `clarify` đã hết `max_hops: 1` mà vẫn chưa chuyển về Master, sẽ bị `watch.sh` báo là bất thường.
 
 **Đầu file lỗi `bugs/B-01.md`:** `id, title, task, from, to, status (open | fixed | disputed | closed), kind (bug | review | weak-test | acceptance)`, kèm tuỳ chọn `unit:` và `pattern:` (dùng cho `sh workflow/agent.sh learn`). Thân file có: hiện tượng, cách tái hiện, bằng chứng. `kind: acceptance` chỉ bạn tạo, từ nhận xét "chưa đạt" của Đại ca, có thêm `missed_at: spec | review | test` và thân `## Lời Đại ca` (nguyên văn), `## Chỗ cùng kiểu trong diff`, `## Cách sửa` (`master-delivery.md`, "Nghiệm thu").
 

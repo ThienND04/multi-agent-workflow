@@ -5,6 +5,29 @@ Mỗi mục có tiêu đề `## <phiên bản> <tên>` và phần **Việc cho d
 `sh update-kit.sh <thư mục dự án>` in các mục mới hơn `workflow/.kit-version` của dự án rồi ghi phiên bản mới.
 Phiên bản dạng `YYYY.MM.DD.NN`; mục mới đặt trên cùng và đổi `workflow/.kit-version` của kit cho khớp.
 
+## 2026.12.05.02 Nâng cao độ thông minh & phối hợp đội agent (Telemetry, Handoff, Ping-pong, Learn, Routing, Clarify, Monitor Hiệu năng)
+
+- **Telemetry & Observability (`agent.js`, `watch.sh`, `workflow/metrics.js`, `telegram.js`):**
+  - `agent.js` ghi chi tiết mỗi lượt vào `workflow/.run/metrics.jsonl` (token vào/ra/cache, chi phí USD, số bước, thời lượng, lý do xoay phiên/lượt hỏng); `watch.sh` ghi chuyển trạng thái và thời gian chờ (`waitSec`) vào `workflow/.run/transitions.jsonl`.
+  - Lệnh mới `sh workflow/agent.sh metrics [--days <n>] [--feature <F-NNN>] [--short] [--json]` và lệnh Telegram `/metrics [7d|F-NNN]` tổng hợp chi phí, cache-hit, tỉ lệ pass lần 1 (FPY), lọt nghiệm thu và chỉ ra nút cổ chai chờ theo vai.
+- **Structured Handoff & xoay phiên cho `agy` (`agent.js`, `roles/*.md`):**
+  - Chuẩn hoá khối `### Handoff` (≤ 12 dòng) trong bàn giao; khi mở phiên mới (`rotateReason` / `--new`), `agent.js` tự bơm `[NGỮ CẢNH BÀN GIAO TỪ PHIÊN CŨ]` (Handoff mới nhất, lỗi/câu hỏi mở, commit worktree) mà không tốn token; ở 80% ngưỡng xoay chèn nhắc mềm ghi Handoff.
+  - CLI không báo token (như `agy`) tự xoay phiên theo `SESSION_MAX_TURNS` (mặc định `8`) và `SESSION_IDLE_TURNS` (mặc định `3`) trong `project.conf`.
+- **Ngắt mạch chống ping-pong & Phản biện `status: disputed` (`watch.sh`, `agent.js`, `roles/*.md`):**
+  - `watch.sh` tự đếm số lần mở lại task và sửa trượt bug vào `.run/counters.tsv` (không tính bug `kind: acceptance`); chạm `MAX_REOPENS` (mặc định `3`) hoặc `MAX_BUG_ROUNDS` (mặc định `2`) thì ngừng đánh thức Coder, `--lint` báo `!` và `agent.sh inbox` báo `pingpong:`. Master xử lý xong chạy `sh workflow/watch.sh --reset-loop <file>` hoặc `sh workflow/agent.sh wake <agent> --force`.
+  - Coder không đồng ý với lỗi `review`/`bug`/`weak-test` đặt `bugs/B-xx.md` sang `status: disputed, to: <master>` để Master phân xử; `watch.sh` tạm giữ không đánh thức Coder chạy đè.
+- **Vòng học `workflow/learn.js` & Định tuyến rủi ro × `#meta` (`agent.js`, `watch.sh`):**
+  - `sh workflow/agent.sh learn [--unit <u>] [--propose <u>] [--lint] [--json]` tổng hợp `F-*/bugs/*.md` (kể cả việc `done`), tìm mẫu lặp và lỗi `acceptance` chưa đưa vào lens, đếm trần 10 dòng/unit (`watch.sh --lint` nhắc bằng `~ `).
+  - Hỗ trợ `#meta <ID>: tier=fast|strong model=<tên> cost=<1-3>` trong `agents.txt`, `risk: low|med|high` trong task, lệnh `sh workflow/agent.sh route <task>` (có phát hiện escalation khi mở lại ≥ 2 lần trên bậc `fast`), và `watch.sh --lint` nhắc khi trùng model hoặc giao việc `risk: high` cho `tier=fast`.
+- **Kênh hỏi ngang hàng `kind: clarify` (tối đa 1 hop) & Panel Hiệu năng trên Monitor (`monitor.js`, `monitor-ui/`):**
+  - Cho phép câu hỏi thuần kỹ thuật nội bộ `kind: clarify` (`hops: 0, max_hops: 1`) giữa Coder ↔ Reviewer/Tester; hết vòng chưa về Master thì `watch.sh` ngừng đánh thức và báo `! ` ở `--lint` / `inbox`.
+  - `monitor.js` thêm `GET /api/metrics`, `GET /api/learn` (cache theo `mtime`/TTL 5s) và khu **Hiệu năng & Vòng học** (`#perfBox`) trên giao diện web.
+
+**Việc cho dự án**
+- Chạy `sh <thư mục kit>/update-kit.sh <thư mục dự án>` để nhận `learn.js`, `metrics.js`, bản cập nhật `agent.js`, `watch.sh`, `monitor.js`, `monitor-ui/`, `telegram.js`, `roles/`.
+- Tuỳ chọn thêm vào `workflow/project.conf` (không thêm vẫn dùng mặc định an toàn; `0` là tắt): `SESSION_MAX_TURNS=8`, `SESSION_IDLE_TURNS=3`, `MAX_REOPENS=3`, `MAX_BUG_ROUNDS=2`.
+- Tuỳ chọn khai thêm dòng `#meta <ID>: tier=fast|strong model=<tên> cost=<1-3>` vào `workflow/agents.txt` để bật `agent.sh route` và kiểm tra trùng model.
+
 ## 2026.12.05.01 Nâng cấp Monitor UI (.turn, slot, chờ Đại ca), cải tiến run.sh tóm tắt và sửa lỗi review
 
 - **Monitor UI (`monitor.js`, `monitor-ui/`):**
