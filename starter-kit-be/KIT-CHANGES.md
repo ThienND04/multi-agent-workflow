@@ -5,6 +5,23 @@ Mỗi mục có tiêu đề `## <phiên bản> <tên>` và phần **Việc cho d
 `sh update-kit.sh <thư mục dự án>` in các mục mới hơn `workflow/.kit-version` của dự án rồi ghi phiên bản mới.
 Phiên bản dạng `YYYY.MM.DD.NN`; mục mới đặt trên cùng và đổi `workflow/.kit-version` của kit cho khớp.
 
+## 2026.12.05.01 Nâng cấp Monitor UI (.turn, slot, chờ Đại ca), cải tiến run.sh tóm tắt và sửa lỗi review
+
+- **Monitor UI (`monitor.js`, `monitor-ui/`):**
+  - Hiển thị rõ trạng thái lượt hỏng `.turn` (`workflow/.run/<ID>.turn`: lý do `auth`/`denied`/`quota`/`timeout`/`transient`, giờ hồi `retry_after`, gợi ý sửa) qua huy hiệu `#bTurn`, badge trong bảng Quản lý Agent, hộp cảnh báo `.turnBox` kèm nút sao chép nhanh lệnh `sh workflow/watch.sh --resume <ID>`.
+  - Hiển thị bảng **Slot đang giữ** (`#slotsBox` + huy hiệu `#bSlot`) đọc từ `workflow/.run/slots/*`: số slot, trạng thái đang giữ hay mồ côi, worktree, unit/PID và nút sao chép nhanh đường dẫn hoặc lệnh `teardown`.
+  - Nhận diện cả `"Chờ bạn"` lẫn `"Chờ Đại ca"` từ `.run/<Master>.now` kèm thời gian đã chờ; bổ sung thanh lọc/tìm nhanh cho khung Trò chuyện và Log gần nhất cùng các nút sao chép nhanh.
+- **Cải tiến `run.sh` tóm tắt (`test|e2e|lint|build`):**
+  - Xét thêm `WORK_BRANCH` (của luồng `workflow/streams/*.conf` ở nhà chung và `workflow/project.conf` ở một repo), bỏ dấu nháy kép khi đọc `project.conf`, chọn nhánh gốc gần `HEAD` nhất để lọc danh sách file đổi.
+  - Khớp bảng coverage theo đường dẫn tương đối / hậu tố đường dẫn (hỗ trợ cấu trúc cây thư mục Istanbul), chỉ rơi về basename khi tên file không trùng — tránh khớp nhầm file tên chung như `index.ts` giữa các module.
+- **Sửa lỗi sau review phản biện & đồng bộ tài liệu vai:**
+  - Thêm rule allow `"Bash(sh workflow/run.sh slot-free *)"` trong `.claude/settings.json`.
+  - `watch.sh --lint` xét cả `shared=` khi kiểm khoá slot nhà chung; `to_clipboard()` chỉ gọi `wl-copy`/`xclip` khi có `WAYLAND_DISPLAY`/`DISPLAY` (kèm `timeout 3` và `>/dev/null 2>&1`) để không treo khi chạy qua SSH hoặc màn hình đang khoá.
+  - Đồng bộ tài liệu vai về lỗi `kind: acceptance`, `slot-free`, khoá slot và danh sách file `--update` (`master-lane.md`, `master-sequential.md`, `checks.md`, `README.md`, `stack/README.md`).
+
+**Việc cho dự án**
+- Chạy `sh <thư mục kit>/update-kit.sh <thư mục dự án>` để nhận rule allow `slot-free` mới và bản cập nhật `run.sh`, `watch.sh`, `monitor.js`, `monitor-ui/`, `roles/`. `watch.sh`/`monitor.js` đang chạy sẽ tự nạp bản mới.
+
 ## 2026.12.02.04 run.sh chỉ in tóm tắt test, lệnh nền của Master chạy ngoài sandbox
 
 - **`run.sh test|e2e|lint|build` in bản tóm tắt**: lệnh thật vẫn chạy y nguyên (đúng một lệnh, không thêm cờ) và mã thoát giữ nguyên, nhưng đầu ra đầy đủ ghi vào `<worktree>/.run-logs/<động từ>-<unit>-<ngày giờ>.log` (git bỏ qua, giữ 20 file mới nhất mỗi cặp động từ, unit). Màn hình chỉ có `exit code:`, dòng tổng Jest/Vitest/Go, khối test đỏ (tối đa 40 dòng), dòng coverage `All files` và của file đã đổi, rồi `log=<đường dẫn>`. Agent cần chi tiết thì đọc log bằng công cụ Read, không chạy lại cả bộ test. Unit dùng công cụ khác khai `stack_<động từ>_summary` (nhận đường dẫn log ở `$1`) để thay bộ lọc có sẵn.
