@@ -9,6 +9,7 @@
 #   sh workflow/watch.sh --once          quét một lần rồi thoát
 #   sh workflow/watch.sh --lint          chỉ in các trạng thái bất thường (mã 1 nếu có), không đánh thức ai
 #   sh workflow/watch.sh --resume <ID>   cho agent đang bị tạm dừng (vì đánh thức quá nhiều lần) chạy lại
+#   sh workflow/watch.sh --reset-loop <file>  xoá bộ đếm ngắt vòng lặp ping-pong cho một task/bug để chạy lại
 # Tuỳ chọn thêm:
 #   --max-wakes 6    số lần đánh thức tối đa cho MỘT agent trong 1 giờ (auto, window); vượt thì tạm dừng
 #                    agent đó và báo bạn, để agent bị kẹt không đốt token mãi. 0 = không giới hạn
@@ -66,6 +67,7 @@ INTERVAL=30
 ONCE=0
 LINT=0
 RESUME=""
+RESET_LOOP=""
 MAXWAKES=6
 TIMEOUT=60
 STALE=24
@@ -87,6 +89,7 @@ while [ $# -gt 0 ]; do
     --timeout) need_num "$1" "${2:-}"; shift; TIMEOUT="$1" ;;
     --stale) need_num "$1" "${2:-}"; shift; STALE="$1" ;;
     --resume) [ -n "${2:-}" ] || { echo "--resume cần ID agent"; exit 1; }; shift; RESUME="$1" ;;
+    --reset-loop) [ -n "${2:-}" ] || { echo "--reset-loop cần đường dẫn file (vd F-001-x/tasks/T-01.md)"; exit 1; }; shift; RESET_LOOP="$1" ;;
     --port) need_num "$1" "${2:-}"; shift; PORT="$1" ;;
     --fetch) need_num "$1" "${2:-}"; shift; FETCH="$1" ;;
     --no-monitor) NOMON=1 ;;
@@ -108,6 +111,11 @@ case "$MAX_RUNNING" in ''|*[!0-9]*) MAX_RUNNING=0 ;; esac
 # Bản cài cũ không có khoá này trong project.conf (cập nhật kit giữ nguyên file đó): dùng mặc định 4 giờ
 OWNER_REMIND=$(conf_get OWNER_REMIND)
 case "$OWNER_REMIND" in ''|*[!0-9]*) OWNER_REMIND=4 ;; esac
+# Ngắt vòng lặp sửa lỗi (Circuit Breaker): mặc định 3 lần mở lại task, 2 lần sửa trượt bug; 0 = tắt.
+MAX_REOPENS=$(conf_get MAX_REOPENS)
+case "$MAX_REOPENS" in ''|*[!0-9]*) MAX_REOPENS=3 ;; esac
+MAX_BUG_ROUNDS=$(conf_get MAX_BUG_ROUNDS)
+case "$MAX_BUG_ROUNDS" in ''|*[!0-9]*) MAX_BUG_ROUNDS=2 ;; esac
 # Dòng "Chờ bạn" của Master phải để yên chừng này giây mới tính: Master ghi tạm lúc chuyển bước thì không báo nhầm
 NOW_WAIT_SECS=60
 # Hết hạn mức mà công cụ không nói giờ hồi: chờ chừng này giây
@@ -120,6 +128,32 @@ if [ -n "$RESUME" ]; then
   # Giữ .turnseen: lượt hỏng đã xét rồi, xét lại thì agent bị tạm dừng lại ngay
   rm -f "$RUN/$RESUME.paused" "$RUN/$RESUME.wakes" "$RUN/$RESUME.sig" "$RUN/$RESUME.retried"
   echo "Đã cho $RESUME chạy lại. watch.sh sẽ đánh thức nó ở lần quét tới nếu còn việc chờ."
+  exit 0
+fi
+
+if [ -n "$RESET_LOOP" ]; then
+  _rl_rel=${RESET_LOOP#workflow/}
+  _rl_drop="$_rl_rel"
+  if [ -f "$W/$_rl_rel" ]; then
+    case "$_rl_rel" in
+      */tasks/*)
+        _rl_tid=$(fm "$W/$_rl_rel" id)
+        [ -n "$_rl_tid" ] || _rl_tid=$(basename "$_rl_rel" .md)
+        _rl_fd=${_rl_rel%%/*}
+        for _rl_b in "$W/$_rl_fd"/bugs/*.md; do
+          [ -f "$_rl_b" ] || continue
+          [ "$(fm "$_rl_b" task)" = "$_rl_tid" ] && _rl_drop="$_rl_drop|${_rl_b#$W/}"
+        done
+        _rl_asg=$(fm "$W/$_rl_rel" assignee)
+        [ -n "$_rl_asg" ] && rm -f "$RUN/$_rl_asg.sig"
+        ;;
+    esac
+  fi
+  if [ -f "$RUN/counters.tsv" ]; then
+    awk -F'|' -v d="$_rl_drop" 'BEGIN { n = split(d, a, "|"); for (i = 1; i <= n; i++) drop[a[i]] = 1 } !($1 in drop)' \
+      "$RUN/counters.tsv" > "$RUN/counters.tsv.tmp" && mv "$RUN/counters.tsv.tmp" "$RUN/counters.tsv"
+  fi
+  echo "Đã xoá bộ đếm vòng lặp cho $_rl_rel. watch.sh sẽ đánh thức lại ở lần quét tới."
   exit 0
 fi
 
@@ -371,6 +405,197 @@ scan() {
       }
       exit
     }' "$W/" "$@"
+}
+
+# ---------- Telemetry chuyển trạng thái & bộ đếm ping-pong (.run/transitions.jsonl, .run/counters.tsv) ----------
+# Danh sách " <F-NNN-...>|<T-ID> " của các task đang có bug kind: acceptance status: open (không tính vào MAX_REOPENS)
+open_acceptance_tasks() {
+  set --
+  for _oat_b in "$W"/F-*/bugs/*.md; do [ -f "$_oat_b" ] && set -- "$@" "$_oat_b"; done
+  [ $# -gt 0 ] || { echo " "; return 0; }
+  awk '
+    function val(s, k,   v) {
+      v = substr(s, length(k) + 2); sub(/[ \t]#([ \t].*)?$/, "", v); gsub(/^[ \t]+|[ \t\r]+$/, "", v)
+      if (length(v) >= 2 && (v ~ /^".*"$/ || v ~ /^\047.*\047$/)) v = substr(v, 2, length(v) - 2)
+      return v
+    }
+    function flush_bug(   d) {
+      if (knd == "acceptance" && st == "open" && tsk != "") {
+        d = cur; sub(/\/bugs\/.*$/, "", d); sub(/^.*\//, "", d)
+        printf " %s|%s ", d, tsk
+      }
+    }
+    FNR == 1 {
+      if (cur != "") flush_bug()
+      cur = FILENAME; knd = st = tsk = ""; c = 0
+      if ($0 !~ /^---/) c = 2; else c = 1
+      next
+    }
+    /^---/ { c++; next }
+    c == 1 && index($0, "kind:") == 1 { knd = val($0, "kind") }
+    c == 1 && index($0, "status:") == 1 { st = val($0, "status") }
+    c == 1 && index($0, "task:") == 1 { tsk = val($0, "task") }
+    END { if (cur != "") flush_bug(); printf " " }' "$@"
+}
+
+# record_transitions <kết quả scan>: ghi đổi trạng thái/người cầm vào .run/transitions.jsonl, cập nhật .run/scan.prev
+# và tự cộng bộ đếm ping-pong vào .run/counters.tsv. Bọc nhẹ, lỗi không làm gián đoạn tick().
+record_transitions() {
+  _rt_now=$(date +%s)
+  _rt_acc=$(open_acceptance_tasks)
+  _rt_tr="$RUN/transitions.jsonl"
+  if [ -f "$_rt_tr" ]; then
+    _rt_sz=$(wc -c < "$_rt_tr" 2>/dev/null || echo 0)
+    case "$_rt_sz" in ''|*[!0-9]*) _rt_sz=0 ;; esac
+    [ "$_rt_sz" -gt 5242880 ] && mv -f "$_rt_tr" "$_rt_tr.1" 2>/dev/null
+  fi
+  printf '%s\n' "$1" | awk -F'|' -v now="$_rt_now" -v prevf="$RUN/scan.prev" -v cntf="$RUN/counters.tsv" \
+      -v trf="$_rt_tr" -v prevtmp="$RUN/scan.prev.tmp" -v cnttmp="$RUN/counters.tsv.tmp" -v acc="$_rt_acc" '
+    function jesc(s) { gsub(/\\/, "\\\\", s); gsub(/"/, "\\\"", s); return s }
+    function feat_of(r,   a) { split(r, a, "/"); if (a[1] ~ /^F-[0-9]+/) { match(a[1], /^F-[0-9]+/); return substr(a[1], RSTART, RLENGTH) } return "" }
+    function item_of(r,   n, a, b) { n = split(r, a, "/"); b = a[n]; sub(/\.md$/, "", b); return b == "SPEC" ? "" : b }
+    function is_acc_task(r,   d, t) {
+      d = r; sub(/\/tasks\/.*$/, "", d); t = item_of(r)
+      return index(acc, " " d "|" t " ") > 0
+    }
+    BEGIN {
+      while ((getline line < prevf) > 0) {
+        if (line == "") continue
+        n = split(line, p, "|")
+        if (n >= 4) { pst[p[1]] = p[2]; pto[p[1]] = p[3]; pts[p[1]] = p[4] + 0 }
+      }
+      close(prevf)
+      while ((getline line < cntf) > 0) {
+        if (line == "") continue
+        n = split(line, p, "|")
+        if (n >= 3) { cnt[p[1] "|" p[2]] = p[3] + 0; cnt_order[++ncnt] = p[1] "|" p[2] }
+      }
+      close(cntf)
+    }
+    NF >= 3 && $3 != "" {
+      cur_to = $1; cur_st = $2; rel = $3
+      if (rel in pst) {
+        if (pst[rel] != cur_st || pto[rel] != cur_to) {
+          wsec = now - pts[rel]; if (wsec < 0) wsec = 0
+          printf "{\"ts\":%d,\"file\":\"%s\",\"feature\":\"%s\",\"task\":\"%s\",\"fromStatus\":\"%s\",\"toStatus\":\"%s\",\"fromTo\":\"%s\",\"toTo\":\"%s\",\"waitSec\":%d}\n",
+            now, jesc(rel), jesc(feat_of(rel)), jesc(item_of(rel)), jesc(pst[rel]), jesc(cur_st), jesc(pto[rel]), jesc(cur_to), wsec >> trf
+          ts = now
+          if (rel ~ /\/tasks\/[^\/]+\.md$/ && pst[rel] != "reopened" && cur_st == "reopened" && !is_acc_task(rel)) {
+            k = rel "|task_reopen"
+            if (!(k in cnt)) cnt_order[++ncnt] = k
+            cnt[k] = cnt[k] + 1
+          }
+          if (rel ~ /\/bugs\/[^\/]+\.md$/ && pst[rel] == "fixed" && cur_st == "open") {
+            k = rel "|bug_round"
+            if (!(k in cnt)) cnt_order[++ncnt] = k
+            cnt[k] = cnt[k] + 1
+          }
+        } else {
+          ts = pts[rel]
+        }
+      } else {
+        ts = now
+      }
+      printf "%s|%s|%s|%d\n", rel, cur_st, cur_to, ts > prevtmp
+    }
+    END {
+      close(prevtmp)
+      close(trf)
+      for (i = 1; i <= ncnt; i++) {
+        k = cnt_order[i]
+        if (cnt[k] > 0) printf "%s|%d\n", k, cnt[k] > cnttmp
+      }
+      close(cnttmp)
+    }' && mv "$RUN/scan.prev.tmp" "$RUN/scan.prev" && { [ -f "$RUN/counters.tsv.tmp" ] && mv "$RUN/counters.tsv.tmp" "$RUN/counters.tsv" || : > "$RUN/counters.tsv"; }
+}
+
+counter_val() {
+  [ -f "$RUN/counters.tsv" ] || { echo 0; return 0; }
+  awk -F'|' -v r="$1" -v k="$2" '$1 == r && $2 == k { print $3 + 0; f = 1; exit } END { if (!f) print 0 }' "$RUN/counters.tsv"
+}
+
+has_disputed_bug() {
+  case "$1" in */tasks/*) ;; *) return 1 ;; esac
+  [ -f "$W/$1" ] || return 1
+  _hdb_fd=${1%%/*}
+  _hdb_tid=$(fm "$W/$1" id)
+  [ -n "$_hdb_tid" ] || _hdb_tid=$(basename "$1" .md)
+  for _hdb_b in "$W/$_hdb_fd"/bugs/*.md; do
+    [ -f "$_hdb_b" ] || continue
+    [ "$(fm "$_hdb_b" task)" = "$_hdb_tid" ] && [ "$(fm "$_hdb_b" status)" = "disputed" ] && return 0
+  done
+  return 1
+}
+
+# bug_blocked_by_task <bug_rel>: trả 0 nếu task mà bug trỏ tới đang bị giữ (disputed hoặc ngắt mạch ping-pong)
+bug_blocked_by_task() {
+  case "$1" in */bugs/*) ;; *) return 1 ;; esac
+  [ -f "$W/$1" ] || return 1
+  _bbt_fd=${1%%/*}
+  _bbt_tid=$(fm "$W/$1" task)
+  [ -n "$_bbt_tid" ] || return 1
+  for _bbt_t in "$W/$_bbt_fd"/tasks/*.md; do
+    [ -f "$_bbt_t" ] || continue
+    _bbt_id=$(fm "$_bbt_t" id)
+    [ -n "$_bbt_id" ] || _bbt_id=$(basename "$_bbt_t" .md)
+    [ "$_bbt_id" = "$_bbt_tid" ] || continue
+    _bbt_trel=${_bbt_t#$W/}
+    has_disputed_bug "$_bbt_trel" && return 0
+    [ -n "$(pingpong_reason "$_bbt_trel")" ] && return 0
+  done
+  return 1
+}
+
+# pingpong_reason <task_rel>: in lý do nếu task reopened bị ngắt mạch ping-pong, rỗng và trả 1 nếu bình thường.
+pingpong_reason() {
+  case "$1" in */tasks/*) ;; *) return 1 ;; esac
+  [ -f "$W/$1" ] || return 1
+  [ "$(fm "$W/$1" status)" = "reopened" ] || return 1
+  _ppr_fd=${1%%/*}
+  _ppr_tid=$(fm "$W/$1" id)
+  [ -n "$_ppr_tid" ] || _ppr_tid=$(basename "$1" .md)
+  # Kiểm bug cùng task: nếu có acceptance đang open thì không tính ping-pong nội bộ
+  for _ppr_b in "$W/$_ppr_fd"/bugs/*.md; do
+    [ -f "$_ppr_b" ] || continue
+    [ "$(fm "$_ppr_b" task)" = "$_ppr_tid" ] || continue
+    if [ "$(fm "$_ppr_b" kind)" = "acceptance" ] && [ "$(fm "$_ppr_b" status)" = "open" ]; then
+      return 1
+    fi
+  done
+  if [ "$MAX_REOPENS" -gt 0 ]; then
+    _ppr_fm=$(fm "$W/$1" reopen_count)
+    case "$_ppr_fm" in ''|*[!0-9]*) _ppr_fm=0 ;; esac
+    _ppr_cnt=$(counter_val "$1" task_reopen)
+    [ "$_ppr_cnt" -gt "$_ppr_fm" ] && _ppr_fm=$_ppr_cnt
+    if [ "$_ppr_fm" -ge "$MAX_REOPENS" ]; then
+      echo "mở lại ${_ppr_fm}/${MAX_REOPENS} lần"
+      return 0
+    fi
+  fi
+  if [ "$MAX_BUG_ROUNDS" -gt 0 ]; then
+    for _ppr_b in "$W/$_ppr_fd"/bugs/*.md; do
+      [ -f "$_ppr_b" ] || continue
+      [ "$(fm "$_ppr_b" task)" = "$_ppr_tid" ] || continue
+      [ "$(fm "$_ppr_b" status)" = "open" ] || continue
+      [ "$(fm "$_ppr_b" kind)" = "acceptance" ] && continue
+      _ppr_brel=${_ppr_b#$W/}
+      _ppr_rr=$(fm "$_ppr_b" reopen_rounds)
+      case "$_ppr_rr" in ''|*[!0-9]*) _ppr_rr="" ;; esac
+      if [ -z "$_ppr_rr" ]; then
+        _ppr_rd=$(fm "$_ppr_b" round)
+        case "$_ppr_rd" in ''|*[!0-9]*) _ppr_rr=0 ;; *) _ppr_rr=$((_ppr_rd > 1 ? _ppr_rd - 1 : 0)) ;; esac
+      fi
+      _ppr_bc=$(counter_val "$_ppr_brel" bug_round)
+      [ "$_ppr_bc" -gt "$_ppr_rr" ] && _ppr_rr=$_ppr_bc
+      if [ "$_ppr_rr" -ge "$MAX_BUG_ROUNDS" ]; then
+        _ppr_bid=$(fm "$_ppr_b" id)
+        [ -n "$_ppr_bid" ] || _ppr_bid=$(basename "$_ppr_b" .md)
+        echo "lỗi $_ppr_bid sửa trượt ${_ppr_rr}/${MAX_BUG_ROUNDS} lần"
+        return 0
+      fi
+    done
+  fi
+  return 1
 }
 
 # wake_count <id>: số lần agent được đánh thức trong 1 giờ qua (bỏ các mốc cũ hơn)
@@ -837,7 +1062,17 @@ lint_all() {
               grep -qE '^[-*> ]*[*_]*(Nguồn|NGUỒN|nguồn)[*_]*[[:space:]]*:' "$f" || echo "\`$rel\`: câu trả lời chưa có dòng \"Nguồn:\"" ;;
           esac ;;
         */bugs/*)
-          case "$st" in open|fixed) [ "$to" = "none" ] && echo "\`$rel\`: lỗi $st mà to: none, không ai cầm" ;; esac ;;
+          case "$st" in open|fixed|disputed) [ "$to" = "none" ] && echo "\`$rel\`: lỗi $st mà to: none, không ai cầm" ;; esac
+          if [ "$st" = "disputed" ] && [ -n "$sm" ] && [ "$to" != "none" ] && [ "$to" != "$sm" ]; then
+            echo "\`$rel\`: lỗi disputed phải trỏ tới Master ($sm), hiện to: $to"
+          fi ;;
+      esac
+      case "$rel" in
+        */tasks/*)
+          _lpp_reason=$(pingpong_reason "$rel")
+          if [ -n "$_lpp_reason" ]; then
+            echo "\`$rel\`: ngắt vòng lặp sửa lỗi ($_lpp_reason); Master xem SPEC/đổi model rồi chạy sh workflow/watch.sh --reset-loop $rel"
+          fi ;;
       esac
       if [ "$STALE" -gt 0 ] && [ "$to" != "none" ] && [ "$to" != "owner" ] && [ -n "$(find "$f" -mmin +$((STALE * 60)) 2>/dev/null)" ]; then
         echo "\`$rel\`: chờ $to đã hơn $STALE giờ mà không đổi"
@@ -1162,12 +1397,12 @@ LAST_LINT=0; LAST_LINT_SIG=""; LINT_EVERY=300
 lint_sig() {
   if [ "$HOME_MODE" = 1 ]; then _ls_repos=$(repo_names 2>/dev/null); else _ls_repos=". $(unit_sub_repos)"; fi
   {
-    for f in "$W"/F-*/*.md "$W"/F-*/*/*.md "$RUN"/*.now "$RUN"/*.hist "$RUN"/*.paused "$RUN"/slots/*/holder \
+    for f in "$W"/F-*/*.md "$W"/F-*/*/*.md "$RUN"/*.now "$RUN"/*.hist "$RUN"/*.paused "$RUN"/counters.tsv "$RUN"/slots/*/holder \
              "$AGENTS" "$W/project.conf" "$REPOS" "$W/DECISIONS.kit-new.md" \
              "$W"/stack/*.sh "$W"/streams/*.conf "$W/hooks/pre-push" "$W/hooks/install.sh"; do
       [ -f "$f" ] && printf '%s\n' "$f"
     done
-    cat "$W"/F-*/*.md "$W"/F-*/*/*.md "$RUN"/*.now "$RUN"/*.hist "$RUN"/*.paused "$RUN"/slots/*/holder \
+    cat "$W"/F-*/*.md "$W"/F-*/*/*.md "$RUN"/*.now "$RUN"/*.hist "$RUN"/*.paused "$RUN"/counters.tsv "$RUN"/slots/*/holder \
         "$AGENTS" "$W/project.conf" "$REPOS" \
         "$W"/stack/*.sh "$W"/streams/*.conf "$W/hooks/pre-push" "$W/hooks/install.sh" 2>/dev/null
     for _ls_n in $_ls_repos; do
@@ -1184,6 +1419,7 @@ lint_sig() {
 
 tick() {
   data=$(scan)
+  record_transitions "$data"
   # Đội và Master của từng tính năng: đọc một lần mỗi vòng, tra trong vòng lặp bằng case
   TEAMS_KV=$(teams_kv); FMASTERS_KV=$(feature_masters_kv)
   beat
@@ -1211,6 +1447,22 @@ tick() {
       # Luật đội: chỉ việc của đúng Master; người chung mỗi lượt làm cho một Master
       narrow_files "$id" "$files"
       files=$NARROWED
+      # Giữ lại task có bug đang disputed (chờ Master phán quyết) hoặc bị ngắt mạch ping-pong
+      if [ -n "$files" ]; then
+        files=$(printf '%s\n' "$files" | while IFS= read -r _cf_f; do
+          [ -n "$_cf_f" ] || continue
+          case "$_cf_f" in
+            */tasks/*)
+              has_disputed_bug "$_cf_f" && continue
+              [ -n "$(pingpong_reason "$_cf_f")" ] && continue
+              ;;
+            */bugs/*)
+              bug_blocked_by_task "$_cf_f" && continue
+              ;;
+          esac
+          printf '%s\n' "$_cf_f"
+        done)
+      fi
       [ -n "$files" ] || { rm -f "$RUN/$id.sig" "$RUN/$id.queued" "$RUN/$id.served" "$RUN/$id.retried"; continue; }
     fi
     if [ "$mode" = "window" ] && running "$id"; then

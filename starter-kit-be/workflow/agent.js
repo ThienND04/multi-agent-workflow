@@ -50,6 +50,12 @@ const TOOL_FAILURES = new Set(['auth', 'denied', 'quota']);
 const DEFAULT_SESSION_MAX_CTX = 150000;
 const DEFAULT_SESSION_IDLE_MIN = 60;
 const DEFAULT_SESSION_IDLE_CTX = 60000;
+const DEFAULT_SESSION_MAX_TURNS = 8;
+const DEFAULT_SESSION_IDLE_TURNS = 3;
+const HANDOFF_BRIEF_MAX_CHARS = 2500;
+const DEFAULT_MAX_REOPENS = 3;
+const DEFAULT_MAX_BUG_ROUNDS = 2;
+const METRICS_MAX_BYTES = 5 * 1024 * 1024;
 const MAX_RESPONSE_PREVIEW_CHARS = 4000;
 const MAX_SESSION_HISTORY = 20;
 const DEFAULT_INBOX_TIMEOUT_MINUTES = 120;
@@ -73,6 +79,8 @@ const SESSIONS_DIR = path.join(RUN_DIR, 'sessions');
 const LOGS_DIR = path.join(WORKFLOW_DIR, 'logs');
 const AGENTS_FILE = path.join(WORKFLOW_DIR, 'agents.txt');
 const PROJECT_CONF = path.join(WORKFLOW_DIR, 'project.conf');
+const METRICS_FILE = path.join(RUN_DIR, 'metrics.jsonl');
+const COUNTERS_FILE = path.join(RUN_DIR, 'counters.tsv');
 // Nhà chung nhiều repo: có workflow/repos.conf. Khi đó mỗi agent (trừ Master) giữ một session riêng cho mỗi repo.
 const HOME_MODE = fs.existsSync(path.join(WORKFLOW_DIR, 'repos.conf'));
 // Lệnh dùng khi gọi một agent chế độ manual (thường là Master) từ Telegram hay monitor: agents.txt của nó
@@ -797,7 +805,7 @@ function buildToolInvocation(toolCfg, sessionState, prompt, opts) {
   return { bin: toolCfg.bin, args, envVars: toolCfg.envVars, isResume: Boolean(existingId), assignedSessionId: existingId };
 }
 
-function buildPrompt({ id, role, files, msg, isResume, from, repo }) {
+function buildPrompt({ id, role, files, msg, isResume, from, repo, handoffBrief, softHint }) {
   const fileList = files.length ? files.join(' ') : '(theo chỉ dẫn bên dưới)';
   const lines = [];
   if (isResume) {
@@ -811,6 +819,14 @@ function buildPrompt({ id, role, files, msg, isResume, from, repo }) {
     lines.push(`Chỉ xử lý những file được giao. File trong workflow/ luôn đọc và sửa ở thư mục gốc (${ROOT}/workflow/), không sửa bản trong worktree. Xong phần của mình thì đổi to: sang người kế tiếp. Trả lời ngắn (<15 dòng).`);
   }
   if (repo && repo !== '*') lines.push(`Repo của lượt này: ${repo} (${path.join(ROOT, repo)}).`);
+  if (!isResume && handoffBrief) {
+    lines.push('');
+    lines.push(handoffBrief);
+  }
+  if (isResume && softHint) {
+    lines.push('');
+    lines.push(softHint);
+  }
   if (msg) {
     lines.push('');
     lines.push(`Lời nhắn từ ${from || 'Master'}: ${msg}`);
@@ -935,22 +951,32 @@ function sessionLimits() {
     maxCtx: confNumber('SESSION_MAX_CTX', DEFAULT_SESSION_MAX_CTX),
     idleMin: confNumber('SESSION_IDLE_MIN', DEFAULT_SESSION_IDLE_MIN),
     idleCtx: confNumber('SESSION_IDLE_CTX', DEFAULT_SESSION_IDLE_CTX),
+    maxTurns: confNumber('SESSION_MAX_TURNS', DEFAULT_SESSION_MAX_TURNS),
+    idleTurns: confNumber('SESSION_IDLE_TURNS', DEFAULT_SESSION_IDLE_TURNS),
   };
 }
 
 // Lý do không resume phiên (chuỗi rỗng là resume được). ctxTokens: cỡ ngữ cảnh lượt cuối của phiên; không có số (agy
-// không in usage) thì không kiểm. Ngữ cảnh to làm mỗi lần gọi model đắt; nghỉ lâu thì cache đã hết hạn, resume phải ghi
-// lại cả ngữ cảnh vào cache, đắt gần bằng đọc lại từ đầu.
-function sessionRotateReason({ ctxTokens, lastUsedAt, nowMs, limits }) {
-  if (typeof ctxTokens !== 'number') return '';
-  if (limits.maxCtx > 0 && ctxTokens > limits.maxCtx) {
-    return `ngữ cảnh ${ctxTokens} token > SESSION_MAX_CTX ${limits.maxCtx}`;
-  }
+// không in usage) thì kiểm fallback theo số lượt (SESSION_MAX_TURNS / SESSION_IDLE_TURNS).
+function sessionRotateReason({ ctxTokens, turnCount, lastUsedAt, nowMs, limits }) {
   const usedMs = Date.parse(lastUsedAt || '');
-  if (limits.idleMin <= 0 || !Number.isFinite(usedMs)) return '';
-  const idleMin = Math.floor((nowMs - usedMs) / 60000);
-  if (idleMin > limits.idleMin && ctxTokens > limits.idleCtx) {
-    return `nghỉ ${idleMin} phút > SESSION_IDLE_MIN ${limits.idleMin} và ngữ cảnh ${ctxTokens} token > SESSION_IDLE_CTX ${limits.idleCtx}`;
+  const idleMin = Number.isFinite(usedMs) ? Math.floor((nowMs - usedMs) / 60000) : null;
+  if (typeof ctxTokens === 'number') {
+    if (limits.maxCtx > 0 && ctxTokens > limits.maxCtx) {
+      return `ngữ cảnh ${ctxTokens} token > SESSION_MAX_CTX ${limits.maxCtx}`;
+    }
+    if (limits.idleMin > 0 && idleMin !== null && idleMin > limits.idleMin && ctxTokens > limits.idleCtx) {
+      return `nghỉ ${idleMin} phút > SESSION_IDLE_MIN ${limits.idleMin} và ngữ cảnh ${ctxTokens} token > SESSION_IDLE_CTX ${limits.idleCtx}`;
+    }
+    return '';
+  }
+  if (typeof turnCount === 'number') {
+    if (limits.maxTurns > 0 && turnCount >= limits.maxTurns) {
+      return `số lượt ${turnCount} >= SESSION_MAX_TURNS ${limits.maxTurns}`;
+    }
+    if (limits.idleMin > 0 && limits.idleTurns > 0 && idleMin !== null && idleMin > limits.idleMin && turnCount >= limits.idleTurns) {
+      return `nghỉ ${idleMin} phút > SESSION_IDLE_MIN ${limits.idleMin} và số lượt ${turnCount} >= SESSION_IDLE_TURNS ${limits.idleTurns}`;
+    }
   }
   return '';
 }
@@ -961,7 +987,232 @@ function rotationReasonOf(sessionState) {
   if (!sessionState || sessionState.forceNew || !sessionState.sessionId) return '';
   if (sessionState.noRotateOnce === sessionState.sessionId) return '';
   const hist = (Array.isArray(sessionState.history) ? sessionState.history : []).find(h => h && h.sessionId === sessionState.sessionId) || {};
-  return sessionRotateReason({ ctxTokens: hist.lastCtxTokens, lastUsedAt: hist.lastUsedAt, nowMs: Date.now(), limits: sessionLimits() });
+  return sessionRotateReason({
+    ctxTokens: hist.lastCtxTokens,
+    turnCount: typeof hist.turnCount === 'number' ? hist.turnCount : undefined,
+    lastUsedAt: hist.lastUsedAt,
+    nowMs: Date.now(),
+    limits: sessionLimits(),
+  });
+}
+
+// Nhắc mềm khi phiên sắp chạm ngưỡng xoay để agent tự tóm tắt ### Handoff trước khi mở phiên mới ở lượt sau
+function nearRotationHint(sessionState, limits = sessionLimits()) {
+  if (!sessionState || !sessionState.sessionId) return '';
+  const hist = (Array.isArray(sessionState.history) ? sessionState.history : []).find(h => h && h.sessionId === sessionState.sessionId) || {};
+  const ctx = hist.lastCtxTokens;
+  const turns = hist.turnCount;
+  const nearCtx = typeof ctx === 'number' && limits.maxCtx > 0 && ctx >= Math.floor(limits.maxCtx * 0.8);
+  const nearTurns = typeof ctx !== 'number' && typeof turns === 'number' && limits.maxTurns > 0 && turns >= Math.max(1, limits.maxTurns - 2);
+  if (!nearCtx && !nearTurns) return '';
+  return 'Lưu ý: phiên này sắp đạt giới hạn ngữ cảnh/số lượt và sẽ xoay sang phiên mới ở lượt sau — hãy ghi kỹ khối ### Handoff (Đã làm, Quyết định/Giả thuyết đã loại, Còn dở, Bước tiếp theo) vào file việc trước khi kết thúc lượt.';
+}
+
+function extractLatestHandoff(text) {
+  const matches = [...text.matchAll(/^###\s+Handoff\b[^\n]*$/gm)];
+  if (matches.length) {
+    const start = matches[matches.length - 1].index;
+    const rest = text.slice(start);
+    const lines = rest.split(/\r?\n/);
+    const out = [lines[0]];
+    for (let i = 1; i < lines.length && out.length < 12; i++) {
+      if (/^#{1,3}\s+/.test(lines[i])) break;
+      out.push(lines[i]);
+    }
+    return out.join('\n').trim();
+  }
+  const sec = text.match(/^##\s+Ghi chú bàn giao[^\n]*\n([\s\S]*?)(?=\n##\s|$)/m);
+  if (!sec) return '';
+  const tail = sec[1].split(/\r?\n/).map(l => l.trimEnd()).filter(Boolean).slice(-12);
+  return tail.length ? tail.join('\n') : '';
+}
+
+function findWorktreeForBranch(branch, repo) {
+  if (!branch) return '';
+  const gitRoot = HOME_MODE && repo && repo !== '*' ? path.join(ROOT, repo) : ROOT;
+  try {
+    const out = cp.execFileSync('git', ['-C', gitRoot, 'worktree', 'list', '--porcelain'], {
+      stdio: ['ignore', 'pipe', 'ignore'],
+      encoding: 'utf8',
+      timeout: 3000,
+    });
+    let curPath = '';
+    for (const raw of out.split(/\r?\n/)) {
+      if (raw.startsWith('worktree ')) curPath = raw.slice('worktree '.length).trim();
+      else if (raw.startsWith('branch ')) {
+        const ref = raw.slice('branch '.length).trim();
+        if (ref === `refs/heads/${branch}` || ref === branch) return curPath;
+      } else if (!raw.trim()) {
+        curPath = '';
+      }
+    }
+  } catch {}
+  return '';
+}
+
+// Dựng bản tóm tắt ngữ cảnh (0 token) khi mở phiên mới: Handoff gần nhất, bug/câu hỏi mở và trạng thái git của worktree
+function buildHandoffBrief(files, repo = '') {
+  if (!Array.isArray(files) || !files.length) return '';
+  const parts = [];
+  for (const rel of files) {
+    const abs = path.join(WORKFLOW_DIR, rel);
+    const content = readText(abs);
+    if (!content) continue;
+    const fm = frontmatter(content);
+    const itemLines = [`- File ${rel} (status: ${fm.status || '-'}):`];
+    let hasDetail = false;
+    const handoff = extractLatestHandoff(content);
+    if (handoff) {
+      itemLines.push(handoff);
+      hasDetail = true;
+    }
+    if (/\/tasks\//.test(rel) && fm.id) {
+      const featureDir = path.dirname(path.dirname(abs));
+      for (const [sub, allowed] of [['bugs', new Set(['open', 'disputed'])], ['questions', new Set(['open', 'answered'])]]) {
+        const subDir = path.join(featureDir, sub);
+        if (!fs.existsSync(subDir)) continue;
+        for (const f of fs.readdirSync(subDir).filter(n => n.endsWith('.md')).sort()) {
+          const sfm = frontmatter(readText(path.join(subDir, f)));
+          if (sfm.task === fm.id && allowed.has(sfm.status)) {
+            itemLines.push(`  + ${sub === 'bugs' ? 'Lỗi' : 'Câu hỏi'} ${sfm.id || f} (${sfm.status}): ${sfm.title || ''}`.trimEnd());
+            hasDetail = true;
+          }
+        }
+      }
+      if (fm.branch) {
+        const wt = findWorktreeForBranch(fm.branch, repoOfFile(rel) || repo);
+        if (wt) {
+          try {
+            const logOut = cp.execFileSync('git', ['-C', wt, 'log', '-n', '5', '--oneline'], { stdio: ['ignore', 'pipe', 'ignore'], encoding: 'utf8', timeout: 3000 }).trim();
+            const stOut = cp.execFileSync('git', ['-C', wt, 'status', '--short'], { stdio: ['ignore', 'pipe', 'ignore'], encoding: 'utf8', timeout: 3000 }).trim();
+            if (logOut) { itemLines.push(`  + Commit gần nhất (${fm.branch}):\n    ${logOut.split('\n').join('\n    ')}`); hasDetail = true; }
+            if (stOut) { itemLines.push(`  + Thay đổi chưa commit:\n    ${stOut.split('\n').slice(0, 10).join('\n    ')}`); hasDetail = true; }
+          } catch {}
+        }
+      }
+    }
+    if (hasDetail) parts.push(itemLines.join('\n'));
+  }
+  if (!parts.length) return '';
+  const body = `[NGỮ CẢNH BÀN GIAO TỪ PHIÊN CŨ]\n${parts.join('\n')}`;
+  return body.length > HANDOFF_BRIEF_MAX_CHARS ? `${body.slice(0, HANDOFF_BRIEF_MAX_CHARS - 1)}…` : body;
+}
+
+function appendMetrics(entry) {
+  try {
+    ensureDirs();
+    if (fs.existsSync(METRICS_FILE) && fs.statSync(METRICS_FILE).size > METRICS_MAX_BYTES) {
+      try { fs.renameSync(METRICS_FILE, `${METRICS_FILE}.1`); } catch {}
+    }
+    fs.appendFileSync(METRICS_FILE, `${JSON.stringify(entry)}\n`, 'utf8');
+  } catch {}
+}
+
+function modelArgOf(args) {
+  if (!Array.isArray(args)) return '';
+  for (let i = 0; i < args.length; i++) {
+    if ((args[i] === '--model' || args[i] === '-m') && i + 1 < args.length) return String(args[i + 1]);
+    if (typeof args[i] === 'string' && args[i].startsWith('--model=')) return args[i].slice('--model='.length);
+  }
+  return '';
+}
+
+function featureCodeOf(jobLabel, files) {
+  const m = String(jobLabel || '').match(/\b(F-\d+)\b/);
+  if (m) return m[1];
+  for (const rel of files || []) {
+    const fm = String(rel).match(/^(F-\d+)/);
+    if (fm) return fm[1];
+  }
+  return '';
+}
+
+function taskCodeOf(jobLabel, files) {
+  const m = String(jobLabel || '').match(/\b([TBD]-\d+[\w-]*)\b/);
+  if (m) return m[1];
+  for (const rel of files || []) {
+    const fm = String(rel).match(/\/([^/]+)\.md$/);
+    if (fm && fm[1] !== 'SPEC') return fm[1];
+  }
+  return '';
+}
+
+// Đọc .run/counters.tsv: mỗi dòng "<rel>|<kind>|<count>" (task_reopen | bug_round)
+function readLoopCounters(countersPath = COUNTERS_FILE) {
+  const taskReopen = new Map();
+  const bugRound = new Map();
+  for (const line of readText(countersPath).split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    const parts = line.split('|');
+    if (parts.length < 3) continue;
+    const [rel, kind, rawCount] = parts;
+    const n = Number(rawCount);
+    if (!Number.isFinite(n) || n < 0) continue;
+    if (kind === 'task_reopen') taskReopen.set(rel, n);
+    else if (kind === 'bug_round') bugRound.set(rel, n);
+  }
+  return { taskReopen, bugRound };
+}
+
+function clearCountersForFiles(files) {
+  if (!Array.isArray(files) || !files.length || !fs.existsSync(COUNTERS_FILE)) return;
+  const targets = new Set(files);
+  const taskIdsByDir = new Map();
+  for (const rel of files) {
+    if (/\/tasks\//.test(rel)) {
+      const dir = rel.split('/')[0];
+      const fm = frontmatter(readText(path.join(WORKFLOW_DIR, rel)));
+      if (fm.id) {
+        if (!taskIdsByDir.has(dir)) taskIdsByDir.set(dir, new Set());
+        taskIdsByDir.get(dir).add(fm.id);
+      }
+    }
+  }
+  const kept = [];
+  for (const line of readText(COUNTERS_FILE).split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    const rel = line.split('|')[0];
+    if (targets.has(rel)) continue;
+    if (/\/bugs\//.test(rel)) {
+      const dir = rel.split('/')[0];
+      const ids = taskIdsByDir.get(dir);
+      if (ids) {
+        const bfm = frontmatter(readText(path.join(WORKFLOW_DIR, rel)));
+        if (bfm.task && ids.has(bfm.task)) continue;
+      }
+    }
+    kept.push(line);
+  }
+  fs.writeFileSync(COUNTERS_FILE, kept.length ? `${kept.join('\n')}\n` : '', 'utf8');
+}
+
+function loopLimits() {
+  return {
+    maxReopens: confNumber('MAX_REOPENS', DEFAULT_MAX_REOPENS),
+    maxBugRounds: confNumber('MAX_BUG_ROUNDS', DEFAULT_MAX_BUG_ROUNDS),
+  };
+}
+
+// Kiểm task có bị ngắt mạch ping-pong không; trả { reason } hoặc null. Không tính reopen do bug kind: acceptance.
+function loopTrippedInfo(fileRec, allFiles, counters = readLoopCounters(), limits = loopLimits()) {
+  if (!fileRec || !/\/tasks\//.test(fileRec.rel) || fileRec.fm.status !== 'reopened') return null;
+  const tid = fileRec.fm.id || path.basename(fileRec.rel, '.md');
+  const siblingBugs = (allFiles || []).filter(b => b.dir === fileRec.dir && /\/bugs\//.test(b.rel) && b.fm.task === tid);
+  if (siblingBugs.some(b => b.fm.kind === 'acceptance' && b.fm.status === 'open')) return null;
+
+  const reopens = Math.max(Number(fileRec.fm.reopen_count) || 0, counters.taskReopen.get(fileRec.rel) || 0);
+  if (limits.maxReopens > 0 && reopens >= limits.maxReopens) {
+    return { reason: `mở lại ${reopens}/${limits.maxReopens} lần` };
+  }
+  for (const b of siblingBugs) {
+    if (b.fm.status !== 'open' || b.fm.kind === 'acceptance') continue;
+    const fmRounds = Number(b.fm.reopen_rounds) || (Number(b.fm.round) > 1 ? Number(b.fm.round) - 1 : 0);
+    const rounds = Math.max(fmRounds, counters.bugRound.get(b.rel) || 0);
+    if (limits.maxBugRounds > 0 && rounds >= limits.maxBugRounds) {
+      return { reason: `lỗi ${b.fm.id || path.basename(b.rel)} sửa trượt ${rounds}/${limits.maxBugRounds} lần` };
+    }
+  }
+  return null;
 }
 
 // Cỡ ngữ cảnh của một lần gọi model: phần vào (kể cả phần ghi và đọc cache), null nếu không có số
@@ -971,6 +1222,17 @@ function ctxTokensOf(usage) {
   const total = num(usage.input_tokens) + num(usage.cache_creation_input_tokens) + num(usage.cache_read_input_tokens)
     + num(usage.prompt_token_count) + num(usage.promptTokenCount);
   return total > 0 ? total : null;
+}
+
+function tokenBreakdownOf(usage) {
+  if (!usage || typeof usage !== 'object') return null;
+  const num = v => (typeof v === 'number' && v >= 0 ? v : 0);
+  const inTokens = num(usage.input_tokens) || num(usage.prompt_token_count) || num(usage.promptTokenCount);
+  const outTokens = num(usage.output_tokens) || num(usage.candidates_token_count) || num(usage.candidatesTokenCount);
+  const cacheRead = num(usage.cache_read_input_tokens) || num(usage.cached_content_token_count) || num(usage.cachedContentTokenCount);
+  const cacheWrite = num(usage.cache_creation_input_tokens);
+  if (inTokens + outTokens + cacheRead + cacheWrite === 0) return null;
+  return { inTokens, outTokens, cacheRead, cacheWrite };
 }
 
 // handlers: { onSessionId, onText, onResult, onUsage(cỡ ngữ cảnh của lần gọi model mới nhất), onErrorText }
@@ -983,6 +1245,34 @@ function createStreamParser(tool, handlers, logStream) {
   // Tin assistant có usage thì lấy số của tin cuối; usage của sự kiện result là tổng cả lượt (lớn hơn ngữ cảnh thật)
   // nên chỉ dùng khi không có tin assistant nào kèm usage
   let sawAssistantUsage = false;
+  let stepsCount = 0;
+  let sumIn = 0;
+  let sumOut = 0;
+  let sumCacheRead = 0;
+  let sumCacheWrite = 0;
+  let sawBreakdown = false;
+
+  const addBreakdown = u => {
+    const b = tokenBreakdownOf(u);
+    if (!b) return;
+    sawBreakdown = true;
+    sumIn += b.inTokens;
+    sumOut += b.outTokens;
+    sumCacheRead += b.cacheRead;
+    sumCacheWrite += b.cacheWrite;
+  };
+
+  const metricsPayload = explicitUsage => {
+    const b = tokenBreakdownOf(explicitUsage);
+    if (b) return { ...b, stepsCount };
+    return {
+      inTokens: sawBreakdown ? sumIn : null,
+      outTokens: sawBreakdown ? sumOut : null,
+      cacheRead: sawBreakdown ? sumCacheRead : null,
+      cacheWrite: sawBreakdown ? sumCacheWrite : null,
+      stepsCount,
+    };
+  };
 
   const writeLine = text => {
     if (lastWasDelta) {
@@ -1004,11 +1294,13 @@ function createStreamParser(tool, handlers, logStream) {
         sawAssistantUsage = true;
         onUsage(ctx);
       }
+      addBreakdown(obj.message.usage);
       for (const block of obj.message.content) {
         if (block.type === 'text' && block.text) {
           onText(block.text);
           writeLine(block.text);
         } else if (block.type === 'tool_use') {
+          stepsCount++;
           writeLine(`[tool] ${block.name}`);
         }
       }
@@ -1022,6 +1314,7 @@ function createStreamParser(tool, handlers, logStream) {
         response: typeof obj.result === 'string' ? obj.result : '',
         isError: Boolean(obj.is_error),
         costUsd: typeof obj.total_cost_usd === 'number' ? obj.total_cost_usd : null,
+        metrics: metricsPayload(obj.usage),
       });
     }
   };
@@ -1040,20 +1333,22 @@ function createStreamParser(tool, handlers, logStream) {
         logStream.write(su.text_delta);
         lastWasDelta = true;
       } else if (su.step_type && su.step_type !== 'agent_response' && su.step_type !== 'user_input' && su.step_type !== 'system_message' && su.state === 'ACTIVE') {
+        stepsCount++;
         writeLine(`[step] ${su.step_type}`);
       }
       return;
     }
     if (obj.event === 'result' && obj.result) {
       if (obj.result.conversation_id) onSessionId(obj.result.conversation_id);
-      // agy chưa thấy in usage; có (dạng claude hay Gemini) thì dùng, không thì bỏ qua kiểm cỡ ngữ cảnh
-      const ctx = ctxTokensOf(obj.result.usage || obj.result.usage_metadata || obj.result.usageMetadata);
+      const u = obj.result.usage || obj.result.usage_metadata || obj.result.usageMetadata;
+      const ctx = ctxTokensOf(u);
       if (ctx) onUsage(ctx);
       onResult({
         sessionId: obj.result.conversation_id || null,
         response: typeof obj.result.response === 'string' ? obj.result.response : '',
         isError: obj.result.status !== 'SUCCESS',
         costUsd: null,
+        metrics: metricsPayload(u),
       });
     }
   };
@@ -1089,6 +1384,7 @@ function createStreamParser(tool, handlers, logStream) {
       return;
     }
     if (obj.type === 'tool_use') {
+      stepsCount++;
       writeLine(`[tool] ${part.tool || part.name || ''}`);
       return;
     }
@@ -1098,7 +1394,7 @@ function createStreamParser(tool, handlers, logStream) {
       const errText = (err.data && err.data.message) || err.message || err.name || 'không rõ';
       onErrorText(errText);
       writeLine(`[lỗi opencode] ${errText}`);
-      onResult({ sessionId: opencodeSessionId, response: '', isError: true, costUsd: opencodeCostUsd || null });
+      onResult({ sessionId: opencodeSessionId, response: '', isError: true, costUsd: opencodeCostUsd || null, metrics: metricsPayload(null) });
       return;
     }
     if (obj.type === 'step_finish') {
@@ -1106,13 +1402,21 @@ function createStreamParser(tool, handlers, logStream) {
       // part.tokens: { input, output, reasoning, cache: { read, write } } của bước vừa xong
       const tk = part.tokens || {};
       const cache = tk.cache || {};
-      const ctx = ctxTokensOf({ input_tokens: tk.input, cache_read_input_tokens: cache.read, cache_creation_input_tokens: cache.write });
+      const mapped = {
+        input_tokens: tk.input,
+        output_tokens: tk.output,
+        cache_read_input_tokens: cache.read,
+        cache_creation_input_tokens: cache.write,
+      };
+      const ctx = ctxTokensOf(mapped);
       if (ctx) onUsage(ctx);
+      addBreakdown(mapped);
       onResult({
         sessionId: opencodeSessionId,
         response: opencodeStepText.trim(),
         isError: opencodeSawError,
         costUsd: opencodeCostUsd || null,
+        metrics: metricsPayload(null),
       });
     }
   };
@@ -1163,6 +1467,7 @@ async function executeWorker(payload) {
   ensureDirs();
   const { id, role, tool, bin, envVars, args, isResume, assignedSessionId, files, jobLabel, timeoutMin, logPath } = payload;
   const repo = payload.repo || '';
+  const startMs = Date.now();
   const startIso = nowIsoLocal();
   const startHist = nowCompactHist();
   const pidFile = path.join(RUN_DIR, `${id}.pid`);
@@ -1343,6 +1648,30 @@ async function executeWorker(payload) {
   const histSummary = `${startHist} ${endHist} ${jobLabel || '-'} exit=${finalCode}${finalSessionId ? ` session=${finalSessionId.slice(0, 8)}` : ''}\n`;
   fs.appendFileSync(histFile, histSummary, 'utf8');
 
+  const m = (capturedResult && capturedResult.metrics) || {};
+  appendMetrics({
+    ts: nowEpochSec(),
+    agent: id,
+    role,
+    tool,
+    model: modelArgOf(args),
+    feature: featureCodeOf(jobLabel, files),
+    task: taskCodeOf(jobLabel, files),
+    repo,
+    mode: isResume ? 'resumed' : 'new',
+    rotateReason: payload.rotateReason || '',
+    durationSec: Math.max(0, Math.round((Date.now() - startMs) / 1000)),
+    ctxTokens,
+    inTokens: typeof m.inTokens === 'number' ? m.inTokens : null,
+    outTokens: typeof m.outTokens === 'number' ? m.outTokens : null,
+    cacheRead: typeof m.cacheRead === 'number' ? m.cacheRead : null,
+    cacheWrite: typeof m.cacheWrite === 'number' ? m.cacheWrite : null,
+    stepsCount: typeof m.stepsCount === 'number' ? m.stepsCount : 0,
+    costUsd: capturedResult ? capturedResult.costUsd : null,
+    exit: finalCode,
+    reason: turn.reason,
+  });
+
   // .turn ghi trước khi xoá .pid: watch.sh thấy agent hết chạy là đã có lý do của lượt
   try {
     writeTurnFile(id, { exit: finalCode, reason: turn.reason, retryAfter: turn.retryAfter, files: (files || []).length });
@@ -1388,6 +1717,7 @@ function parseActionFlags(argv) {
     model: '',
     effort: '',
     json: false,
+    force: false,
     repo: '',
     from: '',
   };
@@ -1395,6 +1725,7 @@ function parseActionFlags(argv) {
     const a = argv[i];
     if (a === '--new') opts.newSession = true;
     else if (a === '--json') opts.json = true;
+    else if (a === '--force') opts.force = true;
     else if (a === '--repo') opts.repo = argv[++i] ?? fail('--repo thiếu tên repo.');
     else if (a === '--from') opts.from = argv[++i] ?? fail('--from thiếu tên người gửi.');
     else if (a === '--msg') opts.msg = argv[++i] ?? fail('--msg thiếu nội dung.');
@@ -1447,6 +1778,9 @@ function preparePayload(opts) {
     fail(`Không có file nào đang có 'to: ${agent.id}' và cũng không có --msg.`, EXIT_ARGS);
   }
 
+  // --force: Master chủ động mở lại sau khi xử lý nguyên nhân gốc -> xoá bộ đếm ping-pong của các file lượt này
+  if (opts.force) clearCountersForFiles(waitingFiles);
+
   // Nhà chung: Coder, Tester, Reviewer giữ một session cho mỗi repo (Master làm việc trên nhiều repo nên giữ một).
   // Không xác định được repo (lời nhắn không kèm việc, file không ghi repo:): dùng ô phiên riêng '*', không lấy nhầm
   // phiên của repo làm gần nhất
@@ -1455,6 +1789,8 @@ function preparePayload(opts) {
   // --new, `agent.sh new` đã ép phiên mới thì không cần xét; `agent.sh use` vừa chọn phiên thì rotationReasonOf bỏ qua
   const rotateReason = opts.newSession ? '' : rotationReasonOf(sessionState);
   const willResume = Boolean(!opts.newSession && !rotateReason && sessionState && !sessionState.forceNew && sessionState.sessionId);
+  const handoffBrief = willResume ? '' : buildHandoffBrief(waitingFiles, repo);
+  const softHint = willResume ? nearRotationHint(sessionState, sessionLimits()) : '';
   const prompt = buildPrompt({
     id: agent.id,
     role: agent.role,
@@ -1463,6 +1799,8 @@ function preparePayload(opts) {
     isResume: willResume,
     from: opts.from,
     repo,
+    handoffBrief,
+    softHint,
   });
 
   const invocation = buildToolInvocation(toolCfg, sessionState, prompt, rotateReason ? { ...opts, newSession: true } : opts);
@@ -2014,18 +2352,38 @@ function deadWithAgents(id, files, teams) {
   return withAgents(id, files, teams).filter(f => isDead(f.fm.to));
 }
 
-// Việc đang có người làm thật: trừ việc bị luật đội giữ lại và việc nằm ở agent hỏng công cụ
-function outWithAgents(id, files, teams) {
-  const dead = new Set(deadWithAgents(id, files, teams).map(f => f.rel));
-  return withAgents(id, files, teams).filter(f => !dead.has(f.rel));
+// Việc của Master đang bị ngắt mạch ping-pong: watch.sh không đánh thức tiếp, Master phải xem lại SPEC hoặc đổi người
+function pingpongWithAgents(id, files, teams) {
+  const counters = readLoopCounters();
+  const limits = loopLimits();
+  const out = [];
+  for (const f of withAgents(id, files, teams)) {
+    const info = loopTrippedInfo(f, files, counters, limits);
+    if (info) out.push({ file: f, reason: info.reason });
+  }
+  return out;
 }
 
-// Những gì cần báo Master: file to: Master (trạng thái của nó), việc bị luật đội giữ lại ("held:<người được giao>") và
-// việc nằm ở agent hỏng công cụ ("dead:<agent>")
+// Việc đang có người làm thật: trừ việc bị luật đội giữ lại, việc ở agent hỏng công cụ và việc/bug bị ngắt mạch ping-pong
+function outWithAgents(id, files, teams) {
+  const dead = new Set(deadWithAgents(id, files, teams).map(f => f.rel));
+  const trippedList = pingpongWithAgents(id, files, teams).map(p => p.file);
+  const tripped = new Set(trippedList.map(f => f.rel));
+  const trippedTasks = new Set(trippedList.map(f => `${f.dir}|${f.fm.id || path.basename(f.rel, '.md')}`));
+  return withAgents(id, files, teams).filter(f => {
+    if (dead.has(f.rel) || tripped.has(f.rel)) return false;
+    if (/\/bugs\//.test(f.rel) && f.fm.task && trippedTasks.has(`${f.dir}|${f.fm.task}`)) return false;
+    return true;
+  });
+}
+
+// Những gì cần báo Master: file to: Master (trạng thái của nó), việc bị luật đội giữ lại ("held:<người>"),
+// việc nằm ở agent hỏng công cụ ("dead:<agent>") và việc bị ngắt mạch ping-pong ("pingpong:<lý do>")
 function alertsOf(id, files, teams) {
   const alerts = inboxOf(id, files);
   for (const f of heldByTeams(id, files, teams)) alerts.set(f.rel, `held:${f.fm.to}`);
   for (const f of deadWithAgents(id, files, teams)) alerts.set(f.rel, `dead:${f.fm.to}`);
+  for (const p of pingpongWithAgents(id, files, teams)) alerts.set(p.file.rel, `pingpong:${p.reason}`);
   return alerts;
 }
 
@@ -2077,6 +2435,9 @@ function printInboxPrompt(id, alerts, known) {
       const who = st.slice('dead:'.length);
       const turn = readTurn(who) || {};
       console.log(`- ${rel}: ${who} dừng vì lỗi công cụ (${turn.reason || '?'}: ${failureHint(turn.reason, turn.retry_after)}), watch.sh tạm dừng nó; giao lại người khác hay nhờ Đại ca sửa công cụ rồi chạy sh workflow/watch.sh --resume ${who} (${seen})`);
+    } else if (st.startsWith('pingpong:')) {
+      const reason = st.slice('pingpong:'.length);
+      console.log(`- ${rel}: ngắt vòng lặp sửa lỗi (${reason}), watch.sh tạm dừng đánh thức Coder; kiểm tra lại SPEC/đổi model/tách việc rồi chạy sh workflow/watch.sh --reset-loop ${rel} (hoặc wake --force) (${seen})`);
     } else console.log(`- ${rel}: status ${st || '-'} (${seen})`);
   }
 }
@@ -2305,4 +2666,14 @@ if (require.main === module) {
   });
 }
 
-module.exports = { classifyFailure, parseQuotaReset, sessionRotateReason, ctxTokensOf, failPatterns };
+module.exports = {
+  classifyFailure,
+  parseQuotaReset,
+  sessionRotateReason,
+  nearRotationHint,
+  buildHandoffBrief,
+  loopTrippedInfo,
+  readLoopCounters,
+  ctxTokensOf,
+  failPatterns,
+};
