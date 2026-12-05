@@ -155,6 +155,11 @@ function demoSetup() {
       { at: ms - 9 * min, from: 'system', kind: 'delivered', text: 'Đã chuyển 1 tin vào phiên chat của master-01' },
       { at: ms - 7 * min, from: 'master-01', kind: 'reply', via: 'chat', text: 'Dạ Đại ca. Em đang làm rõ F-103: em sẽ đưa 2 phương án cột (tối thiểu / đầy đủ) trong phiên chat để Đại ca chọn.' },
     ].map(line).join(''));
+    // Lượt hỏng (.turn) và khoá slot (.run/slots/*) mẫu để xem thử hiển thị đầy đủ
+    put('.run/coder-04.turn', `at=${t - 180} exit=1 reason=quota retry_after=${t + 2400} files=1\n`);
+    put('.run/coder-06.turn', `at=${t - 600} exit=1 reason=auth retry_after=0 files=0\n`);
+    put('.run/slots/1/holder', `worktree=${base}\nunit=api\nat=${t - 1200}\n`);
+    put('.run/slots/2/holder', `worktree=${path.join(base, 'worktree-da-xoa')}\nunit=worker\nat=${t - 5400}\n`);
   };
   let step = 0;
   const next = () => { try { scene(step % 5); } catch (e) { console.error(e.message); } step++; };
@@ -257,7 +262,7 @@ function readMasters() {
     const fp = path.join(RUNDIR, n), text = read(fp).trim().split(/\r?\n/)[0] || '';
     if (!text) continue;
     let at = 0; try { at = fs.statSync(fp).mtimeMs; } catch {}
-    out.push({ id: n.slice(0, -4), text: text.slice(0, 300), at, waitOwner: /^chờ bạn/i.test(text) });
+    out.push({ id: n.slice(0, -4), text: text.slice(0, 300), at, waitOwner: /^chờ\s+(bạn|đại\s*ca)/i.test(text) });
   }
   return out;
 }
@@ -286,6 +291,96 @@ function detectCliTool(mode, note) {
     if (base === 'claude' || base === 'agy' || base === 'opencode') return base;
   }
   return '';
+}
+
+function turnHint(reason, id, cliTool) {
+  const resume = 'sh workflow/watch.sh --resume ' + id;
+  if (reason === 'auth') {
+    if (cliTool === 'claude') return 'Đăng nhập lại Claude CLI (claude /login), rồi chạy: ' + resume;
+    if (cliTool === 'agy') return 'Đăng nhập lại agy CLI, rồi chạy: ' + resume;
+    return 'Kiểm tra đăng nhập hoặc API key của CLI, rồi chạy: ' + resume;
+  }
+  if (reason === 'denied') return 'Công cụ bị chặn quyền: thêm allow rule trong cấu hình CLI (settings.json / permission mode), rồi chạy: ' + resume;
+  if (reason === 'quota') return 'Đã chạm hạn mức: chờ tới giờ hồi để watch.sh tự chạy lại, hoặc đổi model/tài khoản rồi chạy: ' + resume;
+  if (reason === 'timeout') return 'Lượt chạy quá thời gian: chia nhỏ việc hoặc kiểm tra tiến trình treo, sau đó đánh thức lại.';
+  if (reason === 'transient') return 'Lỗi tạm thời (mạng/CLI): xem log gần nhất và thử đánh thức lại.';
+  if (reason === 'stopped') return 'Lượt trước đã được dừng thủ công.';
+  return '';
+}
+
+// .run/<ID>.turn do agent.js ghi sau mỗi lượt: "at=<giây> exit=<mã> reason=<lý_do> retry_after=<giây> files=<số>"
+function readTurn(id, cliTool) {
+  const raw = read(path.join(RUNDIR, id + '.turn')).trim();
+  if (!raw) return null;
+  const o = {};
+  for (const tok of raw.split(/\s+/)) {
+    const i = tok.indexOf('=');
+    if (i > 0) o[tok.slice(0, i)] = tok.slice(i + 1);
+  }
+  const reason = o.reason || '';
+  if (!reason) return null;
+  const atSec = Number(o.at) || 0;
+  const retrySec = Number(o.retry_after) || 0;
+  const exitNum = o.exit !== undefined && o.exit !== '' ? Number(o.exit) : null;
+  const filesNum = Number(o.files) || 0;
+  return {
+    at: atSec > 0 ? atSec * 1000 : 0,
+    exit: Number.isFinite(exitNum) ? exitNum : null,
+    reason,
+    retryAfter: retrySec > 0 ? retrySec * 1000 : 0,
+    files: Number.isFinite(filesNum) ? filesNum : 0,
+    hint: turnHint(reason, id, cliTool),
+  };
+}
+
+// Khoá slot đang giữ: workflow/.run/slots/<n>/holder (run.sh ghi worktree=, shared=, unit=, at=, có thể kèm pid=)
+function readSlots() {
+  const dir = path.join(RUNDIR, 'slots');
+  if (!isDir(dir)) return [];
+  const names = fs.readdirSync(dir).filter(n => /^\d+$/.test(n) && isDir(path.join(dir, n)))
+    .sort((a, b) => Number(a) - Number(b));
+  return names.map(name => {
+    const holder = read(path.join(dir, name, 'holder'));
+    let worktree = '';
+    const shared = [];
+    const units = [];
+    let atSec = 0;
+    let pid = null;
+    for (const rawLine of holder.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line) continue;
+      const i = line.indexOf('=');
+      if (i <= 0) continue;
+      const k = line.slice(0, i), v = line.slice(i + 1).trim();
+      if (!v) continue;
+      if (k === 'worktree' && !worktree) worktree = v;
+      else if (k === 'shared') shared.push(v);
+      else if (k === 'unit' && !units.includes(v)) units.push(v);
+      else if (k === 'at' && !atSec) atSec = Number(v) || 0;
+      else if (k === 'pid' && pid === null) {
+        const p = Number(v);
+        if (Number.isInteger(p) && p > 0) pid = p;
+      }
+    }
+    const allWts = [worktree, ...shared].filter(Boolean);
+    const worktreeAlive = allWts.some(wt => isDir(wt));
+    let pidAlive = null;
+    if (pid !== null) {
+      try { process.kill(pid, 0); pidAlive = true; } catch { pidAlive = false; }
+    }
+    const alive = allWts.length > 0 && worktreeAlive && (pid === null || pidAlive);
+    return {
+      slot: Number(name),
+      worktree,
+      shared,
+      units,
+      pid,
+      pidAlive,
+      at: atSec > 0 ? atSec * 1000 : 0,
+      alive,
+      orphan: !alive,
+    };
+  });
 }
 
 function readAgentSession(id) {
@@ -365,6 +460,7 @@ function state() {
     a.pausedUntil = (Number((pausedLine.match(/until=(\d+)/) || [])[1]) || 0) * 1000;
     a.cliTool = detectCliTool(a.mode, a.note);
     a.session = readAgentSession(a.id);
+    a.lastTurn = readTurn(a.id, a.cliTool);
     // Subagent do Master gọi không có pid hay log của watch.sh: Master ghi .run/<id>.sub ("F-001 T-01") lúc gọi,
     // ghi rỗng khi xong. File cũ hơn 90 phút coi như Master quên xoá.
     a.sub = '';
@@ -406,7 +502,7 @@ function state() {
   }
   return {
     project: DEMO ? 'XEM THỬ (dữ liệu giả)' : path.basename(ROOT), now: new Date().toISOString(),
-    hasWorkflow: isDir(W), agents, features, owner, unknown: [...unknown], masters, watch: readWatch(), home: readHome(),
+    hasWorkflow: isDir(W), agents, features, owner, unknown: [...unknown], masters, slots: readSlots(), watch: readWatch(), home: readHome(),
     // Do watch.sh ghi mỗi lần quét (việc không ai cầm, status/to lệch, thiếu Nguồn:, chờ quá lâu): xem readAnomalies
     ...readAnomalies(),
     // Phiên bản giao diện: tab đang mở thấy v khác lần đầu thì tự tải lại trang (uiVersion() ở cuối file)

@@ -1,4 +1,42 @@
 /* ---------- các khu HTML ---------- */
+const TURN_META={
+ auth:{title:'Lỗi đăng nhập',short:'Lỗi: auth',cls:'bad'},
+ denied:{title:'Bị từ chối quyền',short:'Lỗi: denied',cls:'bad'},
+ quota:{title:'Hết hạn mức',short:'Hết hạn mức',cls:'wait'},
+ timeout:{title:'Quá thời gian',short:'Lỗi: timeout',cls:'bad'},
+ transient:{title:'Lỗi tạm thời',short:'Lỗi: transient',cls:'wait'},
+};
+function turnFail(a,nowMs){
+ if(!a||a.running||!a.lastTurn)return null;
+ const t=a.lastTurn,r=t.reason;
+ if(!r||r==='ok'||r==='stopped')return null;
+ const now=nowMs==null?Date.now():nowMs;
+ if(r==='quota'&&isTime(t.retryAfter)&&t.retryAfter<=now&&!a.paused)return null;
+ const meta=Object.hasOwn(TURN_META,r)?TURN_META[r]:{title:'Lượt hỏng ('+r+')',short:'Lỗi: '+r,cls:'bad'};
+ return{reason:r,title:meta.title,short:meta.short,cls:meta.cls,at:t.at||0,exit:t.exit,retryAfter:t.retryAfter||0,
+  hint:t.hint||'',resumeCmd:'sh workflow/watch.sh --resume '+a.id};
+}
+function copyText(text,btn){
+ const done=()=>{if(!btn)return;const orig=btn.dataset.orig||btn.textContent;btn.dataset.orig=orig;
+  btn.textContent='Đã chép ✓';btn.classList.add('copied');clearTimeout(btn._ct);
+  btn._ct=setTimeout(()=>{btn.textContent=orig;btn.classList.remove('copied')},1500)};
+ if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(text).then(done,()=>{fallbackCopy(text);done()});return}
+ fallbackCopy(text);done();
+}
+function fallbackCopy(text){
+ try{const ta=document.createElement('textarea');ta.value=text;ta.style.position='fixed';ta.style.opacity='0';
+  document.body.appendChild(ta);ta.select();document.execCommand('copy');ta.remove()}catch{}
+}
+function copyBtn(text,label,title){
+ const b=el('button','btn copyBtn',label||'Chép');b.type='button';if(title)b.title=title;
+ b.onclick=e=>{e.stopPropagation();copyText(text,b)};
+ return b;
+}
+function waitTag(since){
+ if(!isTime(since))return '';
+ const ms=Math.max(0,Date.now()-since);
+ return ms<MIN_MS?' (vừa tới lượt)':' (đã chờ '+durVi(ms)+')';
+}
 function renderBadges(){
  const d=S.features.filter(f=>f.status==='done').length,g=S.features.filter(f=>f.status==='delivered').length,bf=$('#bFeat');
  bf.textContent=(S.features.length-d-g)+' TÍNH NĂNG ĐANG MỞ · '+(g?g+' CHỜ MERGE · ':'')+d+' XONG';
@@ -10,6 +48,20 @@ function renderBadges(){
  const n=ownerWaits().total,bn=$('#bNeed');
  bn.textContent=n+' CHỜ BẠN';bn.className='badge'+(n?' warn':'');
  document.title=(n?'('+n+') Chờ bạn · ':'')+'Văn phòng agent';
+ const bt=$('#bTurn');
+ if(bt){
+  const bads=S.agents.map(a=>[a,turnFail(a)]).filter(x=>x[1]);
+  bt.hidden=!bads.length;
+  if(bads.length){bt.textContent=bads.length+' LƯỢT HỎNG';bt.className='badge off';
+   bt.title='Agent vừa hỏng lượt (.turn): '+bads.map(([a,tf])=>a.id+' ('+tf.reason+')').join(', ')}
+ }
+ const bs=$('#bSlot');
+ if(bs){
+  const slots=S.slots||[],orph=slots.filter(s=>s.orphan).length;
+  bs.hidden=!slots.length;
+  if(slots.length){bs.textContent=slots.length+' SLOT'+(orph?' · '+orph+' MỒ CÔI':'');bs.className='badge'+(orph?' warn':'');
+   bs.title='Khoá slot trong workflow/.run/slots/: '+(slots.length-orph)+' đang giữ'+(orph?', '+orph+' mồ côi':'')}
+ }
  const w=S.watch||{state:'never'},bw=$('#bWatch');
  // Vòng quét lâu hơn 2 chu kỳ (máy bận, nhiều file): watch.sh vẫn chạy, chỉ đánh thức agent trễ hơn
  const slow=w.state==='running'&&w.slow;
@@ -26,7 +78,7 @@ function ownerItem(o){
  box.append(el('p','act',o.feature+' · '+a.act),el('p',null,o.title||o.file));
  const since=ownerSince(o);if(since)box.append(waitChip(since));
  box.append(el('p','muted',a.how));
- if(a.say){const p=el('p','say');p.append(document.createTextNode('Nói với Master: '),el('code',null,a.say));box.append(p)}
+ if(a.say){const p=el('p','say');p.append(document.createTextNode('Nói với Master: '),el('code',null,a.say),copyBtn(a.say,'Chép câu','Sao chép câu nói nhanh'));box.append(p)}
  (o.sections||[]).forEach(x=>{const k=o.path+'#'+x.title,d=el('details');d.dataset.k=k;
   d.open=OPEN.has(k)?OPEN.get(k):/cách thử/i.test(x.title); // mặc định mở mục "Cách thử"; nhớ lựa chọn của bạn
   d.addEventListener('toggle',()=>OPEN.set(k,d.open));
@@ -49,7 +101,7 @@ function renderNeed(){
 function needItems(box,{anom,paused,ow}){
  if(anom.length||paused.length){const b=el('div','ask');b.dataset.key='need:anom';
   b.append(el('p','act','Bất thường ('+(anom.length+paused.length)+')'),el('p','muted','watch.sh phát hiện. Nói với Master: "Xử lý việc đang chờ", hoặc tự xem file.'));
-  paused.forEach(a=>{const p=el('p',null,a.id+' đang tạm dừng: '+pauseWhy(a)+'. '+(a.pausedUntil?'watch.sh tự chạy lại khi tới giờ; muốn chạy ngay: ':'Xem log, sửa xong thì chạy: '));p.append(el('code',null,'sh workflow/watch.sh --resume '+a.id));b.append(p)});
+  paused.forEach(a=>{const cmd='sh workflow/watch.sh --resume '+a.id;const p=el('p',null,a.id+' đang tạm dừng: '+pauseWhy(a)+'. '+(a.pausedUntil?'watch.sh tự chạy lại khi tới giờ; muốn chạy ngay: ':'Xem log, sửa xong thì chạy: '));p.append(el('code',null,cmd),copyBtn(cmd,'Chép lệnh','Sao chép lệnh chạy lại'));b.append(p)});
   anom.forEach(t=>b.append(el('p',null,'• '+t)));box.append(b)}
  if(!S.hasWorkflow){box.append(el('p','muted','Không thấy thư mục workflow/. Hãy chạy monitor tại thư mục dự án.'));return}
  S.owner.forEach(o=>box.append(ownerItem(o)));
@@ -114,6 +166,7 @@ function render(){
  build();
  renderMore();
  renderMgr();
+ renderSlots();
  renderFiles();
  if(openId)showDetail();
 }
@@ -159,8 +212,8 @@ function bannerLines(b){
  const run=S.agents.filter(a=>a.running);
  if(ow.total){
   b.append(banLine('head',null,'ĐANG CHỜ BẠN ('+ow.total+')'));
-  S.owner.forEach(o=>{const a=ownerAction(o);b.append(banLine('o:'+o.path,'small','▶ '+o.feature+' · '+a.act+(a.say?' → nói với Master: "'+a.say+'"':'')))});
-  ow.extra.forEach(m=>b.append(banLine('w:'+m.id,'small','▶ '+m.id+': '+m.text+' (trả lời trong phiên chat của '+m.id+')')));
+  S.owner.forEach(o=>{const a=ownerAction(o);b.append(banLine('o:'+o.path,'small','▶ '+o.feature+' · '+a.act+waitTag(ownerSince(o))+(a.say?' → nói với Master: "'+a.say+'"':'')))});
+  ow.extra.forEach(m=>b.append(banLine('w:'+m.id,'small','▶ '+m.id+': '+m.text+waitTag(m.at)+' (trả lời trong phiên chat của '+m.id+')')));
   // Master chờ bạn về tính năng đã có file ở trên: hiện một dòng để biết, không đếm thêm
   ms.filter(m=>!m.waitOwner||ow.dup.includes(m)).forEach(m=>b.append(banLine('m:'+m.id,'small',masterLine(m))));
   pausedLines();
@@ -213,7 +266,7 @@ function runLine(a){
  return 'Không chạy';
 }
 const isEditingIn=box=>!!(box&&document.activeElement&&box.contains(document.activeElement)&&['INPUT','TEXTAREA','SELECT'].includes(document.activeElement.tagName));
-let KEY_MGR='';
+let KEY_MGR='',KEY_SLOTS='';
 async function apiPost(endpoint,payload){
  const r=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json','X-UI-Token':UI_TOKEN},body:JSON.stringify(payload||{})});
  const data=await r.json().catch(()=>({}));
@@ -258,7 +311,8 @@ function renderMgr(){
  const idEl=$('#fId'),roleEl=$('#fRole');
  if(idEl&&!idEl.value.trim()&&S)idEl.value=nextAgentIdFor(roleEl.value);
  const box=$('#mgrList');if(!box||!S)return;
- const k=JSON.stringify(S.agents.map(a=>[a.id,a.role,a.mode,a.cliTool,a.running,a.paused,a.pending.length,a.session]));
+ const hasTime=S.agents.some(a=>a.nowWait||turnFail(a));
+ const k=JSON.stringify([S.agents.map(a=>[a.id,a.role,a.mode,a.cliTool,a.running,a.paused,a.pending.length,a.session,a.lastTurn,a.nowWait,a.nowAt]),hasTime?minuteNow():0]);
  if(k===KEY_MGR||selIn(box)||isEditingIn(box))return;
  KEY_MGR=k;
  box.replaceChildren();
@@ -269,7 +323,21 @@ function renderMgr(){
   const tdId=el('td');const btnId=el('button','btn',a.id);btnId.type='button';btnId.onclick=()=>{openId=a.id;openKey=null;KEY_DETAIL='';showDetail();$('#detailTitle').focus({preventScroll:true})};
   tdId.append(btnId);
   const tdRole=el('td',null,a.role+' · '+a.mode+(a.cliTool?' ('+a.cliTool+')':''));
-  const tdSt=el('td',null,a.running?'Đang chạy':a.paused?'Tạm dừng':'Rảnh'+(a.pending.length?' ('+a.pending.length+' chờ)':''));
+  const tdSt=el('td');
+  const tf=turnFail(a);
+  if(a.role==='master'&&a.nowWait){
+   const ms=isTime(a.nowAt)?Math.max(0,Date.now()-a.nowAt):-1;
+   const wb=el('span','inlineBadge wait','Chờ bạn'+(ms>=0?' · '+(ms<MIN_MS?'vừa xong':durVi(ms)):''));
+   wb.title=a.now;tdSt.append(wb);
+  }else{
+   tdSt.append(document.createTextNode(a.running?'Đang chạy':a.paused?'Tạm dừng':'Rảnh'+(a.pending.length?' ('+a.pending.length+' chờ)':'')));
+  }
+  if(tf){
+   const retryTxt=tf.reason==='quota'&&isTime(tf.retryAfter)&&tf.retryAfter>Date.now()?' · hồi '+hm(tf.retryAfter):'';
+   const tb=el('span','inlineBadge '+tf.cls,tf.short+retryTxt);
+   tb.title=tf.hint||tf.title;
+   tdSt.append(document.createTextNode(' '),tb);
+  }
   const sess=a.session;
   const sessTxt=!a.cliTool&&a.mode!=='auto'?'(mở tay)':sess&&sess.forceNew?'sẽ tạo mới':sess&&sess.sessionId?sess.sessionId.slice(0,8)+'… ('+(sess.turnCount||0)+' lượt)':'chưa có';
   const tdSess=el('td',null,sessTxt);
@@ -290,6 +358,48 @@ function renderMgr(){
   tr.append(tdId,tdRole,tdSt,tdSess,tdAct);t.append(tr);
  });
  box.append(t);
+}
+// Khu "Slot đang giữ" (workflow/.run/slots/*): chỉ hiện khi có ít nhất một khoá slot
+function slotBaseName(p){if(!p)return '(không rõ)';const parts=String(p).replace(/[\\/]+$/,'').split(/[\\/]/);return parts[parts.length-1]||p}
+function renderSlots(){
+ const box=$('#slotsBox'),list=$('#slotsList');
+ if(!box||!list||!S)return;
+ const slots=S.slots||[];
+ box.hidden=!slots.length;
+ if(!slots.length){KEY_SLOTS='';return}
+ const k=JSON.stringify([slots,minuteNow()]);
+ if(k===KEY_SLOTS||selIn(list))return;
+ KEY_SLOTS=k;
+ const fresh=el('div');
+ const orphans=slots.filter(s=>s.orphan).length,alive=slots.length-orphans;
+ fresh.append(el('p','slotSummary',alive+' đang giữ'+(orphans?' · '+orphans+' mồ côi (worktree/tiến trình không còn, có thể dọn)':' · tất cả còn sống')));
+ const t=el('table');
+ slots.forEach(s=>{
+  const tr=el('tr');
+  const tdSlot=el('td');tdSlot.append(el('code',null,'#'+s.slot));
+  const tdSt=el('td');
+  const sb=el('span','inlineBadge '+(s.orphan?'bad':'run'),s.orphan?'Mồ côi':'Đang giữ');
+  if(s.orphan)sb.title='Worktree hoặc tiến trình giữ slot này không còn tồn tại';
+  tdSt.append(sb);
+  const tdWt=el('td');
+  const wtSpan=el('span','slotPath',slotBaseName(s.worktree));wtSpan.title=s.worktree||'';
+  tdWt.append(wtSpan);
+  if(s.shared&&s.shared.length)tdWt.append(el('span','muted',' (+'+s.shared.length+' dùng chung)'));
+  const unitTxt=(s.units&&s.units.length?s.units.join(', '):'—')+(s.pid?' · PID '+s.pid+(s.pidAlive===false?' (đã tắt)':''):'');
+  const tdUnit=el('td',null,unitTxt);
+  const atTxt=isTime(s.at)?sinceVi(s.at)+' ('+durVi(Math.max(0,Date.now()-s.at))+')':'—';
+  const tdAt=el('td',null,atTxt);
+  const tdAct=el('td');
+  if(s.worktree){
+   const firstUnit=(s.units&&s.units[0])||'<unit>';
+   const tdCmd='sh workflow/run.sh teardown '+s.worktree+' '+firstUnit;
+   tdAct.append(copyBtn(s.worktree,'Chép path','Sao chép đường dẫn worktree'),copyBtn(tdCmd,'Chép teardown','Sao chép lệnh dọn slot'));
+  }
+  tr.append(tdSlot,tdSt,tdWt,tdUnit,tdAt,tdAct);
+  t.append(tr);
+ });
+ fresh.append(t);
+ swapKids(list,fresh);
 }
 // Tab "Phiên & log": lệnh chạy, phiên hiện tại, đổi phiên cũ, đánh thức không kèm lời nhắn, phiên mới, dừng
 function buildSessionBox(a){
@@ -330,6 +440,23 @@ const DETAIL={id:null,shape:'',tabsKey:'',tabBtns:[],chipsKey:'',chip:null,sub:n
 let CHAT_STICK=false,CHAT_SENDING=false;
 // Bản nháp chưa gửi theo từng agent: đóng bảng hay chuyển agent khác rồi quay lại vẫn còn
 const DRAFTS=new Map();
+const CHAT_FILTER=new Map();
+const LOG_FILTER=new Map();
+function filterChatItems(chat,flt){
+ const q=(flt&&flt.q||'').trim().toLowerCase(),mode=(flt&&flt.mode)||'all';
+ return (chat||[]).filter(m=>{
+  if(mode==='err'&&!m.exit)return false;
+  if(mode==='me'&&m.from!=='owner')return false;
+  if(q){const hay=(String(m.text||'')+' '+String(m.task||'')+' '+String(m.from||'')).toLowerCase();if(!hay.includes(q))return false}
+  return true;
+ });
+}
+function filterLogLines(text,q){
+ const lines=String(text||'').split(/\r?\n/),needle=String(q||'').trim().toLowerCase();
+ if(!needle)return{lines,total:lines.length,matched:lines.length};
+ const kept=lines.filter(l=>l.toLowerCase().includes(needle));
+ return{lines:kept,total:lines.length,matched:kept.length};
+}
 // Nhắn được từ monitor: Master (phiên chat nhận qua inbox, hay Master chạy ngầm có CLI) và agent chạy ngầm qua agent.js.
 // Agent chế độ window chạy trong cửa sổ terminal riêng: câu trả lời ở đó không về khung này, nên không có tab Trò chuyện
 const canChat=a=>!!a&&(a.role==='master'||(!!a.cliTool&&a.mode==='auto'));
@@ -348,7 +475,13 @@ function statusOf(a){
  if(!a)return{t:'Chưa khai báo',c:'bad'};
  if(a.paused)return{t:'Tạm dừng',c:'bad'};
  if(a.running)return{t:'Đang chạy'+(a.sub||a.job?' · '+(a.sub||a.job):''),c:'run'};
- if(a.role==='master'){if(a.nowWait)return{t:'Chờ bạn',c:'wait'};if(a.listening)return{t:'Đang canh',c:'run'};return{t:a.now?'Đang làm':'Rảnh',c:''}}
+ const tf=turnFail(a);
+ if(tf)return{t:tf.short,c:tf.cls};
+ if(a.role==='master'){
+  if(a.nowWait)return{t:'Chờ bạn'+(isTime(a.nowAt)?' · '+(Date.now()-a.nowAt<MIN_MS?'vừa xong':durVi(Date.now()-a.nowAt)):''),c:'wait'};
+  if(a.listening)return{t:'Đang canh',c:'run'};
+  return{t:a.now?'Đang làm':'Rảnh',c:''};
+ }
  return a.pending&&a.pending.length?{t:a.pending.length+' việc chờ',c:'wait'}:{t:'Rảnh',c:''};
 }
 function buildDetailShell(d,a){
@@ -357,8 +490,9 @@ function buildDetailShell(d,a){
  const h=el('h2',null,openId);h.id='detailTitle';h.tabIndex=-1;
  const sub=el('p','dtSub');titles.append(h,sub);
  const chip=el('span','dtChip');
+ const copyId=copyBtn(openId,'Chép ID','Sao chép ID agent');
  const close=el('button','btn close','✕');close.type='button';close.setAttribute('aria-label','Đóng chi tiết');close.title='Đóng (Esc)';close.onclick=closeDetail;
- head.append(titles,chip,close);
+ head.append(titles,chip,copyId,close);
  const tabs=el('div','dtTabs');tabs.setAttribute('role','tablist');tabs.setAttribute('aria-label','Mục của '+openId);
  const pane=el('div','dtPane');pane.setAttribute('role','tabpanel');pane.tabIndex=-1;
  const c=buildComposer();
@@ -485,15 +619,59 @@ function chatItem(m,a,chat,i){
  }
  return box;
 }
+function turnAlertBox(a){
+ const tf=turnFail(a);
+ if(!tf)return null;
+ const box=el('div','turnBox'+(tf.cls==='wait'?' wait':''));
+ const exitTxt=tf.exit!=null?' · mã '+tf.exit:'';
+ const atTxt=isTime(tf.at)?' · '+sinceVi(tf.at):'';
+ box.append(el('p','turnHead','Lượt hỏng: '+tf.title+' ('+tf.reason+exitTxt+atTxt+')'));
+ if(isTime(tf.retryAfter)){
+  const rem=tf.retryAfter-Date.now();
+  const remTxt=rem>MIN_MS?' (còn '+durVi(rem)+')':rem>0?' (sắp tới giờ hồi)':' (đã tới giờ hồi)';
+  box.append(el('p',null,'Giờ hồi hạn mức: '+sinceVi(tf.retryAfter)+remTxt));
+ }
+ if(tf.hint)box.append(el('p','turnHint','Gợi ý sửa: '+tf.hint));
+ const row=el('div','rowAct');
+ row.append(copyBtn(tf.resumeCmd,'Chép lệnh resume','Sao chép: '+tf.resumeCmd));
+ box.append(row);
+ return box;
+}
 function chatPane(pane,a){
  const isM=a.role==='master'&&!a.cliTool;
- if(isM&&a.now)pane.append(el('p','dtNow'+(a.nowWait?' wait':''),'Đang làm: '+a.now));
+ if(isM&&a.now){
+  pane.append(el('p','dtNow'+(a.nowWait?' wait':''),'Đang làm: '+a.now));
+  if(a.nowWait&&isTime(a.nowAt))pane.append(waitChip(a.nowAt));
+ }
  const chat=a.chat||[];
  const log=el('div','cLog');log.setAttribute('role','log');log.setAttribute('aria-live','polite');
- if(!chat.length)log.append(el('p','cEmpty',isM
-  ?'Chưa có tin nào. Nhắn ở ô dưới: tin vào thẳng phiên chat của '+a.id+' (khi Master đang canh), Master trả lời lại ở đây.'
-  :'Chưa có tin nào. Câu trả lời cuối mỗi lượt chạy của '+a.id+' sẽ hiện ở đây; nhắn ở ô dưới là đánh thức kèm lời nhắn.'));
- chat.forEach((m,i)=>log.append(chatItem(m,a,chat,i)));
+ const flt=CHAT_FILTER.get(a.id)||{q:'',mode:'all'};
+ const drawList=()=>{
+  log.replaceChildren();
+  if(!chat.length){log.append(el('p','cEmpty',isM
+   ?'Chưa có tin nào. Nhắn ở ô dưới: tin vào thẳng phiên chat của '+a.id+' (khi Master đang canh), Master trả lời lại ở đây.'
+   :'Chưa có tin nào. Câu trả lời cuối mỗi lượt chạy của '+a.id+' sẽ hiện ở đây; nhắn ở ô dưới là đánh thức kèm lời nhắn.'));return}
+  const list=filterChatItems(chat,flt);
+  if(!list.length){log.append(el('p','cEmpty','Không có tin nào khớp bộ lọc.'));return}
+  list.forEach(m=>log.append(chatItem(m,a,chat,chat.indexOf(m))));
+ };
+ if(chat.length){
+  const bar=el('div','filterBar');
+  const inp=el('input');inp.type='search';inp.placeholder='Tìm trong trò chuyện…';inp.value=flt.q;inp.setAttribute('aria-label','Tìm trong trò chuyện của '+a.id);
+  const cnt=el('span','filterCount');
+  const syncCount=()=>{const n=filterChatItems(chat,flt).length;cnt.textContent=(flt.q||flt.mode!=='all')?n+'/'+chat.length+' tin':''};
+  const modes=[['all','Tất cả'],['err','Lỗi'],['me','Của bạn']];
+  const btns=modes.map(([k,lbl])=>{
+   const b=el('button','btn fchip'+(flt.mode===k?' on':''),lbl);b.type='button';
+   b.onclick=()=>{flt.mode=k;CHAT_FILTER.set(a.id,flt);btns.forEach((x,idx)=>x.classList.toggle('on',modes[idx][0]===k));syncCount();drawList()};
+   return b;
+  });
+  inp.addEventListener('input',()=>{flt.q=inp.value;CHAT_FILTER.set(a.id,flt);syncCount();drawList()});
+  syncCount();
+  bar.append(inp,...btns,cnt);
+  pane.append(bar);
+ }
+ drawList();
  pane.append(log);
 }
 // Một lần chạy: "14:13 → 14:16 F-009 T-12" kèm chip mã thoát; khác ngày thì ghi ngày
@@ -508,10 +686,27 @@ function runItem(h){
 }
 function logBlock(box,a){
  box.append(el('h2',null,'Log gần nhất'));
- if(a.lastLog)box.append(el('p','muted',a.lastLog.name+(a.lastLog.mtime?' · '+new Date(a.lastLog.mtime).toLocaleString('vi-VN',{hour12:false}):'')),el('pre',null,a.lastLog.tail||'(trống)'));
- else box.append(el('p','muted','Chưa có log (agent subagent hoặc đánh thức tay, hoặc chưa được đánh thức lần nào).'));
+ if(!a.lastLog){box.append(el('p','muted','Chưa có log (agent subagent hoặc đánh thức tay, hoặc chưa được đánh thức lần nào).'));return}
+ const meta=el('p','muted',a.lastLog.name+(a.lastLog.mtime?' · '+new Date(a.lastLog.mtime).toLocaleString('vi-VN',{hour12:false}):''));
+ box.append(meta);
+ const rawTail=a.lastLog.tail||'';
+ const q0=LOG_FILTER.get(a.id)||'';
+ const bar=el('div','filterBar');
+ const inp=el('input');inp.type='search';inp.placeholder='Lọc dòng log…';inp.value=q0;inp.setAttribute('aria-label','Lọc log của '+a.id);
+ const cnt=el('span','filterCount');
+ const pre=el('pre');
+ const apply=()=>{
+  const res=filterLogLines(rawTail,inp.value);
+  pre.textContent=res.lines.length?res.lines.join('\n'):(rawTail?'(không có dòng nào khớp)':'(trống)');
+  cnt.textContent=inp.value.trim()?res.matched+'/'+res.total+' dòng':'';
+ };
+ inp.addEventListener('input',()=>{LOG_FILTER.set(a.id,inp.value);apply()});
+ apply();
+ bar.append(inp,cnt,copyBtn(rawTail,'Chép log','Sao chép nội dung log gần nhất'));
+ box.append(bar,pre);
 }
 function infoPane(pane,a){
+ const tb=turnAlertBox(a);if(tb)pane.append(tb);
  if(a.role==='master'){masterDetail(pane,a);if(a.running||a.paused)pane.append(el('p',null,runLine(a)));return}
  pane.append(el('p',a.nowWait?'act':null,runLine(a)));
  pane.append(el('h2',null,'File đang chờ'));
@@ -520,6 +715,7 @@ function infoPane(pane,a){
  if(!detailTabs(a).some(t=>t[0]==='sess'))logBlock(pane,a);
 }
 function sessPane(pane,a){
+ const tb=turnAlertBox(a);if(tb)pane.append(tb);
  const how=el('p','muted',a.role+' · '+((Object.hasOwn(MODE_NAME,a.mode)&&MODE_NAME[a.mode])||'đánh thức tay'));
  pane.append(how);
  if(a.note)pane.append(el('pre','cmdLine',a.note));
@@ -529,9 +725,9 @@ function sessPane(pane,a){
 // Khoá vẽ lại nội dung tab: đổi tab, dữ liệu của tab đổi thì vẽ lại; không thì giữ nguyên (chữ đang bôi đen, chỗ cuộn)
 function paneKey(a,tab){
  if(!a)return JSON.stringify([openId,null]);
- if(tab==='chat')return JSON.stringify([tab,openId,a.chat,a.now,a.nowWait,a.listening,minuteNow()]);
- if(tab==='info')return a.role==='master'?JSON.stringify([tab,masterDetailKey(a),a.running,a.paused]):JSON.stringify([tab,openId,a.pending,a.hist,a.running,a.sub,a.job,a.paused,a.now,a.lastLog&&a.lastLog.mtime]);
- return JSON.stringify([tab,openId,a.session,a.running,a.mode,a.note,a.lastLog]);
+ if(tab==='chat')return JSON.stringify([tab,openId,a.chat,a.now,a.nowWait,a.nowAt,a.listening,minuteNow()]);
+ if(tab==='info')return a.role==='master'?JSON.stringify([tab,masterDetailKey(a),a.running,a.paused,a.lastTurn]):JSON.stringify([tab,openId,a.pending,a.hist,a.running,a.sub,a.job,a.paused,a.lastTurn,a.now,a.lastLog&&a.lastLog.mtime]);
+ return JSON.stringify([tab,openId,a.session,a.running,a.mode,a.note,a.lastTurn,a.lastLog]);
 }
 function renderPane(a){
  const tab=detailTab(a),pane=DETAIL.pane,k=paneKey(a,tab);
