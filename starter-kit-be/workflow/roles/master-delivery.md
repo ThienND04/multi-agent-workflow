@@ -58,7 +58,7 @@ Bước 12 (và làn trực tiếp, khi Đại ca đọc diff hay thử xong). M
 
 Coder sửa xong thì lỗi `acceptance` về bạn (`status: fixed`): grep lại đúng mẫu đó trên nhánh việc (`git -C <thư mục gốc> grep -n -e '<mẫu>' <nhánh việc> -- <file…>`); hết thì lỗi `status: closed`, `to: none`, còn sót thì trả lại (`status: open`, `to: <assignee>`, việc `reopened`). Việc vẫn đi Reviewer, Tester như thường rồi tới 10c.
 
-**Đạt.** Trước khi giao hàng, xem các lỗi `kind: acceptance` của tính năng (và WARNING `[luật Đại ca]` bạn đã cho qua) rồi đề xuất cho Đại ca **0–2 dòng lens** thêm vào `workflow/stack/<unit>.md` (mục b, hay mục e nếu là luật code của Đại ca), mỗi dòng một câu kiểm được, ghi nguồn (`F-NNN B-xx`, câu của Đại ca, ngày) và mức (WARNING cho luật phán đoán). Không có gì đáng giữ thì nói "không đề xuất lens". Đại ca duyệt dòng nào thì mới ghi dòng đó (`master.md` mục 3: `workflow/stack/*` chỉ sửa khi Đại ca đồng ý); unit đã có 10 dòng lens thêm sau nghiệm thu thì đề xuất gộp hay bỏ dòng cũ cùng lúc (`checks.md` mục 5).
+**Đạt.** Trước khi giao hàng, chạy `sh workflow/agent.sh learn --propose <unit>` (nếu có) để xem các lỗi `kind: acceptance` và mẫu lỗi lặp chưa đưa vào lens, cùng các WARNING `[luật Đại ca]` bạn đã cho qua rồi đề xuất cho Đại ca **0–2 dòng lens** thêm vào `workflow/stack/<unit>.md` (mục b, hay mục e nếu là luật code của Đại ca), mỗi dòng một câu kiểm được, ghi nguồn (`F-NNN B-xx`, câu của Đại ca, ngày) và mức (WARNING cho luật phán đoán). Không có gì đáng giữ thì nói "không đề xuất lens". Đại ca duyệt dòng nào thì mới ghi dòng đó (`master.md` mục 3: `workflow/stack/*` chỉ sửa khi Đại ca đồng ý); unit đã có 10 dòng lens thêm sau nghiệm thu thì đề xuất gộp hay bỏ dòng cũ cùng lúc (`checks.md` mục 5).
 
 ## Giao hàng
 

@@ -37,6 +37,14 @@
 #   - Coder việc khó (thiết kế, đụng nhiều module) và Tester đọc code: model mạnh (opus, deepseek-r1...).
 #   - Có thể khai nhiều coder cùng vai với model khác nhau, Master giao việc theo độ khó.
 #
+# Metadata năng lực/chi phí (tuỳ chọn, cho `sh workflow/agent.sh route <task>` và `watch.sh --lint`):
+#   #meta coder-01:    tier=fast   model=sonnet   cost=1
+#   #meta coder-02:    tier=strong model=gemini   cost=2
+#   #meta reviewer-01: tier=strong model=opus     cost=3
+#   #meta tester-01:   tier=strong model=gemini   cost=2
+# Không khai `#meta` thì giữ nguyên hành vi cũ; có khai thì lint nhắc khi Coder trùng model với Reviewer/Tester
+# hoặc việc `risk: high` giao nhầm sang `tier=fast`.
+#
 # Master: để manual, vì bạn đang chat với Master trong phiên chính. Giao việc xong, Master (Claude Code) tự canh
 # hộp thư ở nền (sh workflow/agent.sh inbox <ID> --stay) và tự làm tiếp khi Coder, Tester xong hay bạn nhắn từ khung
 # Trò chuyện của monitor. watch.sh chỉ báo bạn khi
