@@ -974,8 +974,10 @@ to_clipboard() {
     # clip.exe chỉ hiểu đúng tiếng Việt khi nhận UTF-16LE
     iconv -f UTF-8 -t UTF-16LE | clip.exe 2>/dev/null
   elif command -v pbcopy >/dev/null 2>&1; then pbcopy 2>/dev/null
-  elif command -v wl-copy >/dev/null 2>&1; then wl-copy 2>/dev/null
-  elif command -v xclip >/dev/null 2>&1; then xclip -selection clipboard 2>/dev/null
+  elif [ -n "${WAYLAND_DISPLAY:-}" ] && command -v wl-copy >/dev/null 2>&1; then
+    if command -v timeout >/dev/null 2>&1; then timeout 3 wl-copy >/dev/null 2>&1; else wl-copy >/dev/null 2>&1; fi
+  elif [ -n "${DISPLAY:-}" ] && command -v xclip >/dev/null 2>&1; then
+    if command -v timeout >/dev/null 2>&1; then timeout 3 xclip -selection clipboard >/dev/null 2>&1; else xclip -selection clipboard >/dev/null 2>&1; fi
   else cat >/dev/null; return 2
   fi
 }
