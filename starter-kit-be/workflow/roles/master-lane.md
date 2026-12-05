@@ -26,6 +26,10 @@ Giữa chừng phát sinh câu hỏi thì quay lại bước 3–6.
 
 **Tự làm tiếp:** sau mỗi bước bạn đổi `to:` sang Coder, Reviewer, Tester (2, 4, 7, 10c mở lại, 12 chưa đạt), và cuối mọi lượt, chạy `sh workflow/agent.sh inbox <ID của bạn> --check`, chưa có lệnh canh thì `inbox <ID của bạn> --stay` ở nền (`master.md` mục 3, "Tự làm tiếp khi agent xong"). Họ xong thì bạn được gọi lại và đi tiếp tới bước 11 mà Đại ca không phải nhắc; chỉ dừng ở bước cần Đại ca (1–2 duyệt, 5 câu hỏi không nguồn, 12 nghiệm thu).
 
+**Phản biện (`status: disputed`) & ngắt vòng lặp (`pingpong:`):**
+- Khi Coder đặt `bugs/B-xx.md` sang `status: disputed, to: <master>`, `watch.sh` tạm giữ không đánh thức Coder chạy đè. Master đọc cả `## Hiện tượng` và `## Phản biện của Coder` trong cùng file lỗi rồi phán quyết kèm `Nguồn:`: đặt `status: open, to: <assignee>` (bắt sửa, việc vẫn `reopened`) hoặc `status: closed, to: none` (trả việc về `in_review` cho `<reviewer>` hoặc `in_test` cho `<tester>`).
+- Khi nhiệm vụ bị ngắt mạch ping-pong (mở lại nội bộ quá `MAX_REOPENS`, mặc định 3; hoặc cùng 1 bug sửa trượt quá `MAX_BUG_ROUNDS`, mặc định 2 — không tính `acceptance`), `watch.sh` dừng đánh thức Coder, `--lint` báo `! ` và `agent.sh inbox` báo `pingpong:`. Master kiểm tra nguyên nhân gốc (làm rõ `SPEC.md`, đổi người/model hoặc tách nhỏ việc), ghi vào bàn giao rồi chạy `sh workflow/watch.sh --reset-loop <đường dẫn file việc>` (hoặc `sh workflow/agent.sh wake <agent> --force`) để chạy tiếp.
+
 Chạy từng việc một (`mode: sequential`) thì đọc thêm `master-sequential.md`: nó đổi bước 1, 7, 10c, 11, 12.
 
 ## Làn nhanh (`lane: quick`)

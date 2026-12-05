@@ -32,7 +32,7 @@ Trong `workflow/F-NNN-short-name/` của tính năng:
   task: T-01
   from: reviewer-01
   to: <assignee của việc>
-  status: open           # open | fixed | closed
+  status: open           # open | fixed | disputed | closed
   kind: review
   ---
   ## Hiện tượng            (chỗ nào trong code sai, file:line)
@@ -80,6 +80,7 @@ Gọi `<wt>` là đường dẫn **tuyệt đối** của worktree review (`<th�
 - kết luận (PASS / PASS WITH WARNINGS / BLOCK) và điểm tổng;
 - từng finding quan trọng: `file:line`, mức độ, đề xuất;
 - một dòng `Đã review tới: <SHA đầy đủ của HEAD trong <wt>>` (lấy bằng `git -C <wt> rev-parse HEAD`).
+- ghi ngắn khối `### Handoff <YYYY-MM-DD HH:MM> (<ID> | <status>)` (≤ 12 dòng: Đã làm, Quyết định/Giả thuyết đã loại, Còn dở, Bước tiếp theo) nếu chuyển lượt hoặc trả việc `reopened` (khi bật lại lỗi `fixed -> open` có thể tăng `round:`; `watch.sh` cũng tự đếm vòng lặp).
 
 Quy đổi mức độ theo bảng ở `workflow/roles/checks.md` mục 5: chỗ **phải sửa** (CRITICAL, và WARNING của Stage 5 Security hay Stage 9 Testing "logic mới không có test") thành lỗi `kind: review`; chỗ chỉ là **gợi ý**, và WARNING `[luật Đại ca]` loại phán đoán, thì ghi, không chặn.
 

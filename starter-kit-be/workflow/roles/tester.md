@@ -36,8 +36,9 @@ Trong `workflow/F-NNN-short-name/` của tính năng:
   task: T-01
   from: tester-01
   to: <assignee của việc>
-  status: open           # open | fixed | closed
+  status: open           # open | fixed | disputed | closed
   kind: bug              # bug (hành vi sai) | review (đọc code thấy chỗ phải sửa) | weak-test (chèn lỗi mà test vẫn xanh); acceptance chỉ Master tạo (Đại ca chưa đạt)
+  # missed_at: review    # ghi thêm dòng này nếu lỗi code lọt qua việc đã có reviewer: PASS
   ---
   ## Hiện tượng
   ## Cách tái hiện
@@ -95,6 +96,6 @@ Ghi thành bảng trong file việc: tiêu chí, lỗi đã chèn, test nào đ�
 - `worker`: nếu unit có `smoke` dạng one-shot/drain có timeout thì chạy `sh workflow/run.sh smoke <wt> <unit>`; nếu là worker chạy dài hạn (consumer Kafka/queue, cron) thì chạy `sh workflow/run.sh serve <wt> <unit>` ở nền (không `&`), kiểm chứng xử lý job/message/log/health (và ca biên như payload lỗi, retry, idempotency) trên tài nguyên slot rồi dừng tác vụ nền (theo `workflow/roles/checks.md` mục 2 và `workflow/stack/<unit>.md`);
 - `library`: chỉ test.
 
-Ghi vào `## Kiểm thật` theo mẫu ở `workflow/roles/checks.md` mục 2, chỉ tóm tắt. Việc thuần nội bộ: `N/A: <lý do>`. Xong thì **dừng tác vụ nền trước**, rồi `sh workflow/run.sh teardown <wt> <unit>` nếu unit có tài nguyên (nếu cổng vẫn bận, `teardown` sẽ in cảnh báo). Chỉ gọi localhost của `<wt>` với tài nguyên của slot: không staging, production, dịch vụ chung, khoá hay tài khoản thật. (Quyền `Read(**/.env)` và `Read(**/.env.*)` bị chặn trên toàn monorepo; chỉ `.env.example`/`.env.sample`/`.env.template` và `.slot.*.env` được phép đọc, không in bí mật.) Không chạy được (thiếu công cụ trình duyệt, thiếu DB, cần khoá thật…) thì ghi rõ phần d chưa làm, đừng ghi "đạt".
+Ghi vào `## Kiểm thật` theo mẫu ở `workflow/roles/checks.md` mục 2, chỉ tóm tắt; đồng thời ghi ngắn khối `### Handoff <YYYY-MM-DD HH:MM> (<ID> | <status>)` (≤ 12 dòng: Đã làm, Quyết định/Giả thuyết đã loại, Còn dở, Bước tiếp theo) vào `## Ghi chú bàn giao` khi kết thúc lượt. Việc thuần nội bộ: `N/A: <lý do>`. Xong thì **dừng tác vụ nền trước**, rồi `sh workflow/run.sh teardown <wt> <unit>` nếu unit có tài nguyên (nếu cổng vẫn bận, `teardown` sẽ in cảnh báo). Chỉ gọi localhost của `<wt>` với tài nguyên của slot: không staging, production, dịch vụ chung, khoá hay tài khoản thật. (Quyền `Read(**/.env)` và `Read(**/.env.*)` bị chặn trên toàn monorepo; chỉ `.env.example`/`.env.sample`/`.env.template` và `.slot.*.env` được phép đọc, không in bí mật.) Không chạy được (thiếu công cụ trình duyệt, thiếu DB, cần khoá thật…) thì ghi rõ phần d chưa làm, đừng ghi "đạt".
 
 **Không sửa code sản phẩm**, trừ lỗi chèn tạm ở phần c; ca kiểm thử trong `suite/` của tính năng là phần việc của bạn. Không sửa bộ chung `workflow/suites/<unit>/` (Master gộp khi giao hàng). **Không bao giờ `git push`, bất kỳ nhánh nào** (Đại ca tự push; `AGENTS.md` mục 6): bị chặn thì dừng và báo Master, không lách. Không sửa `workflow/stack/*` hay `.slot.*.env`: lệnh trong file unit sai hay thiếu thì hỏi Master. Không hỏi thẳng chủ dự án (hỏi qua câu hỏi gửi Master). **Không ghi `workflow/.run/*.now`** (dòng trạng thái của Master); chờ ai thì ghi trong file việc và `to:`. Lời viết cho chủ dự án (nếu có) gọi là "Đại ca".
