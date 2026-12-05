@@ -729,14 +729,23 @@ lint_paused() {
   done
 }
 
-# lint_slot_locks: khoá slot của run.sh (.run/slots/<n>/holder, dòng worktree=<đường dẫn>) mà worktree đã bị xoá: chỉ
-# báo, không xoá (run.sh slot tự lấy lại khoá mồ côi khi cần)
+# lint_slot_locks: khoá slot của run.sh (.run/slots/<n>/holder, dòng worktree= và shared=) mà mọi worktree giữ đều đã
+# bị xoá: chỉ báo, không xoá (run.sh slot tự lấy lại khoá mồ côi khi cần). Còn ít nhất một worktree (kể cả shared= của
+# nhóm nhà chung) tồn tại thì khoá vẫn đang bận, không báo mồ côi.
 lint_slot_locks() {
   for _lsl_h in "$RUN"/slots/*/holder; do
     [ -f "$_lsl_h" ] || continue
     _lsl_n=${_lsl_h%/holder}; _lsl_n=${_lsl_n##*/}
     _lsl_wt=$(sed -n 's/^worktree=//p' "$_lsl_h" | tail -n 1 | tr -d '\r')
-    [ -n "$_lsl_wt" ] && [ ! -d "$_lsl_wt" ] || continue
+    [ -n "$_lsl_wt" ] || continue
+    _lsl_alive=0
+    while IFS= read -r _lsl_u; do
+      [ -n "$_lsl_u" ] || continue
+      if [ -d "$_lsl_u" ]; then _lsl_alive=1; break; fi
+    done <<EOF
+$(sed -n -e 's/^worktree=//p' -e 's/^shared=//p' "$_lsl_h" 2>/dev/null | tr -d '\r')
+EOF
+    [ "$_lsl_alive" = 0 ] || continue
     echo "~ slot $_lsl_n: khoá mồ côi (worktree $_lsl_wt không còn), run.sh slot sẽ tự lấy lại"
   done
 }

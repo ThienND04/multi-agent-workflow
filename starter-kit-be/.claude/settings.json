@@ -29,6 +29,7 @@
       "Bash(sh workflow/notify.sh:*)",
       "Bash(sh workflow/hooks/install.sh --check)",
       "Bash(sh workflow/run.sh slot *)",
+      "Bash(sh workflow/run.sh slot-free *)",
       "Bash(sh workflow/run.sh setup *)",
       "Bash(sh workflow/run.sh migrate *)",
       "Bash(sh workflow/run.sh seed *)",
