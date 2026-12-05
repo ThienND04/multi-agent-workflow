@@ -415,3 +415,214 @@ test('project.conf có BASE_BRANCH bọc nháy kép hoặc khai lặp: run_base_
   assert.match(r.stdout, /src\/changed\.service\.ts/);
   assert.doesNotMatch(r.stdout, /src\/unchanged\.service\.ts/);
 });
+
+// ---------- WORK_BRANCH (một repo) và khớp đường dẫn coverage ----------
+
+test('một repo có WORK_BRANCH trong project.conf: lọc coverage so với WORK_BRANCH, không tính file đã có trên WORK_BRANCH', async t => {
+  const p = await createProject(t, 'stack_test() { :; }');
+  // Nhánh làm việc đi trước main một commit (thêm from-work.service.ts); worktree mới tách từ nhánh làm việc
+  git(p.repo, 'checkout', '-q', '-b', 'fix/route-rule', 'main');
+  writeFiles(p.repo, { 'src/from-work.service.ts': 'export const w = 1;\n' });
+  git(p.repo, 'add', 'src/from-work.service.ts');
+  git(p.repo, 'commit', '-q', '-m', 'feat: work branch base');
+  git(p.repo, 'checkout', '-q', 'main');
+
+  const wtWork = path.join(p.base, 'wt-work');
+  git(p.repo, 'worktree', 'add', '-q', wtWork, '-b', 'feature/route-t01', 'fix/route-rule');
+  writeFiles(wtWork, { 'src/task-only.service.ts': 'export const t = 1;\n' });
+  git(wtWork, 'add', 'src/task-only.service.ts');
+  git(wtWork, 'commit', '-q', '-m', 'feat: task only');
+
+  const confPath = path.join(p.repo, 'workflow', 'project.conf');
+  fs.writeFileSync(confPath, fs.readFileSync(confPath, 'utf8').replace(/^WORK_BRANCH=.*$/m, 'WORK_BRANCH=fix/route-rule'));
+
+  const cov = `Test Suites: 1 passed, 1 total
+Tests:       3 passed, 3 total
+----------------------|---------|----------|---------|---------|-------------------
+File                  | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s
+----------------------|---------|----------|---------|---------|-------------------
+All files             |   85.00 |       80 |     100 |   85.00 |
+ src                  |   85.00 |       80 |     100 |   85.00 |
+  from-work.service.ts|   71.00 |       50 |     100 |   71.00 | 3
+  task-only.service.ts|   94.00 |       90 |     100 |   94.00 | 8
+  unchanged.service.ts|  100.00 |      100 |     100 |  100.00 |
+----------------------|---------|----------|---------|---------|-------------------
+`;
+  setTestOutput(p, cov, 0);
+  const r = run('sh', [p.runSh, 'test', wtWork, 'api'], { cwd: p.repo });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /task-only\.service\.ts/);
+  assert.doesNotMatch(r.stdout, /from-work\.service\.ts/, 'file đã có sẵn trên WORK_BRANCH không nằm trong diff của việc');
+  assert.doesNotMatch(r.stdout, /unchanged\.service\.ts/);
+
+  // WORK_BRANCH không tồn tại trong git thì rơi về BASE_BRANCH mà không báo lỗi
+  fs.writeFileSync(confPath, fs.readFileSync(confPath, 'utf8').replace(/^WORK_BRANCH=.*$/m, 'WORK_BRANCH=khong-ton-tai'));
+  const fallback = run('sh', [p.runSh, 'test', wtWork, 'api'], { cwd: p.repo });
+  assert.equal(fallback.status, 0, fallback.stderr);
+  assert.match(fallback.stdout, /task-only\.service\.ts/);
+  assert.match(fallback.stdout, /from-work\.service\.ts/, 'rơi về BASE_BRANCH=main nên thấy cả file từ nhánh làm việc');
+});
+
+test('khớp coverage không nhầm file trùng basename (index.ts): ưu tiên đường dẫn / hậu tố, chỉ rơi về basename khi không trùng', async t => {
+  const p = await createProject(t, 'stack_test() { :; }');
+  writeFiles(p.wt, {
+    'apps/api/src/modules/auth/index.ts': 'export const auth = 1;\n',
+    'apps/api/src/modules/auth/unique-helper.ts': 'export const helper = 1;\n',
+  });
+  git(p.wt, 'add', 'apps/api/src/modules/auth/index.ts', 'apps/api/src/modules/auth/unique-helper.ts');
+  git(p.wt, 'commit', '-q', '-m', 'feat: add auth module');
+
+  // Bảng kiểu Istanbul (thư mục lùi 1 dấu cách, file lùi 2 dấu cách; hậu tố đường dẫn khi Jest chạy trong apps/api)
+  const istanbulCov = `Tests:       2 passed, 2 total
+----------------------|---------|----------|---------|---------|-------------------
+File                  | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s
+----------------------|---------|----------|---------|---------|-------------------
+All files             |   80.00 |       75 |     100 |   80.00 |
+ src/modules/auth     |   91.00 |       80 |     100 |   91.00 |
+  index.ts            |   91.00 |       80 |     100 |   91.00 | 10
+ src/modules/orders   |   42.00 |       50 |      50 |   42.00 |
+  index.ts            |   42.00 |       50 |      50 |   42.00 | 5-9
+----------------------|---------|----------|---------|---------|-------------------
+`;
+  setTestOutput(p, istanbulCov, 0);
+  const r1 = p.sh('test');
+  assert.equal(r1.status, 0, r1.stderr);
+  assert.match(r1.stdout, /index\.ts\s+\|\s+91\.00/, 'khớp đúng index.ts của src/modules/auth qua hậu tố đường dẫn');
+  assert.doesNotMatch(r1.stdout, /42\.00/, 'không khớp nhầm index.ts của src/modules/orders');
+
+  // Bảng phẳng có đường dẫn đầy đủ trong cột File
+  const flatCov = `Tests:       2 passed, 2 total
+-----------------------------|---------|----------|---------|---------|-------------------
+File                         | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s
+-----------------------------|---------|----------|---------|---------|-------------------
+All files                    |   80.00 |       75 |     100 |   80.00 |
+ src/modules/auth/index.ts   |   92.00 |       80 |     100 |   92.00 | 11
+ src/modules/orders/index.ts |   43.00 |       50 |      50 |   43.00 | 6-8
+-----------------------------|---------|----------|---------|---------|-------------------
+`;
+  setTestOutput(p, flatCov, 0);
+  const r2 = p.sh('test');
+  assert.equal(r2.status, 0, r2.stderr);
+  assert.match(r2.stdout, /src\/modules\/auth\/index\.ts/);
+  assert.doesNotMatch(r2.stdout, /src\/modules\/orders\/index\.ts/);
+
+  // Bảng chỉ có tên file trần (không thư mục, không "/"): tên duy nhất rơi về basename, tên trùng không khớp bừa
+  const bareCov = `Tests:       2 passed, 2 total
+----------------------|---------|----------|---------|---------|-------------------
+File                  | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s
+----------------------|---------|----------|---------|---------|-------------------
+All files             |   80.00 |       75 |     100 |   80.00 |
+ unique-helper.ts     |   88.00 |       80 |     100 |   88.00 | 4
+ index.ts             |   93.00 |       80 |     100 |   93.00 | 1
+ index.ts             |   44.00 |       50 |      50 |   44.00 | 2
+----------------------|---------|----------|---------|---------|-------------------
+`;
+  setTestOutput(p, bareCov, 0);
+  const r3 = p.sh('test');
+  assert.equal(r3.status, 0, r3.stderr);
+  assert.match(r3.stdout, /unique-helper\.ts\s+\|\s+88\.00/, 'tên file trần không trùng thì rơi về basename');
+  assert.doesNotMatch(r3.stdout, /93\.00|44\.00/, 'hai dòng index.ts trần trùng tên thì không khớp nhầm');
+});
+
+// ---------- Nhà chung (home mode): WORK_BRANCH của streams/*.conf và coverage ----------
+
+async function createHomeProject(t) {
+  const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ag-be-home-summary-')));
+  t.after(() => fs.rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+  const home = path.join(base, 'home');
+  const api = path.join(home, 'api');
+  fs.mkdirSync(api, { recursive: true });
+  git(api, 'init', '-q', '-b', 'main');
+  git(api, 'config', 'user.email', 'test@example.com');
+  git(api, 'config', 'user.name', 'Test');
+  writeFiles(api, { 'README.md': '# api\n', 'src/modules/orders/index.ts': 'export const orders = 1;\n' });
+  git(api, 'add', 'README.md', 'src/modules/orders/index.ts');
+  git(api, 'commit', '-q', '-m', 'init');
+  git(api, 'branch', 'develop');
+
+  const inst = run('sh', [path.join(KIT_DIR, 'install-kit.sh'), home, '--home', '--repo', 'api']);
+  assert.equal(inst.status, 0, inst.stderr || inst.stdout);
+
+  const port = await freePort();
+  writeFiles(home, {
+    'workflow/stack/_slots.sh': fs.readFileSync(path.join(KIT_DIR, 'workflow', 'stack', '_slots.sh'), 'utf8')
+      .replace(/^BASE_PORT=.*$/m, `BASE_PORT=${port}`),
+  });
+  return { base, home, api, wf: path.join(home, 'workflow'), runSh: path.join(home, 'workflow', 'run.sh') };
+}
+
+test('nhà chung (home mode): tóm tắt dùng WORK_BRANCH của streams/*.conf và lọc coverage không nhầm file trùng basename', async t => {
+  const h = await createHomeProject(t);
+
+  // Luồng import có nhánh làm việc fix/import-errors đi trước develop một commit
+  git(h.api, 'checkout', '-q', '-b', 'fix/import-errors', 'develop');
+  writeFiles(h.api, { 'src/modules/stream/from-stream.ts': 'export const s = 1;\n' });
+  git(h.api, 'add', 'src/modules/stream/from-stream.ts');
+  git(h.api, 'commit', '-q', '-m', 'feat: stream work branch commit');
+  // Luồng khác trên cùng repo để kiểm run.sh chọn đúng nhánh gốc gần HEAD nhất
+  git(h.api, 'checkout', '-q', '-b', 'feat/other-stream', 'develop');
+  writeFiles(h.api, { 'src/modules/other/other.ts': 'export const o = 1;\n' });
+  git(h.api, 'add', 'src/modules/other/other.ts');
+  git(h.api, 'commit', '-q', '-m', 'feat: other stream commit');
+  git(h.api, 'checkout', '-q', 'develop');
+
+  writeFiles(h.home, {
+    'workflow/streams/import.conf': '# repo   nhánh làm việc\napi   fix/import-errors\n',
+    'workflow/streams/other.conf': 'api   feat/other-stream\n',
+  });
+
+  // Worktree tách từ nhánh làm việc của luồng import, chỉ sửa src/modules/auth/index.ts
+  const wtStream = path.join(h.home, '.worktrees', 'F-010-T-01');
+  git(h.api, 'worktree', 'add', '-q', wtStream, '-b', 'feature/import-t01', 'fix/import-errors');
+  writeFiles(wtStream, { 'src/modules/auth/index.ts': 'export const auth = 2;\n' });
+  git(wtStream, 'add', 'src/modules/auth/index.ts');
+  git(wtStream, 'commit', '-q', '-m', 'feat: update auth index');
+
+  // Worktree tách trực tiếp từ nhánh chính develop của repos.conf
+  const wtBase = path.join(h.home, '.worktrees', 'F-011-T-01');
+  git(h.api, 'worktree', 'add', '-q', wtBase, '-b', 'feature/billing-t01', 'develop');
+  writeFiles(wtBase, { 'src/modules/billing/index.ts': 'export const billing = 1;\n' });
+  git(wtBase, 'add', 'src/modules/billing/index.ts');
+  git(wtBase, 'commit', '-q', '-m', 'feat: add billing index');
+
+  const fixture = path.join(h.base, 'home-cov.txt');
+  fs.writeFileSync(fixture, `Test Suites: 2 passed, 2 total
+Tests:       4 passed, 4 total
+Snapshots:   0 total
+Time:        0.8 s
+----------------------|---------|----------|---------|---------|-------------------
+File                  | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s
+----------------------|---------|----------|---------|---------|-------------------
+All files             |   82.00 |       75 |     100 |   82.00 |
+ src/modules/auth     |   95.00 |       90 |     100 |   95.00 |
+  index.ts            |   95.00 |       90 |     100 |   95.00 | 7
+ src/modules/billing  |   88.00 |       80 |     100 |   88.00 |
+  index.ts            |   88.00 |       80 |     100 |   88.00 | 9
+ src/modules/orders   |   33.00 |       20 |      50 |   33.00 |
+  index.ts            |   33.00 |       20 |      50 |   33.00 | 1-5
+ src/modules/stream   |   77.00 |       70 |     100 |   77.00 |
+  from-stream.ts      |   77.00 |       70 |     100 |   77.00 | 2
+----------------------|---------|----------|---------|---------|-------------------
+`);
+  writeFiles(h.home, {
+    'workflow/stack/api.sh': `UNIT_REPO=api\nUNIT_KIND=web-service\nstack_test() { cat ${JSON.stringify(fixture)}; }\n`,
+  });
+
+  // Ca 1: worktree của luồng import -> chỉ giữ auth/index.ts (95.00), bỏ from-stream.ts và các index.ts khác
+  const rStream = run('sh', [h.runSh, 'test', wtStream, 'api'], { cwd: h.home });
+  assert.equal(rStream.status, 0, rStream.stderr);
+  assert.match(rStream.stdout, /^exit code: 0$/m);
+  assert.match(rStream.stdout, /^All files\s+\|/m);
+  assert.match(rStream.stdout, /index\.ts\s+\|\s+95\.00/, 'giữ đúng src/modules/auth/index.ts');
+  assert.doesNotMatch(rStream.stdout, /33\.00|88\.00/, 'không khớp nhầm orders/index.ts hay billing/index.ts');
+  assert.doesNotMatch(rStream.stdout, /from-stream\.ts/, 'so với WORK_BRANCH fix/import-errors nên không lấy file đã có trên luồng');
+  const logStream = logPathOf(rStream.stdout);
+  assert.equal(path.dirname(logStream), path.join(wtStream, '.run-logs'));
+  assert.equal(git(wtStream, 'status', '--porcelain', '--untracked-files=all'), '', '.run-logs/ được loại trừ trong repo con');
+
+  // Ca 2: worktree tách từ develop (repos.conf) -> chỉ giữ billing/index.ts (88.00), không nhầm sang auth hay orders
+  const rBase = run('sh', [h.runSh, 'test', wtBase, 'api'], { cwd: h.home });
+  assert.equal(rBase.status, 0, rBase.stderr);
+  assert.match(rBase.stdout, /index\.ts\s+\|\s+88\.00/, 'giữ đúng src/modules/billing/index.ts');
+  assert.doesNotMatch(rBase.stdout, /95\.00|33\.00|from-stream\.ts/);
+});
