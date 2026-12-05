@@ -401,6 +401,84 @@ function renderSlots(){
  fresh.append(t);
  swapKids(list,fresh);
 }
+let PERF={metrics:null,learn:null,at:0,loading:false},KEY_PERF='';
+const PERF_EVERY_MS=30000;
+const fmtPerfDur=s=>s<60?s+'s':s<3600?Math.round(s/60)+'m':(s/3600).toFixed(1)+'h';
+function renderPerf(metricsData,learnData){
+ const box=$('#perfBox'),body=$('#perfBody');
+ if(!box||!body)return;
+ const m=metricsData||PERF.metrics,l=learnData||PERF.learn;
+ if(!m&&!l){box.hidden=true;return}
+ const t=(m&&m.totals)||{},waits=(m&&m.waitByRole)||{},hasWait=Object.keys(waits).length>0;
+ const hasLearn=l&&(l.totalBugs>0||Object.keys(l.lensCounts||{}).length>0);
+ if(!(t.turns>0)&&!hasWait&&!hasLearn){box.hidden=true;KEY_PERF='';return}
+ box.hidden=false;
+ const k=JSON.stringify([m,l]);
+ if(k===KEY_PERF||selIn(body))return;
+ KEY_PERF=k;
+ const grid=el('div','perfGrid');
+ if(m){
+  const c1=el('div','perfCard');c1.append(el('h3',null,'Hiệu năng '+(m.days>0?m.days+' ngày':'toàn bộ')));
+  const cost=t.costUsd!=null?'$'+Number(t.costUsd).toFixed(2):'—';
+  const cache=t.cacheHitPct!=null?t.cacheHitPct+'%':'—';
+  const fpy=m.quality&&m.quality.fpy&&m.quality.fpy.total?m.quality.fpy.pct+'% ('+m.quality.fpy.passedFirst+'/'+m.quality.fpy.total+')':'—';
+  const acc=m.quality&&m.quality.acceptance?m.quality.acceptance:{total:0,byMissedAt:{}};
+  const addRow=(lbl,val)=>{const r=el('div','perfRow');r.append(el('span',null,lbl),el('span','perfVal',val));c1.append(r)};
+  addRow('Lượt chạy / Hỏng / Xoay phiên',(t.turns||0)+' / '+(t.failedTurns||0)+' / '+(t.rotations||0));
+  addRow('Chi phí USD / Cache-hit',cost+' / '+cache);
+  addRow('Pass lần 1 (FPY) / Lọt nghiệm thu',fpy+' / '+acc.total);
+  if(hasWait){
+   const entries=Object.entries(waits);
+   const maxW=Math.max(1,...entries.map(x=>x[1].totalWaitSec||0));
+   entries.slice(0,5).forEach(([role,w])=>{
+    const r=el('div','perfRow');
+    const hot=m.bottleneck&&m.bottleneck.role===role;
+    const lbl=el('span',null,role+(hot?' (chậm nhất)':''));
+    const bar=el('div','perfBar'),fill=el('div','perfBarFill'+(hot?' hot':''));
+    fill.style.width=Math.max(6,Math.round(((w.totalWaitSec||0)/maxW)*100))+'%';
+    bar.append(fill);
+    r.append(lbl,bar,el('span','perfVal','TB '+fmtPerfDur(w.avgWaitSec||0)));
+    c1.append(r);
+   });
+  }
+  grid.append(c1);
+ }
+ if(l&&hasLearn){
+  const c2=el('div','perfCard');c2.append(el('h3',null,'Vòng học lens ('+(l.totalBugs||0)+' lỗi)'));
+  const units=Object.keys(l.lensCounts||{}).sort();
+  if(!units.length)c2.append(el('p','muted','Chưa có dữ liệu unit.'));
+  units.forEach(u=>{
+   const lc=l.lensCounts[u],st=(l.byUnit&&l.byUnit[u])||{uncoveredAcceptance:0};
+   const r=el('div','perfRow');
+   const txt=u+': lens '+lc.count+'/'+lc.cap+(lc.atCap?' (trần)':'')+(st.uncoveredAcceptance?' · '+st.uncoveredAcceptance+' acceptance chờ':'');
+   r.append(el('span',null,txt));
+   r.append(copyBtn('sh workflow/agent.sh learn --propose '+u,'Chép --propose','Chép lệnh xem ứng viên lens của '+u));
+   c2.append(r);
+  });
+  if(l.repeatedPatterns&&l.repeatedPatterns.length){
+   const r=el('div','perfRow');
+   r.append(el('span','muted','Mẫu lặp nhiều: '+l.repeatedPatterns.slice(0,2).map(p=>p.pattern+' ('+p.count+'x)').join(', ')));
+   c2.append(r);
+  }
+  grid.append(c2);
+ }
+ const wrap=el('div');wrap.append(grid);
+ swapKids(body,wrap);
+}
+async function refreshPerf(force){
+ if(typeof fetch!=='function'||!$('#perfBox'))return;
+ const now=Date.now();
+ if(PERF.loading||(!force&&now-PERF.at<PERF_EVERY_MS))return;
+ PERF.loading=true;
+ try{
+  const opts={cache:'no-store',signal:typeof AbortSignal!=='undefined'&&AbortSignal.timeout?AbortSignal.timeout(POLL_TIMEOUT_MS):undefined};
+  const [rm,rl]=await Promise.all([fetch('/api/metrics?days=7',opts),fetch('/api/learn',opts)]);
+  if(rm.ok)PERF.metrics=await rm.json();
+  if(rl.ok)PERF.learn=await rl.json();
+  PERF.at=Date.now();
+  renderPerf();
+ }catch{}finally{PERF.loading=false}
+}
 // Tab "Phiên & log": lệnh chạy, phiên hiện tại, đổi phiên cũ, đánh thức không kèm lời nhắn, phiên mới, dừng
 function buildSessionBox(a){
  const box=el('div','sessBox');
@@ -1023,3 +1101,4 @@ $('#bNotify').addEventListener('click',notifyToggle);
 renderNotifyBtn();
 
 poll();setInterval(poll,3000);
+refreshPerf(true);setInterval(()=>refreshPerf(false),30000);

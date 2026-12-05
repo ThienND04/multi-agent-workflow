@@ -546,6 +546,26 @@ bug_blocked_by_task() {
   return 1
 }
 
+# clarify_exhausted <question_rel>: in lý do nếu câu hỏi kind: clarify đã hết số vòng (hops >= max_hops) mà to: chưa về Master
+clarify_exhausted() {
+  case "$1" in */questions/*) ;; *) return 1 ;; esac
+  [ -f "$W/$1" ] || return 1
+  [ "$(fm "$W/$1" kind)" = "clarify" ] || return 1
+  case "$(fm "$W/$1" status)" in open|answered) ;; *) return 1 ;; esac
+  _ce_hops=$(fm "$W/$1" hops)
+  case "$_ce_hops" in ''|*[!0-9]*) _ce_hops=0 ;; esac
+  _ce_max=$(fm "$W/$1" max_hops)
+  case "$_ce_max" in ''|*[!0-9]*) _ce_max=1 ;; esac
+  [ "$_ce_hops" -ge "$_ce_max" ] || return 1
+  _ce_to=$(fm "$W/$1" to)
+  [ -n "$_ce_to" ] && [ "$_ce_to" != "none" ] || return 1
+  _ce_fd=${1%%/*}
+  _ce_sm=$(fm "$W/$_ce_fd/SPEC.md" master)
+  [ "$_ce_to" != "$_ce_sm" ] || return 1
+  echo "$_ce_hops/$_ce_max"
+  return 0
+}
+
 # pingpong_reason <task_rel>: in lý do nếu task reopened bị ngắt mạch ping-pong, rỗng và trả 1 nếu bình thường.
 pingpong_reason() {
   case "$1" in */tasks/*) ;; *) return 1 ;; esac
@@ -1060,7 +1080,11 @@ lint_all() {
           case "$st" in
             answered|closed)
               grep -qE '^[-*> ]*[*_]*(Nguồn|NGUỒN|nguồn)[*_]*[[:space:]]*:' "$f" || echo "\`$rel\`: câu trả lời chưa có dòng \"Nguồn:\"" ;;
-          esac ;;
+          esac
+          _ce_lint=$(clarify_exhausted "$rel")
+          if [ -n "$_ce_lint" ]; then
+            echo "\`$rel\`: câu hỏi clarify đã hết vòng ($_ce_lint) nhưng vẫn to: $to, cần chuyển về Master ($sm)"
+          fi ;;
         */bugs/*)
           case "$st" in open|fixed|disputed) [ "$to" = "none" ] && echo "\`$rel\`: lỗi $st mà to: none, không ai cầm" ;; esac
           if [ "$st" = "disputed" ] && [ -n "$sm" ] && [ "$to" != "none" ] && [ "$to" != "$sm" ]; then
@@ -1506,6 +1530,9 @@ tick() {
               ;;
             */bugs/*)
               bug_blocked_by_task "$_cf_f" && continue
+              ;;
+            */questions/*)
+              [ -n "$(clarify_exhausted "$_cf_f")" ] && continue
               ;;
           esac
           printf '%s\n' "$_cf_f"

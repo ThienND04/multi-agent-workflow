@@ -20,6 +20,11 @@ const path = require('path');
 const cp = require('child_process');
 const crypto = require('crypto');
 
+let metricsMod = null;
+let learnMod = null;
+try { metricsMod = require('./metrics.js'); } catch {}
+try { learnMod = require('./learn.js'); } catch {}
+
 let port = 4300, DEMO = false;
 const argv = process.argv.slice(2);
 for (let i = 0; i < argv.length; i++) {
@@ -160,6 +165,18 @@ function demoSetup() {
     put('.run/coder-06.turn', `at=${t - 600} exit=1 reason=auth retry_after=0 files=0\n`);
     put('.run/slots/1/holder', `worktree=${base}\nunit=api\nat=${t - 1200}\n`);
     put('.run/slots/2/holder', `worktree=${path.join(base, 'worktree-da-xoa')}\nunit=worker\nat=${t - 5400}\n`);
+    // Dữ liệu Hiệu năng & Vòng học mẫu cho panel /api/metrics và /api/learn
+    put('.run/metrics.jsonl', [
+      { ts: t - 3600, agent: 'coder-03', role: 'coder', tool: 'claude', model: 'sonnet', feature: 'F-101', task: 'T-03', durationSec: 185, inTokens: 3200, outTokens: 900, cacheRead: 12800, cacheWrite: 600, stepsCount: 5, costUsd: 0.19, exit: 0, reason: 'ok' },
+      { ts: t - 1800, agent: 'tester-02', role: 'tester', tool: 'agy', model: 'gemini', feature: 'F-104', task: 'T-03', durationSec: 140, inTokens: null, outTokens: null, cacheRead: null, cacheWrite: null, stepsCount: 4, costUsd: null, exit: 0, reason: 'ok' },
+      { ts: t - 600, agent: 'coder-04', role: 'coder', tool: 'claude', model: 'sonnet', feature: 'F-104', task: 'T-03', durationSec: 75, inTokens: 1100, outTokens: 200, cacheRead: 2900, cacheWrite: 0, stepsCount: 2, costUsd: 0.06, exit: 1, reason: 'quota' },
+    ].map(line).join(''));
+    put('.run/transitions.jsonl', [
+      { ts: t - 2400, file: 'F-101-otp/tasks/T-04.md', feature: 'F-101', task: 'T-04', fromStatus: 'in_review', toStatus: 'in_test', fromTo: 'reviewer-01', toTo: 'tester-01', waitSec: 420 },
+      { ts: t - 1200, file: 'F-102-vod/tasks/T-01.md', feature: 'F-102', task: 'T-01', fromStatus: 'acceptance', toStatus: 'done', fromTo: 'owner', toTo: 'none', waitSec: 900 },
+    ].map(line).join(''));
+    put(f1 + '/bugs/B-01.md', doc({ id: 'B-01', title: 'Thiếu max độ dài DTO OTP', task: 'T-01', from: 'master-01', to: 'none', status: 'closed', kind: 'acceptance', missed_at: 'review', unit: 'api', pattern: 'dto-missing-max' }));
+    put(f4 + '/bugs/B-02.md', doc({ id: 'B-02', title: 'Chưa chặn chuỗi quá dài ở push title', task: 'T-03', from: 'master-02', to: 'none', status: 'closed', kind: 'acceptance', missed_at: 'review', unit: 'api', pattern: 'dto-missing-max' }));
   };
   let step = 0;
   const next = () => { try { scene(step % 5); } catch (e) { console.error(e.message); } step++; };
@@ -773,6 +790,22 @@ const server = http.createServer((req, res) => {
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
     return res.end(body);
   }
+  if (url === '/api/metrics') {
+    const q = new URL(req.url, 'http://127.0.0.1').searchParams;
+    const rawDays = q.get('days');
+    const days = rawDays !== null && /^\d+$/.test(rawDays) ? Number(rawDays) : 7;
+    const feature = (q.get('feature') || '').trim();
+    let body;
+    try { body = JSON.stringify(cachedMetrics(days, feature)); } catch (e) { res.writeHead(500); return res.end(String(e.message)); }
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+    return res.end(body);
+  }
+  if (url === '/api/learn') {
+    let body;
+    try { body = JSON.stringify(cachedLearn()); } catch (e) { res.writeHead(500); return res.end(String(e.message)); }
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+    return res.end(body);
+  }
   // Chỉ ba đường cố định, không ghép đường dẫn từ yêu cầu: không đọc được file nào ngoài monitor-ui/
   const UI_ROUTES = {
     '/': ['text/html', () => uiFile('index.html').replace('__UI_TOKEN__', UI_TOKEN)],
@@ -826,6 +859,36 @@ function uiScript() {
   const dir = path.join(UI_DIR, 'js');
   return fs.readdirSync(dir).filter(n => UI_JS_RE.test(n)).sort()
     .map(n => '// ===== ' + n + ' =====\n' + fs.readFileSync(path.join(dir, n), 'utf8')).join('\n');
+}
+
+const PERF_CACHE_TTL_MS = 5000;
+const metricsCache = new Map();
+const learnCache = { at: 0, data: null };
+
+function mtimeOf(f) {
+  try { return fs.statSync(f).mtimeMs; } catch { return 0; }
+}
+
+function cachedMetrics(days, feature) {
+  if (!metricsMod) return { days, feature: feature || null, totals: { turns: 0, failedTurns: 0, failureRatePct: 0, rotations: 0, durationSec: 0, stepsCount: 0, inTokens: null, outTokens: null, cacheRead: null, cacheWrite: null, cacheHitPct: null, costUsd: null }, byAgent: {}, byFeature: {}, quality: { fpy: { passedFirst: 0, total: 0, pct: null }, acceptance: { total: 0, byMissedAt: { spec: 0, review: 0, test: 0, other: 0 } } }, waitByRole: {}, bottleneck: null };
+  const stamp = `${mtimeOf(path.join(RUNDIR, 'metrics.jsonl'))}:${mtimeOf(path.join(RUNDIR, 'transitions.jsonl'))}`;
+  const key = `${days}|${feature}`;
+  const hit = metricsCache.get(key);
+  const now = Date.now();
+  if (hit && hit.stamp === stamp && now - hit.at < PERF_CACHE_TTL_MS) return hit.data;
+  const data = metricsMod.computeMetrics(W, { days, feature });
+  metricsCache.set(key, { at: now, stamp, data });
+  return data;
+}
+
+function cachedLearn() {
+  if (!learnMod) return { totalBugs: 0, byKind: {}, byMissedAt: { spec: 0, review: 0, test: 0, other: 0 }, byUnit: {}, repeatedPatterns: [], candidates: [], lensCounts: {} };
+  const now = Date.now();
+  if (learnCache.data && now - learnCache.at < PERF_CACHE_TTL_MS) return learnCache.data;
+  const data = learnMod.analyzeLearning(W);
+  learnCache.at = now;
+  learnCache.data = data;
+  return data;
 }
 
 // Phiên bản giao diện (v trong /api/state): băm tên, giờ sửa, cỡ của các file trang phục vụ (index.html, style.css,

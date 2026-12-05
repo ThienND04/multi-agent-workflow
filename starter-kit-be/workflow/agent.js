@@ -2517,26 +2517,49 @@ function pingpongWithAgents(id, files, teams) {
   return out;
 }
 
-// Việc đang có người làm thật: trừ việc bị luật đội giữ lại, việc ở agent hỏng công cụ và việc/bug bị ngắt mạch ping-pong
+// Câu hỏi clarify (hỏi kỹ thuật ngang hàng Coder <-> Reviewer/Tester) đã hết max_hops mà vẫn chưa về Master
+function clarifyExhaustedInfo(fileRec, masterId) {
+  if (!fileRec || !/\/questions\//.test(fileRec.rel)) return null;
+  const fm = fileRec.fm || {};
+  if (fm.kind !== 'clarify' || !['open', 'answered'].includes(fm.status)) return null;
+  const hops = Number(fm.hops) || 0;
+  const maxHops = fm.max_hops !== undefined && fm.max_hops !== '' ? Number(fm.max_hops) : 1;
+  const to = fm.to || 'none';
+  if (!Number.isFinite(maxHops) || hops < maxHops || to === 'none' || to === masterId) return null;
+  return { to, hops, maxHops };
+}
+
+function clarifyOverWithAgents(id, files, teams) {
+  const out = [];
+  for (const f of withAgents(id, files, teams)) {
+    const info = clarifyExhaustedInfo(f, id);
+    if (info) out.push({ file: f, ...info });
+  }
+  return out;
+}
+
+// Việc đang có người làm thật: trừ việc bị luật đội giữ lại, việc ở agent hỏng công cụ, việc bị ngắt mạch và clarify quá vòng
 function outWithAgents(id, files, teams) {
   const dead = new Set(deadWithAgents(id, files, teams).map(f => f.rel));
   const trippedList = pingpongWithAgents(id, files, teams).map(p => p.file);
   const tripped = new Set(trippedList.map(f => f.rel));
   const trippedTasks = new Set(trippedList.map(f => `${f.dir}|${f.fm.id || path.basename(f.rel, '.md')}`));
+  const clarifyOver = new Set(clarifyOverWithAgents(id, files, teams).map(c => c.file.rel));
   return withAgents(id, files, teams).filter(f => {
-    if (dead.has(f.rel) || tripped.has(f.rel)) return false;
+    if (dead.has(f.rel) || tripped.has(f.rel) || clarifyOver.has(f.rel)) return false;
     if (/\/bugs\//.test(f.rel) && f.fm.task && trippedTasks.has(`${f.dir}|${f.fm.task}`)) return false;
     return true;
   });
 }
 
 // Những gì cần báo Master: file to: Master (trạng thái của nó), việc bị luật đội giữ lại ("held:<người>"),
-// việc nằm ở agent hỏng công cụ ("dead:<agent>") và việc bị ngắt mạch ping-pong ("pingpong:<lý do>")
+// việc nằm ở agent hỏng công cụ ("dead:<agent>"), việc bị ngắt mạch ping-pong ("pingpong:<lý do>") và clarify hết vòng
 function alertsOf(id, files, teams) {
   const alerts = inboxOf(id, files);
   for (const f of heldByTeams(id, files, teams)) alerts.set(f.rel, `held:${f.fm.to}`);
   for (const f of deadWithAgents(id, files, teams)) alerts.set(f.rel, `dead:${f.fm.to}`);
   for (const p of pingpongWithAgents(id, files, teams)) alerts.set(p.file.rel, `pingpong:${p.reason}`);
+  for (const c of clarifyOverWithAgents(id, files, teams)) alerts.set(c.file.rel, `clarify:${c.to}`);
   return alerts;
 }
 
@@ -2591,6 +2614,9 @@ function printInboxPrompt(id, alerts, known) {
     } else if (st.startsWith('pingpong:')) {
       const reason = st.slice('pingpong:'.length);
       console.log(`- ${rel}: ngắt vòng lặp sửa lỗi (${reason}), watch.sh tạm dừng đánh thức Coder; kiểm tra lại SPEC/đổi model/tách việc rồi chạy sh workflow/watch.sh --reset-loop ${rel} (hoặc wake --force) (${seen})`);
+    } else if (st.startsWith('clarify:')) {
+      const who = st.slice('clarify:'.length);
+      console.log(`- ${rel}: câu hỏi clarify đã hết 1 hop nhưng vẫn to: ${who}; Master đọc và trả lời hoặc chuyển to: về Master (${seen})`);
     } else console.log(`- ${rel}: status ${st || '-'} (${seen})`);
   }
 }
@@ -2838,6 +2864,7 @@ module.exports = {
   readLoopCounters,
   readAgentMeta,
   routeTask,
+  clarifyExhaustedInfo,
   ctxTokensOf,
   failPatterns,
 };
