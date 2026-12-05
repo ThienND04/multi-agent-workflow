@@ -469,6 +469,159 @@ function readTeams() {
   return teams;
 }
 
+// Metadata năng lực/chi phí: dòng "#meta <ID>: tier=fast|strong model=<tên> cost=<1-3>" trong agents.txt.
+function readAgentMeta() {
+  const meta = new Map();
+  for (const raw of readText(AGENTS_FILE).split(/\r?\n/)) {
+    const trimmed = raw.trim();
+    if (!trimmed.startsWith('#meta')) continue;
+    const tokens = trimmed.split(/\s+/);
+    if (tokens[0] !== '#meta' || tokens.length < 3) continue;
+    const id = tokens[1].replace(/:$/, '');
+    if (!id) continue;
+    const entry = { tier: '', model: '', cost: 2 };
+    for (const tok of tokens.slice(2)) {
+      const eq = tok.indexOf('=');
+      if (eq <= 0) continue;
+      const k = tok.slice(0, eq).toLowerCase();
+      const v = tok.slice(eq + 1);
+      if (k === 'tier') entry.tier = v.toLowerCase();
+      else if (k === 'model') entry.model = v;
+      else if (k === 'cost') {
+        const n = Number(v);
+        if (Number.isFinite(n) && n > 0) entry.cost = n;
+      }
+    }
+    meta.set(id, entry);
+  }
+  return meta;
+}
+
+function modelLabelOfAgent(agent, meta) {
+  const m = meta.get(agent.id);
+  if (m && m.model) return m.model;
+  const flagModel = modelArgOf(splitShellArgs(agent.cmdLine));
+  return flagModel || firstCliOf(agent.cmdLine) || '';
+}
+
+function riskOfTask(taskFm, specFm) {
+  const rawRisk = String(taskFm.risk || '').trim().toLowerCase();
+  if (rawRisk === 'low' || rawRisk === 'high') return rawRisk;
+  if (rawRisk === 'med' || rawRisk === 'medium') return 'med';
+  const rawScore = String(specFm.score || '');
+  if (/cờ đỏ/i.test(rawScore)) return 'high';
+  const sm = rawScore.match(/\d+/);
+  if (sm) {
+    const score = Number(sm[0]);
+    if (score >= 7) return 'high';
+    if (score <= 3) return 'low';
+  }
+  return 'med';
+}
+
+function routeTask(taskArg) {
+  const rel = normalizeWorkflowRel(taskArg);
+  const abs = path.join(WORKFLOW_DIR, rel);
+  if (!fs.existsSync(abs)) fail(`Không tìm thấy file việc: ${rel}`, EXIT_ARGS);
+  const taskFm = frontmatter(readText(abs));
+  const dir = rel.split('/')[0];
+  const specFm = frontmatter(readText(path.join(WORKFLOW_DIR, dir, 'SPEC.md')));
+  const master = specFm.master || '';
+  const lane = specFm.lane || 'full';
+  const risk = riskOfTask(taskFm, specFm);
+
+  const agents = readAgents();
+  const teams = readTeams();
+  const meta = readAgentMeta();
+  const counters = readLoopCounters();
+
+  const eligible = role => agents.filter(a => {
+    if (a.role !== role) return false;
+    const head = teams.get(a.id);
+    return !master || !head || head === master;
+  });
+  const teamRank = a => (master && teams.get(a.id) === master ? 0 : 1);
+  const costOf = a => (meta.get(a.id) ? meta.get(a.id).cost : 2);
+  const tierOf = a => (meta.get(a.id) ? meta.get(a.id).tier : '');
+
+  const coders = eligible('coder').slice().sort((a, b) => {
+    const pref = risk === 'high' ? 'strong' : 'fast';
+    const ta = tierOf(a) === pref ? 0 : 1;
+    const tb = tierOf(b) === pref ? 0 : 1;
+    if (ta !== tb) return ta - tb;
+    if (teamRank(a) !== teamRank(b)) return teamRank(a) - teamRank(b);
+    return costOf(a) - costOf(b);
+  });
+  const pickedCoder = coders[0] || null;
+  const coderModel = pickedCoder ? modelLabelOfAgent(pickedCoder, meta) : '';
+
+  const pickDifferentModel = role => eligible(role).slice().sort((a, b) => {
+    const da = coderModel && modelLabelOfAgent(a, meta) === coderModel ? 1 : 0;
+    const db = coderModel && modelLabelOfAgent(b, meta) === coderModel ? 1 : 0;
+    if (da !== db) return da - db;
+    if (teamRank(a) !== teamRank(b)) return teamRank(a) - teamRank(b);
+    return costOf(a) - costOf(b);
+  })[0] || null;
+
+  const pickedReviewer = pickDifferentModel('reviewer');
+  const pickedTester = lane === 'quick' ? (master ? { id: master, role: 'master' } : null) : pickDifferentModel('tester');
+  const reviewMode = risk === 'low' ? 'trực tiếp' : 'skill';
+
+  const reopens = Math.max(Number(taskFm.reopen_count) || 0, counters.taskReopen.get(rel) || 0);
+  const curAssignee = taskFm.assignee || (pickedCoder ? pickedCoder.id : '');
+  const curMeta = meta.get(curAssignee);
+  let escalate = null;
+  if (reopens >= 2 && curMeta && curMeta.tier === 'fast') {
+    const strongCoder = eligible('coder').find(a => tierOf(a) === 'strong' && a.id !== curAssignee);
+    if (strongCoder) {
+      escalate = {
+        from: curAssignee,
+        to: strongCoder.id,
+        reason: `việc đã mở lại ${reopens} lần trên bậc fast`,
+      };
+    }
+  }
+
+  return {
+    file: rel,
+    master,
+    lane,
+    risk,
+    assignee: pickedCoder ? pickedCoder.id : null,
+    assigneeModel: coderModel || null,
+    reviewer: pickedReviewer ? pickedReviewer.id : null,
+    reviewerModel: pickedReviewer ? modelLabelOfAgent(pickedReviewer, meta) : null,
+    reviewMode,
+    tester: pickedTester ? pickedTester.id : null,
+    testerModel: pickedTester && pickedTester.cmdLine ? modelLabelOfAgent(pickedTester, meta) : null,
+    escalate,
+  };
+}
+
+function cmdRoute(argv) {
+  let taskFile = '';
+  let asJson = false;
+  for (const a of argv) {
+    if (a === '--json') asJson = true;
+    else if (a.startsWith('-')) fail(`Tham số không hiểu: ${a}`);
+    else if (!taskFile) taskFile = a;
+    else fail(`Dư tham số: ${a}`);
+  }
+  if (!taskFile) fail('Cách dùng: sh workflow/agent.sh route <đường dẫn file việc> [--json]');
+  const res = routeTask(taskFile);
+  if (asJson) {
+    console.log(JSON.stringify(res, null, 2));
+    return;
+  }
+  console.log(`Định tuyến ${res.file} (risk=${res.risk}, lane=${res.lane}):`);
+  console.log(`- assignee: ${res.assignee || '(không có)'}${res.assigneeModel ? ` [${res.assigneeModel}]` : ''}`);
+  console.log(`- reviewer: ${res.reviewer || '(không có)'}${res.reviewerModel ? ` [${res.reviewerModel}]` : ''} | Cách review: ${res.reviewMode}`);
+  console.log(`- tester:   ${res.tester || '(không có)'}${res.testerModel ? ` [${res.testerModel}]` : ''}`);
+  if (res.escalate) {
+    console.log(`! Đề xuất nâng bậc model: ${res.escalate.from} -> ${res.escalate.to} (${res.escalate.reason})`);
+  }
+}
+
 // Master cầm tính năng chứa file (dòng master: trong SPEC.md của thư mục F-…); '' nếu chưa ghi
 function featureMasterOf(rel, cache) {
   const dir = rel.split('/')[0];
@@ -2636,7 +2789,13 @@ Các lệnh:
   logs <id> [--lines <n>]
       Xem các dòng log gần nhất của agent.
   stop <id>
-      Dừng tiến trình đang chạy của agent (giữ nguyên session ID).`);
+      Dừng tiến trình đang chạy của agent (giữ nguyên session ID).
+  route <file việc> [--json]
+      Gợi ý assignee, reviewer, tester và Cách review theo risk + #meta trong agents.txt.
+  learn [--unit <u>] [--propose <u>] [--lint] [--json]
+      Tổng hợp vòng học từ bugs/, phát hiện mẫu lỗi lặp và ứng viên lens.
+  metrics [--days <n>] [--feature <F-NNN>] [--short] [--json]
+      Thống kê lượt chạy, chi phí token/USD, FPY và nút cổ chai theo vai.`);
 }
 
 async function main() {
@@ -2656,6 +2815,9 @@ async function main() {
   else if (cmd === 'wait') await cmdWait(rest);
   else if (cmd === 'inbox') await cmdInbox(rest);
   else if (cmd === 'say') cmdSay(rest);
+  else if (cmd === 'route') cmdRoute(rest);
+  else if (cmd === 'learn') require('./learn.js').runLearnCli(rest, WORKFLOW_DIR);
+  else if (cmd === 'metrics') require('./metrics.js').runMetricsCli(rest, WORKFLOW_DIR);
   else fail(`Lệnh không hợp lệ: '${cmd}'. Chạy 'sh workflow/agent.sh --help' để xem cách dùng.`);
 }
 
@@ -2674,6 +2836,8 @@ module.exports = {
   buildHandoffBrief,
   loopTrippedInfo,
   readLoopCounters,
+  readAgentMeta,
+  routeTask,
   ctxTokensOf,
   failPatterns,
 };

@@ -52,6 +52,7 @@ const HELP_TEXT = [
   '• /stop <id>: dừng agent đang chạy',
   '• /log <id>: vài dòng log cuối',
   '• /repos: repo và luồng việc (nhà chung)',
+  '• /metrics [7d|F-NNN]: chi phí, tỉ lệ pass lần 1 (FPY), nút cổ chai',
   '',
   'Agent chạy với quyền như khi watch.sh đánh thức: không agent nào push được.',
 ].join('\n');
@@ -393,6 +394,17 @@ function createBot(cfg, api) {
     return send(parts.join('\n\n'));
   }
 
+  async function showMetrics(arg) {
+    const args = ['metrics', '--short'];
+    for (const tok of String(arg || '').trim().split(/\s+/).filter(Boolean)) {
+      const dm = tok.match(/^(\d+)d$/i) || tok.match(/^(\d+)$/);
+      if (dm) args.push('--days', dm[1]);
+      else if (/^F-\d+$/i.test(tok)) args.push('--feature', tok.toUpperCase());
+    }
+    const r = await runAgentJs(args, 15000);
+    return send(r.code === 0 ? r.out.trim() || '(chưa có dữ liệu)' : `❌ ${cleanError(r.err)}`);
+  }
+
   async function handleCommand(cmd) {
     switch (cmd.name) {
       case 'start':
@@ -409,6 +421,7 @@ function createBot(cfg, api) {
       case 'stop': return simpleAgentCmd('stop', cmd.arg);
       case 'log': return ID_RE.test(cmd.arg) ? showLog(cmd.arg) : send('Cách dùng: /log <id>');
       case 'repos': return showRepos();
+      case 'metrics': return showMetrics(cmd.arg);
       default: return send(`Không hiểu lệnh /${cmd.name}. Gõ /help.`);
     }
   }
@@ -508,6 +521,7 @@ function createBot(cfg, api) {
       ['stop', 'Dừng agent đang chạy: /stop <id>'],
       ['log', 'Log cuối của agent: /log <id>'],
       ['repos', 'Repo và luồng việc'],
+      ['metrics', 'Chi phí, FPY, nút cổ chai: /metrics [7d|F-NNN]'],
       ['help', 'Cách dùng'],
     ].map(([command, description]) => ({ command, description }));
     await api.call('setMyCommands', { commands }).catch(e => log(`setMyCommands: ${e.message}`));
@@ -608,4 +622,4 @@ if (require.main === module) {
   main().catch(e => { log(`lỗi: ${e.message}`); process.exit(1); });
 }
 
-module.exports = { parseMentions, parseCommand, splitText };
+module.exports = { parseMentions, parseCommand, splitText, createBot };

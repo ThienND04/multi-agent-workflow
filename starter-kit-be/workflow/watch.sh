@@ -1081,6 +1081,8 @@ lint_all() {
   done
   lint_slots
   lint_port_offsets
+  lint_meta
+  lint_learn
   [ "$HOME_MODE" = 1 ] && lint_home
   lint_now
   lint_paused
@@ -1117,6 +1119,52 @@ lint_port_offsets() {
 }
 
 # Việc đang chạy (chưa xong) mà dùng chung số slot thì tranh cổng và DB tạm của nhau.
+# lint_meta: khi agents.txt có dòng "#meta <ID>: tier=fast|strong model=<tên> cost=<1-3>", nhắc bằng dòng "~ " nếu
+# Coder trùng model với Reviewer/Tester hoặc việc risk: high đang giao cho bậc fast. Không có #meta thì im hoàn toàn.
+meta_lookup() {
+  case "$2" in
+    *" $1="*) _ml_v=${2#*" $1="}; echo "${_ml_v%% *}" ;;
+  esac
+}
+lint_meta() {
+  grep -q '^#meta[[:space:]]' "$AGENTS" 2>/dev/null || return 0
+  _lm_models=$(awk '{ sub(/\r$/, "") } $1 == "#meta" && NF >= 3 { id=$2; sub(/:$/, "", id); for (i=3; i<=NF; i++) if ($i ~ /^model=/) { printf " %s=%s", id, substr($i, 7); break } } END { printf " " }' "$AGENTS")
+  _lm_tiers=$(awk '{ sub(/\r$/, "") } $1 == "#meta" && NF >= 3 { id=$2; sub(/:$/, "", id); for (i=3; i<=NF; i++) if ($i ~ /^tier=/) { printf " %s=%s", id, tolower(substr($i, 6)); break } } END { printf " " }' "$AGENTS")
+  for _lm_fd in "$W"/F-*/; do
+    [ -d "$_lm_fd" ] || continue
+    _lm_fd=${_lm_fd%/}
+    _lm_sst=""
+    [ -f "$_lm_fd/SPEC.md" ] && _lm_sst=$(fm "$_lm_fd/SPEC.md" status)
+    case "$_lm_sst" in draft|done) continue ;; esac
+    for _lm_f in "$_lm_fd"/tasks/*.md; do
+      [ -f "$_lm_f" ] || continue
+      _lm_st=$(fm "$_lm_f" status)
+      case "$_lm_st" in verified|done) continue ;; esac
+      _lm_rel=${_lm_f#$W/}
+      _lm_asg=$(fm "$_lm_f" assignee)
+      _lm_rev=$(fm "$_lm_f" reviewer)
+      _lm_tst=$(fm "$_lm_f" tester)
+      _lm_rsk=$(fm "$_lm_f" risk | tr '[:upper:]' '[:lower:]')
+      _lm_ma=$(meta_lookup "$_lm_asg" "$_lm_models")
+      _lm_mr=$(meta_lookup "$_lm_rev" "$_lm_models")
+      _lm_mt=$(meta_lookup "$_lm_tst" "$_lm_models")
+      _lm_ta=$(meta_lookup "$_lm_asg" "$_lm_tiers")
+      [ -n "$_lm_ma" ] && [ -n "$_lm_mr" ] && [ "$_lm_ma" = "$_lm_mr" ] && echo "~ \`$_lm_rel\`: $_lm_asg và $_lm_rev dùng chung model ($_lm_ma) theo #meta"
+      [ -n "$_lm_ma" ] && [ -n "$_lm_mt" ] && [ "$_lm_asg" != "$_lm_tst" ] && [ "$_lm_ma" = "$_lm_mt" ] && echo "~ \`$_lm_rel\`: $_lm_asg và $_lm_tst dùng chung model ($_lm_ma) theo #meta"
+      [ "$_lm_rsk" = "high" ] && [ "$_lm_ta" = "fast" ] && echo "~ \`$_lm_rel\`: việc risk: high đang giao cho $_lm_asg (tier=fast theo #meta)"
+    done
+  done
+}
+
+lint_learn() {
+  [ -f "$W/learn.js" ] && command -v node >/dev/null 2>&1 || return 0
+  for _ll_b in "$W"/F-*/bugs/*.md; do
+    [ -f "$_ll_b" ] || continue
+    node "$W/learn.js" --lint 2>/dev/null
+    return 0
+  done
+}
+
 lint_slots() {
   for f in "$W"/F-*/tasks/*.md; do
     [ -f "$f" ] || continue
