@@ -89,7 +89,7 @@ test('monitor --demo: trang có nút và bảng chú thích, nút báo khi cần
 
 // Phần tử giả: ghi lại con được thêm (kids) để đọc chữ của cả khu (textOf)
 function fakeEl() {
-  const style = { setProperty(k, v) { style[k] = v; } };
+  const style = { setProperty(k, v) { style[k] = v; }, removeProperty(k) { delete style[k]; } };
   const cls = new Set();
   return {
     kids: [], get childNodes() { return this.kids; }, get innerHTML() { return textOf(this); },
@@ -442,10 +442,10 @@ test('monitor-ui: lượt hỏng (.turn), bảng Slot đang giữ, làm nổi b�
   assert.deepEqual(logFiltered.lines, ['ERROR timeout']);
 });
 
-test('monitor --demo: HTML có thanh menu 5 tab, 5 panel, nút Cài đặt và giữ nguyên các ID cũ', async t => {
+test('monitor --demo: HTML có Web Header, Status Bar, thanh menu 5 tab, 5 panel, nút Cài đặt và giữ nguyên các ID cũ', async t => {
   const { port } = await startDemoCopy(t);
   const html = await getText(port, '/');
-  for (const id of ['mainNav', 'navCollapse', 'ovBackdrop', 'bSettings', 'settings', 'settingsClose', 'mgrAddToggle', 'mgrFilter', 'filesFilter', 'needEmpty', 'opsEmpty',
+  for (const id of ['topHeader', 'statusBar', 'splitShowBtn', 'splitResizer', 'mainNav', 'navCollapse', 'ovBackdrop', 'bSettings', 'settings', 'settingsClose', 'mgrAddToggle', 'mgrFilter', 'filesFilter', 'needEmpty', 'opsEmpty',
     'tab-office', 'tab-need', 'tab-mgr', 'tab-files', 'tab-ops',
     'panel-office', 'panel-need', 'panel-mgr', 'panel-files', 'panel-ops',
     'needBox', 'mgrBox', 'slotsBox', 'perfBox', 'files']) {
@@ -542,4 +542,52 @@ test('monitor-ui: switchTab, 3 chế độ bố cục (tabs/sidebar/overlay), co
   assert.equal(app.run(`filterFeatureItems(S.features, {q:'', mode:'open'}).length`), 1);
   assert.equal(app.run(`filterFeatureItems(S.features, {q:'', mode:'delivered'}).length`), 1);
   assert.equal(app.run(`filterFeatureItems(S.features, {q:'otp', mode:'all'}).length`), 1);
+
+  // Chế độ Chia đôi (split): tự mở cột công cụ khi từ office chuyển sang split; ẩn/hiện cột công cụ và đổi bên
+  app.run(`switchTab('office'); setLayout('split', true);`);
+  assert.notEqual(app.run('ACTIVE_TAB'), 'office', 'chuyển sang split từ office phải tự mở cột công cụ');
+  assert.equal(app.el('#panel-office').hidden, false);
+  assert.equal(app.el('#panel-' + app.run('ACTIVE_TAB')).hidden, false);
+  assert.equal(app.ctx.document.body.classList.contains('split-collapsed'), false);
+  assert.equal(app.el('#splitShowBtn').hidden, true);
+  // Ẩn cột công cụ bằng switchTab('office') hoặc bấm lại tab đang mở
+  assert.equal(app.el('#splitResizer').hidden, false, 'đang mở 2 cột split: hiện thanh kéo #splitResizer');
+  app.run(`switchTab('office');`);
+  assert.equal(app.ctx.document.body.classList.contains('split-collapsed'), true);
+  assert.equal(app.el('#panel-office').hidden, false);
+  assert.equal(app.el('#splitShowBtn').hidden, false);
+  assert.equal(app.el('#splitResizer').hidden, true, 'khi ẩn cột công cụ: ẩn thanh kéo #splitResizer');
+  // Đổi bên (splitFlip) và mở lại cột công cụ + kiểm tra splitPx áp lên --split-w
+  app.run(`PREFS.splitFlip=true; PREFS.splitPx=440; applyLayoutPrefs(true); switchTab('mgr');`);
+  assert.equal(app.ctx.document.body.classList.contains('split-flip'), true);
+  assert.equal(app.el('#panel-mgr').hidden, false);
+  assert.equal(app.ctx.document.documentElement.style['--split-w'], '440px');
+  app.run(`PREFS.splitPx=0; applyLayoutPrefs(false);`);
+  assert.equal(app.ctx.document.documentElement.style['--split-w'], undefined);
+  app.run(`switchTab('mgr', { toggle: true });`);
+  assert.equal(app.run('ACTIVE_TAB'), 'office', 'bấm lại tab đang mở ở mode split -> ẩn cột công cụ');
+
+  // Cỡ Văn phòng (sceneZoom) & Status Bar & ẩn tạm Banner
+  assert.equal(app.run('sceneZoomVal()'), 0.8);
+  app.run(`setSceneZoom('large', true);`);
+  assert.equal(app.ctx.document.body.dataset.zoom, 'large');
+  assert.equal(app.run('sceneZoomVal()'), 1);
+  app.run(`PREFS.statusBar=false; applyLayoutPrefs(false);`);
+  assert.equal(app.el('#statusBar').hidden, true);
+
+  // Chống nhiễu (Anti-Alarm Fatigue): cảnh báo tô lên .navCnt, không tô cả nút .navTab
+  app.run(`renderBadges();`);
+  assert.equal(app.el('#tab-need').classList.contains('bad'), false, '.navTab không tự tô nền đỏ');
+  assert.equal(app.el('#cnt-need').classList.contains('bad'), true, 'chỉ chip đếm #cnt-need giữ màu cảnh báo');
+  assert.equal(app.el('#tab-mgr').classList.contains('bad'), false, '.navTab mgr không tự tô nền đỏ');
+  assert.equal(app.el('#cnt-mgr').classList.contains('bad'), true, 'chỉ chip đếm #cnt-mgr giữ màu lỗi');
+
+  // Banner hành động trực tiếp: khi watch.sh dead phải có nút "Chép --restart"
+  app.run(`S.watch={state:'dead',at:Date.now()-60000}; BANNER_DISMISSED_SIG=''; setLayout('tabs', true); switchTab('office'); banner();`);
+  assert.equal(app.el('#banner').hidden, false);
+  assert.match(textOf(app.el('#banner')), /Chép --restart/, 'watch.sh ngừng phải có nút chép lệnh restart ngay trên banner');
+  app.run(`$('#banner').kids.find(k=>k.onclick&&k.textContent==='✕').onclick({stopPropagation(){}});`);
+  assert.equal(app.el('#banner').hidden, true, 'bấm ✕ ẩn tạm banner cho cảnh báo hiện tại');
+  app.run(`S.agents[2].paused=true; banner();`);
+  assert.equal(app.el('#banner').hidden, false, 'có cảnh báo mới thì banner hiện lại');
 });

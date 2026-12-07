@@ -4,20 +4,15 @@
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/ui/style.css">
 </head>
-<body data-layout="tabs"><main>
-<header class="pix">
-<div class="headTop">
-<div class="headBrand"><h1 id="proj">VĂN PHÒNG AGENT</h1><label class="scopeSel" id="scopeBox" hidden>Xem<select id="fScope" aria-label="Lọc theo luồng việc hoặc repo"></select></label></div>
-<div class="headCtrl"><span class="badge" id="bWatch"></span><span class="badge" id="bConn">…</span><button type="button" class="badge hbtn" id="bNotify" aria-pressed="false">Báo khi cần bạn<span id="notifyState" aria-hidden="true">: tắt</span></button><button type="button" class="badge hbtn" id="bSettings" aria-expanded="false" aria-controls="settings"><span class="hicon" aria-hidden="true">≡</span>CÀI ĐẶT</button><button type="button" class="badge hbtn" id="bHelp" aria-expanded="false" aria-controls="help"><span class="hicon" aria-hidden="true">?</span>CHÚ THÍCH</button></div>
-</div>
-<div class="badges headStats"><button type="button" class="badge bjump" id="bFeat"></button><button type="button" class="badge bjump" id="bRun"></button><button type="button" class="badge bjump" id="bNeed"></button><button type="button" class="badge bjump" id="bTurn" hidden></button><button type="button" class="badge bjump" id="bSlot" hidden></button></div>
-</header>
-<div class="workspace">
-<nav class="pix navBar" id="mainNav" aria-label="Menu màn hình">
+<body data-layout="tabs" data-zoom="compact" data-split-ratio="auto"><main>
+<header class="webHeader" id="topHeader">
+<div class="hdrBrand"><span class="brandMark" aria-hidden="true"></span><h1 id="proj">VĂN PHÒNG</h1><label class="scopeSel" id="scopeBox" hidden title="Lọc theo luồng việc hoặc repo"><select id="fScope" aria-label="Lọc theo luồng việc hoặc repo"></select></label></div>
+<button type="button" class="badge hbtn splitShowBtn" id="splitShowBtn" hidden title="Mở bảng công cụ (Alt+\)">▶ Công cụ</button>
+<nav class="navBar" id="mainNav" aria-label="Menu màn hình">
 <button type="button" class="btn navToggle" id="navCollapse" aria-pressed="false" title="Thu gọn hoặc mở rộng menu bên trái">◀ Thu gọn</button>
 <div class="navList" role="tablist" aria-label="Mục màn hình">
 <button type="button" class="navTab on" role="tab" id="tab-office" data-tab="office" aria-controls="panel-office" aria-selected="true" title="Văn phòng pixel (Alt+1)">
-<svg class="navIco" viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><rect x="1" y="2" width="10" height="8" fill="none"/><rect x="1" y="2" width="10" height="2" fill="currentColor"/><rect x="1" y="4" width="1" height="6" fill="currentColor"/><rect x="10" y="4" width="1" height="6" fill="currentColor"/><rect x="3" y="6" width="2" height="2" fill="currentColor"/><rect x="7" y="6" width="2" height="2" fill="currentColor"/><rect x="5" y="7" width="2" height="3" fill="currentColor"/></svg>
+<svg class="navIco" viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><rect x="1" y="2" width="10" height="2" fill="currentColor"/><rect x="1" y="4" width="1" height="6" fill="currentColor"/><rect x="10" y="4" width="1" height="6" fill="currentColor"/><rect x="3" y="6" width="2" height="2" fill="currentColor"/><rect x="7" y="6" width="2" height="2" fill="currentColor"/><rect x="5" y="7" width="2" height="3" fill="currentColor"/></svg>
 <span class="navLbl">Văn phòng</span></button>
 <button type="button" class="navTab" role="tab" id="tab-need" data-tab="need" aria-controls="panel-need" aria-selected="false" title="Việc đang chờ bạn (Alt+2)">
 <svg class="navIco" viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><rect x="5" y="1" width="2" height="6" fill="currentColor"/><rect x="5" y="9" width="2" height="2" fill="currentColor"/><rect x="2" y="2" width="1" height="8" fill="currentColor"/><rect x="9" y="2" width="1" height="8" fill="currentColor"/></svg>
@@ -33,8 +28,10 @@
 <span class="navLbl">Vận hành</span><span class="navCnt" id="cnt-ops" hidden></span></button>
 </div>
 </nav>
-<div class="workArea">
-<section class="pix banner" id="banner" hidden></section>
+<div class="hdrCtrl"><span class="badge" id="bWatch"></span><button type="button" class="badge hbtn" id="bNotify" aria-pressed="false" aria-label="Báo khi cần bạn"><svg class="navIco" viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><rect x="5" y="1" width="2" height="1" fill="currentColor"/><rect x="3" y="2" width="6" height="2" fill="currentColor"/><rect x="2" y="4" width="8" height="4" fill="currentColor"/><rect x="1" y="8" width="10" height="1" fill="currentColor"/><rect x="5" y="10" width="2" height="1" fill="currentColor"/></svg><span>Báo</span><span id="notifyState" aria-hidden="true">: tắt</span></button><button type="button" class="badge hbtn" id="bSettings" aria-expanded="false" aria-controls="settings" title="Cài đặt giao diện"><span class="hicon" aria-hidden="true">≡</span><span class="hbtnLbl">Cài đặt</span></button><button type="button" class="badge hbtn" id="bHelp" aria-expanded="false" aria-controls="help" title="Chú thích văn phòng"><span class="hicon" aria-hidden="true">?</span><span class="hbtnLbl">Chú thích</span></button></div>
+</header>
+<div class="workArea" id="workArea">
+<section class="banner" id="banner" hidden></section>
 <div class="ovBackdrop" id="ovBackdrop" hidden></div>
 <div class="panels" id="panels">
 <div class="tabPanel" id="panel-office" role="tabpanel" aria-labelledby="tab-office" data-tab="office">
@@ -52,14 +49,14 @@
 </section>
 </div>
 <div class="tabPanel" id="panel-need" role="tabpanel" aria-labelledby="tab-need" data-tab="need" hidden>
-<div class="ovHead"><h2>Cần bạn</h2><button type="button" class="btn ovClose" data-ov-close aria-label="Đóng bảng Cần bạn">✕</button></div>
+<div class="ovHead"><h2>Cần bạn</h2><button type="button" class="btn ovClose" data-ov-close aria-label="Đóng hoặc ẩn bảng Cần bạn">✕</button></div>
 <div class="ovBody">
 <section class="pix need" id="needBox"><h2>Cần bạn</h2><div id="need"></div></section>
 <section class="pix emptyBox" id="needEmpty" hidden><p class="emptyTitle">Mọi thứ đang chạy trơn tru</p><p class="muted">Hiện không có việc hay câu hỏi nào đang chờ Đại ca.</p></section>
 </div>
 </div>
 <div class="tabPanel" id="panel-mgr" role="tabpanel" aria-labelledby="tab-mgr" data-tab="mgr" hidden>
-<div class="ovHead"><h2>Quản lý Agent &amp; Session</h2><button type="button" class="btn ovClose" data-ov-close aria-label="Đóng bảng Quản lý Agent">✕</button></div>
+<div class="ovHead"><h2>Quản lý Agent &amp; Session</h2><button type="button" class="btn ovClose" data-ov-close aria-label="Đóng hoặc ẩn bảng Quản lý Agent">✕</button></div>
 <div class="ovBody">
 <section class="pix" id="mgrBox" data-key="mgr">
 <div class="secHead"><h2>Quản lý Agent &amp; Session</h2><button type="button" class="btn pri" id="mgrAddToggle" aria-expanded="false" aria-controls="mgrForm">+ Thêm Agent</button></div>
@@ -79,24 +76,28 @@
 </div>
 </div>
 <div class="tabPanel" id="panel-files" role="tabpanel" aria-labelledby="tab-files" data-tab="files" hidden>
-<div class="ovHead"><h2>File của từng tính năng</h2><button type="button" class="btn ovClose" data-ov-close aria-label="Đóng danh sách file">✕</button></div>
+<div class="ovHead"><h2>File của từng tính năng</h2><button type="button" class="btn ovClose" data-ov-close aria-label="Đóng hoặc ẩn danh sách file">✕</button></div>
 <div class="ovBody">
 <section class="pix" id="filesBox" data-key="files"><h2>File của từng tính năng</h2><div class="filterBar" id="filesFilter"></div><div id="files"></div></section>
 </div>
 </div>
 <div class="tabPanel" id="panel-ops" role="tabpanel" aria-labelledby="tab-ops" data-tab="ops" hidden>
-<div class="ovHead"><h2>Vận hành · Slot &amp; Hiệu năng</h2><button type="button" class="btn ovClose" data-ov-close aria-label="Đóng bảng Vận hành">✕</button></div>
+<div class="ovHead"><h2>Vận hành · Slot &amp; Hiệu năng</h2><button type="button" class="btn ovClose" data-ov-close aria-label="Đóng hoặc ẩn bảng Vận hành">✕</button></div>
 <div class="ovBody">
 <section class="pix" id="slotsBox" data-key="slots" hidden><h2>Slot đang giữ</h2><div id="slotsList"></div></section>
 <section class="pix" id="perfBox" data-key="perf" hidden><h2>Hiệu năng &amp; Vòng học</h2><div id="perfBody"></div></section>
 <section class="pix emptyBox" id="opsEmpty" hidden><p class="emptyTitle">Chưa có dữ liệu vận hành</p><p class="muted">Hiện không có slot nào đang giữ và chưa ghi nhận lượt chạy/vòng học nào.</p></section>
 </div>
 </div>
+<div class="splitResizer" id="splitResizer" role="separator" aria-orientation="vertical" aria-label="Kéo để chỉnh tỉ lệ chia đôi (nháy đúp để về tự động)" title="Kéo để chỉnh tỉ lệ · Nháy đúp để về tự động" hidden></div>
 </div>
 <p class="muted footNote">Tự làm mới 3 giây một lần. Phím tắt Alt+1…Alt+5 đổi mục. Bấm vào nhân vật để xem chi tiết hoặc trò chuyện.</p>
 </div>
-</div>
 </main>
+<footer class="statusBar" id="statusBar" aria-label="Thanh trạng thái">
+<div class="sbStats"><button type="button" class="badge bjump" id="bFeat"></button><button type="button" class="badge bjump" id="bRun"></button><button type="button" class="badge bjump" id="bNeed"></button><button type="button" class="badge bjump" id="bTurn" hidden></button><button type="button" class="badge bjump" id="bSlot" hidden></button></div>
+<div class="sbMeta"><span class="badge" id="bConn">…</span><span class="sbHint">Alt+1…5</span></div>
+</footer>
 <section class="pix" id="detail" role="region" aria-labelledby="detailTitle"></section>
 <section class="pix" id="help" role="region" aria-labelledby="helpTitle" hidden><div class="helpHead"><h2 id="helpTitle" tabindex="-1">Chú thích văn phòng</h2>
 <button type="button" class="btn" id="helpClose" aria-label="Đóng chú thích">Đóng</button></div><div id="helpBody"></div></section>

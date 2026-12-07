@@ -80,7 +80,9 @@ const W_MIN=720, AX_FROM_RIGHT=68, BR_GAP=12, LX_BASE=24;
 // Mật độ: SCENE_UPX điểm ảnh màn hình mỗi đơn vị cảnh (như cảnh cũ 720 đơn vị ở khung 1200px). Cảnh cao quá màn hình thì
 // thử nhỏ dần theo FIT_SCALES (rộng thêm đơn vị, dãy bàn xếp được nhiều hơn, cảnh thấp lại) nhưng không dưới 0.8: chữ 7 đơn vị
 // còn khoảng 9px. FIT_VIEW: phần chiều cao cửa sổ dành cho cảnh (chừa thanh nút dưới cảnh). SCENE_MIN_PX khớp min-width CSS
-const SCENE_UPX=1200/W_MIN, FIT_SCALES=[1,.9,.8], FIT_VIEW=.92, SCENE_MIN_PX=900;
+const SCENE_UPX=1200/W_MIN, FIT_SCALES=[1,.9,.8], FIT_VIEW=.82, SCENE_MIN_PX=900, SCENE_MIN_SPLIT_PX=740;
+const SCENE_ZOOM_MAP={compact:.8,medium:.9,large:1};
+const sceneZoomVal=()=>SCENE_ZOOM_MAP[typeof PREFS==='object'&&PREFS.sceneZoom]||.8;
 // Phòng chờ cột trái (cảnh đủ rộng): người rảnh ngoài sức chứa cây nước, Master rảnh thật ngồi sofa ở đây. WR_X0: mép trái
 // cột (lối dọc chó mèo XL và lối người đi chơi chạy bên trái nó), WR_W: rộng cột; cảnh hẹp hơn WR_MIN_W thì dùng góc nghỉ
 // dưới cùng (chỉ vài chỗ). WR_PITCH: một hàng sofa (bong bóng trên đầu tới hai hàng biển tên so le dưới sofa)
@@ -322,10 +324,12 @@ function isSceneVisible(){const p=$('#panel-office');return !p||!p.dataset||p.da
 function fitScene(blocks,free){
  const box=$('.sceneScroll'),raw=(box&&box.clientWidth)||0;
  if(raw>0)LAST_SCENE_CW=raw;
- const cw=raw||LAST_SCENE_CW||1200,spx=Math.max(cw,SCENE_MIN_PX),vh=window.innerHeight||0;
+ const minPx=(typeof PREFS==='object'&&PREFS.layout==='split')?SCENE_MIN_SPLIT_PX:SCENE_MIN_PX;
+ const upx=SCENE_UPX*sceneZoomVal();
+ const cw=raw||LAST_SCENE_CW||1200,spx=Math.max(cw,minPx),vh=window.innerHeight||0;
  let k=1;
- for(const s of FIT_SCALES){const p=planAt(spx/(SCENE_UPX*s),blocks,free);if(vh&&p.fp.H*spx/W<=vh*FIT_VIEW){k=s;break}}
- return planAt(spx/(SCENE_UPX*k),blocks,free);
+ for(const s of FIT_SCALES){const p=planAt(spx/(upx*s),blocks,free);if(vh&&p.fp.H*spx/W<=vh*FIT_VIEW){k=s;break}}
+ return planAt(spx/(upx*k),blocks,free);
 }
 // Đổi cỡ cửa sổ: dựng lại khi thôi kéo RESIZE_MS. Bề rộng cảnh đổi thì người đi chơi, quản đốc về chỗ ngay (đường đi cũ theo
 // toạ độ cũ có thể băng qua bàn ở bố cục mới); chó mèo thì setGraph tự đặt lại lên lối mới
