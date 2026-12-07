@@ -25,8 +25,8 @@ const hms=t=>new Date(t).toLocaleTimeString('vi-VN',{hour12:false});
 const whenOf=t=>{const d=new Date(t);return d.toDateString()===new Date().toDateString()?hm(t):String(d.getDate()).padStart(2,'0')+'/'+String(d.getMonth()+1).padStart(2,'0')};
 // Dòng .now không đổi lâu hơn ngần này: phiên Master có thể đã đóng mà chưa xoá dòng
 const STALE_NOW_MS=2*3600e3;
-// Tới mục Cần bạn: cuộn tới và đưa cả tiêu điểm vào đó, để Tab tiếp theo đi vào các mục cần bạn chứ không quay về văn phòng
-const toNeed=()=>{const nb=$('#needBox');if(nb.hidden)return;nb.scrollIntoView({behavior:MOTION_OK?'smooth':'auto',block:'start'});nb.tabIndex=-1;nb.focus({preventScroll:true})};
+// Tới mục Cần bạn: chuyển sang tab Cần bạn (nếu có hệ thống menu), cuộn tới và đưa tiêu điểm vào đó
+const toNeed=()=>{if(typeof switchTab==='function')switchTab('need',{scroll:false});const nb=$('#needBox'),ne=$('#needEmpty');const target=nb&&!nb.hidden?nb:ne;if(!target||target.hidden)return;if(typeof target.scrollIntoView==='function')target.scrollIntoView({behavior:MOTION_OK?'smooth':'auto',block:'start'});target.tabIndex=-1;target.focus({preventScroll:true})};
 const onActivate=fn=>e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();fn()}};
 // Trang làm mới 3 giây một lần: chỉ dựng lại khu HTML khi dữ liệu của nó đổi, và không dựng lại khi bạn đang bôi đen
 // chữ trong đó (để chép được lệnh, hướng dẫn); giữ vị trí cuộn của các khung có thanh cuộn.

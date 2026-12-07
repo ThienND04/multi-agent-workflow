@@ -90,11 +90,19 @@ test('monitor --demo: trang có nút và bảng chú thích, nút báo khi cần
 // Phần tử giả: ghi lại con được thêm (kids) để đọc chữ của cả khu (textOf)
 function fakeEl() {
   const style = { setProperty(k, v) { style[k] = v; } };
+  const cls = new Set();
   return {
     kids: [], get childNodes() { return this.kids; }, get innerHTML() { return textOf(this); },
     addEventListener() {}, setAttribute() {}, removeAttribute() {}, getAttribute: () => null,
     appendChild(k) { this.kids.push(k); }, append(...ks) { this.kids.push(...ks); }, replaceChildren(...ks) { this.kids = ks; },
-    classList: { toggle() {}, add() {}, remove() {}, contains: () => false }, style, dataset: {},
+    insertAdjacentHTML() {}, scrollIntoView() {},
+    classList: {
+      toggle(c, f) { const on = f !== undefined ? !!f : !cls.has(c); if (on) cls.add(c); else cls.delete(c); return on; },
+      add(...cs) { cs.forEach(c => cls.add(c)); },
+      remove(...cs) { cs.forEach(c => cls.delete(c)); },
+      contains: c => cls.has(c),
+    },
+    style, dataset: {},
     querySelector: () => null, querySelectorAll: () => [], contains: () => false, focus() {}, hidden: true, textContent: '', value: '',
   };
 }
@@ -117,11 +125,12 @@ function loadApp() {
   localStorage.setItem('monitor.notify', 'on');
   const ctx = {
     window: { addEventListener() {}, scrollY: 0, innerHeight: 900, focus() {} },
-    document: { querySelector: byId, getElementById: byId, querySelectorAll: () => [], addEventListener() {}, createElementNS: fakeEl,
+    document: { querySelector: byId, getElementById: byId, querySelectorAll: () => [], addEventListener() {}, dispatchEvent() {}, createElementNS: fakeEl,
       createElement: fakeEl, createTextNode: t => ({ textContent: t }), body: fakeEl(), documentElement: fakeEl(), hidden: false, activeElement: null },
     console, navigator: {}, location: { search: '', hash: '', reload: () => reloads.push(Date.now()) }, matchMedia: () => ({ matches: false, addEventListener() {} }),
     setInterval() {}, setTimeout() {}, clearTimeout() {}, requestAnimationFrame() {}, performance: { now: () => 0 },
     fetch: () => new Promise(() => {}), localStorage, sessionStorage: store(), getSelection: () => null,
+    CustomEvent: function (type, opts) { return { type, ...(opts || {}) }; },
     Notification: FakeNotification, URLSearchParams, URL, UI_TOKEN: 'x',
   };
   vm.createContext(ctx);
@@ -431,4 +440,106 @@ test('monitor-ui: lượt hỏng (.turn), bảng Slot đang giữ, làm nổi b�
   assert.equal(logFiltered.total, 3);
   assert.equal(logFiltered.matched, 1);
   assert.deepEqual(logFiltered.lines, ['ERROR timeout']);
+});
+
+test('monitor --demo: HTML có thanh menu 5 tab, 5 panel, nút Cài đặt và giữ nguyên các ID cũ', async t => {
+  const { port } = await startDemoCopy(t);
+  const html = await getText(port, '/');
+  for (const id of ['mainNav', 'navCollapse', 'ovBackdrop', 'bSettings', 'settings', 'settingsClose', 'mgrAddToggle', 'mgrFilter', 'filesFilter', 'needEmpty', 'opsEmpty',
+    'tab-office', 'tab-need', 'tab-mgr', 'tab-files', 'tab-ops',
+    'panel-office', 'panel-need', 'panel-mgr', 'panel-files', 'panel-ops',
+    'needBox', 'mgrBox', 'slotsBox', 'perfBox', 'files']) {
+    assert.ok(html.includes('id="' + id + '"'), 'thiếu phần tử #' + id);
+  }
+});
+
+test('monitor-ui: switchTab, 3 chế độ bố cục (tabs/sidebar/overlay), compact banner, toNeed/openFeature và bộ lọc Agent/File', () => {
+  const app = loadApp();
+  // Gán dataset.tab cho 5 panel để kiểm tra ẩn/hiện chính xác trong VM
+  app.run(`
+    const owEl=$('#owner');$('#office').querySelector=s=>s==='#owner'?owEl:null;
+    ['office','need','mgr','files','ops'].forEach(k=>{const p=$('#panel-'+k);p.dataset.tab=k;});
+    S={project:'du-an',hasWorkflow:true,owner:[],masters:[],anomalies:[],watch:{state:'running',at:Date.now()},
+      agents:[
+        {id:'master-01',role:'master',mode:'manual',cliTool:'',running:false,paused:false,pending:[],note:''},
+        {id:'coder-01',role:'coder',mode:'auto',cliTool:'claude',running:true,paused:false,pending:[],note:'sonnet'},
+        {id:'coder-02',role:'coder',mode:'auto',cliTool:'claude',running:false,paused:true,pending:[],note:'',lastTurn:{at:Date.now()-1000,exit:1,reason:'auth'}}
+      ],
+      features:[
+        {dir:'F-01-a',id:'F-01',title:'Auth OTP',status:'in_dev',stream:'auth',repos:['api'],master:'master-01',members:['master-01','coder-01'],items:[{file:'SPEC.md',title:'OTP'}]},
+        {dir:'F-02-b',id:'F-02',title:'Export CSV',status:'delivered',stream:'',repos:[],master:'master-01',members:['master-01'],items:[]},
+        {dir:'F-03-c',id:'F-03',title:'Old Done',status:'done',stream:'',repos:[],master:'master-01',members:['master-01'],items:[]}
+      ]};
+    S._all=S.features;
+  `);
+
+  // Mặc định tabs + ACTIVE_TAB = office
+  app.run(`switchTab('office')`);
+  assert.equal(app.run('PREFS.layout'), 'tabs');
+  assert.equal(app.el('#panel-office').hidden, false);
+  assert.equal(app.el('#panel-need').hidden, true);
+  assert.equal(app.el('#ovBackdrop').hidden, true);
+
+  // Chuyển sang mgr ở chế độ tabs
+  app.run(`switchTab('mgr')`);
+  assert.equal(app.el('#panel-office').hidden, true);
+  assert.equal(app.el('#panel-mgr').hidden, false);
+  assert.equal(app.ctx.localStorage.getItem('monitor.tab'), 'mgr');
+
+  // Chế độ overlay: panel-office luôn hiện làm nền, ovBackdrop + body.ov-open bật khi mở tab khác, bấm lại tab đang mở -> đóng về office
+  app.run(`setLayout('overlay', true); switchTab('need');`);
+  assert.equal(app.el('#panel-office').hidden, false);
+  assert.equal(app.el('#panel-need').hidden, false);
+  assert.equal(app.el('#ovBackdrop').hidden, false);
+  assert.equal(app.ctx.document.body.classList.contains('ov-open'), true);
+  app.run(`switchTab('need', { toggle: true });`);
+  assert.equal(app.run('ACTIVE_TAB'), 'office');
+  assert.equal(app.el('#panel-need').hidden, true);
+  assert.equal(app.el('#ovBackdrop').hidden, true);
+  assert.equal(app.ctx.document.body.classList.contains('ov-open'), false);
+
+  // Chế độ sidebar & SCENE_DIRTY: đổi layout khi đang ở tab khác đánh dấu SCENE_DIRTY, quay về office tự vẽ lại
+  app.run(`switchTab('mgr'); setLayout('sidebar', true);`);
+  assert.equal(app.ctx.localStorage.getItem('monitor.layout'), 'sidebar');
+  assert.equal(app.ctx.document.body.dataset.layout, 'sidebar');
+  assert.equal(app.run('SCENE_DIRTY'), true);
+  app.run(`switchTab('office');`);
+  assert.equal(app.run('SCENE_DIRTY'), false);
+
+  // Lazy-render: khi đang ở tab office, render() không vẽ lại #mgrList/#files; khi chuyển tab thì vẽ ngay
+  app.run(`
+    $('#mgrList').replaceChildren(); $('#files').replaceChildren();
+    KEY_MGR=''; KEY_FILES='';
+    render();
+  `);
+  assert.equal(app.el('#mgrList').kids.length, 0, 'tab Agent đang ẩn: không vẽ DOM #mgrList lúc poll');
+  assert.equal(app.el('#files').kids.length, 0, 'tab File đang ẩn: không vẽ DOM #files lúc poll');
+  app.run(`switchTab('mgr');`);
+  assert.ok(app.el('#mgrList').kids.length > 0, 'chuyển sang tab Agent: vẽ #mgrList ngay');
+  app.run(`switchTab('files');`);
+  assert.ok(app.el('#files').kids.length > 0, 'chuyển sang tab File: vẽ #files ngay');
+
+  // Compact banner: ẩn khi không có việc khẩn; hiện 1 dòng khi có agent tạm dừng hoặc việc chờ bạn; ẩn trên tab need nếu watch ok
+  app.run(`S.agents[1].running=false;S.agents[2].paused=false;S.owner=[];switchTab('office');banner();`);
+  assert.equal(app.el('#banner').hidden, true, 'không có việc khẩn: ẩn banner');
+  app.run(`S.owner=[{feature:'F-01',path:'F-01-a/SPEC.md',file:'SPEC.md',kind:'spec',status:'acceptance',to:'owner',title:'OTP',sections:[]}];renderNeed();banner();`);
+  assert.equal(app.el('#banner').hidden, false, 'có việc chờ bạn: hiện banner gọn');
+  assert.match(textOf(app.el('#banner')), /CHỜ BẠN \(1\)/);
+  assert.match(textOf(app.el('#banner')), /Xem Cần bạn/);
+  app.run(`toNeed();`);
+  assert.equal(app.run('ACTIVE_TAB'), 'need');
+  assert.equal(app.el('#banner').hidden, true, 'đang ở tab Cần bạn và watch ok: ẩn banner tránh lặp');
+
+  // openFeature: chuyển sang tab files và tự reset bộ lọc nếu tính năng đang bị lọc ẩn
+  app.run(`FILES_FLT.mode='done'; openFeature('F-01-a');`);
+  assert.equal(app.run('ACTIVE_TAB'), 'files');
+  assert.equal(app.run('FILES_FLT.mode'), 'all');
+
+  // Hàm thuần lọc Agent & lọc File
+  assert.equal(app.run(`filterMgrAgents(S.agents, {q:'', mode:'run'}).length`), 0);
+  assert.equal(app.run(`filterMgrAgents(S.agents, {q:'coder-02', mode:'all'}).length`), 1);
+  assert.equal(app.run(`filterMgrAgents(S.agents, {q:'', mode:'err'}).length`), 1);
+  assert.equal(app.run(`filterFeatureItems(S.features, {q:'', mode:'open'}).length`), 1);
+  assert.equal(app.run(`filterFeatureItems(S.features, {q:'', mode:'delivered'}).length`), 1);
+  assert.equal(app.run(`filterFeatureItems(S.features, {q:'otp', mode:'all'}).length`), 1);
 });

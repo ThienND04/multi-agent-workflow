@@ -35,6 +35,8 @@ const FLASH_MS=1600; // khung file vừa mở nháy sáng ngần này (CSS detai
 function openFeature(dir){
  if(!dir)return false;
  document.dispatchEvent(new CustomEvent('monitor:open-feature',{detail:{dir}}));
+ if(typeof switchTab==='function')switchTab('files',{scroll:false});
+ if(typeof ensureFeatureVisible==='function')ensureFeatureVisible(dir);
  // nhớ "đang mở" như khi bạn tự bấm: renderFiles() dựng lại khu này vẫn giữ mở
  OPEN.set('feat:'+dir,true);
  const f=((S&&S.features)||[]).find(x=>x.dir===dir),list=[...document.querySelectorAll('#files details')];

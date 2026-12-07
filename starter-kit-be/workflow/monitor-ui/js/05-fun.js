@@ -293,7 +293,7 @@ function funJobTalk(){
   const b=funInfoSay(s.x,s.y-JOB_TALK_DY,cut(s.job,JOB_TALK_MAX),JOB_TALK_MS);
   if(b){Object.assign(b,{key:s.key,sx:s.x});JOB_TALK=b;JOB_TALK_LAST=s.key;return true}}
  return false}
-function funJobTalkTick(){try{if(S&&!document.hidden)funJobTalk()}finally{setTimeout(funJobTalkTick,JOB_TALK_MIN_MS+Math.random()*JOB_TALK_VAR_MS)}}
+function funJobTalkTick(){try{if(S&&!document.hidden&&(typeof isSceneVisible!=='function'||isSceneVisible()))funJobTalk()}finally{setTimeout(funJobTalkTick,JOB_TALK_MIN_MS+Math.random()*JOB_TALK_VAR_MS)}}
 // Sau mỗi lần vẽ: người nói thôi chạy việc, đổi chỗ hay đi vắng thì bỏ bong bóng ngay (không nói sai chỗ)
 function funJobTalkBuild(){const b=JOB_TALK;if(!b||!b.g.isConnected)return;const s=FUN.spots.get(b.key);
  if(!s||s.kind!=='run'||!s.job||FUN.hide.has(s.key)||s.x!==b.sx||px(s.y-JOB_TALK_DY)!==b.y)funUnsay(b)}
@@ -380,7 +380,7 @@ setTimeout(funJobTalkTick,JOB_TALK_FIRST_MS);
 let funLast=0;
 function funLoop(t){requestAnimationFrame(funLoop);
  const dt=funLast?Math.min(FUN_DT_MAX_MS,t-funLast):0;funLast=t;
- if(!FUN.on||!S||document.hidden)return;
+ if(!FUN.on||!S||document.hidden||(typeof isSceneVisible==='function'&&!isSceneVisible()))return;
  FUN.clock+=dt;
  // tách việc tới hạn ra trước khi chạy: việc vừa chạy có thể hẹn thêm việc mới
  const due=FUN.timers.filter(x=>x.at<=FUN.clock);FUN.timers=FUN.timers.filter(x=>x.at>FUN.clock);due.forEach(x=>x.fn());

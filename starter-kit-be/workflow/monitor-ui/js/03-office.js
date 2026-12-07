@@ -315,9 +315,14 @@ function planAt(w,blocks,free){
  return{rowsL,seat,fp:floorPlan(rowsL,seat.lounge.length)};
 }
 // Chọn bề rộng cảnh: theo khung chứa (không nhỏ hơn SCENE_MIN_PX, nhỏ hơn thì vuốt ngang), mật độ SCENE_UPX; cảnh cao hơn
-// màn hình thì thử thu nhỏ theo FIT_SCALES, lấy mức lớn nhất vừa màn hình; không mức nào vừa thì giữ 1 (chữ to, cuộn trang)
+// màn hình thì thử thu nhỏ theo FIT_SCALES, lấy mức lớn nhất vừa màn hình; không mức nào vừa thì giữ 1 (chữ to, cuộn trang).
+// Nhớ chiều rộng thật gần nhất (LAST_SCENE_CW) để khi tab Văn phòng tạm ẩn không rơi nhầm về mặc định
+let LAST_SCENE_CW=0,SCENE_DIRTY=false;
+function isSceneVisible(){const p=$('#panel-office');return !p||!p.dataset||p.dataset.tab!=='office'||!p.hidden}
 function fitScene(blocks,free){
- const box=$('.sceneScroll'),cw=(box&&box.clientWidth)||1200,spx=Math.max(cw,SCENE_MIN_PX),vh=window.innerHeight||0;
+ const box=$('.sceneScroll'),raw=(box&&box.clientWidth)||0;
+ if(raw>0)LAST_SCENE_CW=raw;
+ const cw=raw||LAST_SCENE_CW||1200,spx=Math.max(cw,SCENE_MIN_PX),vh=window.innerHeight||0;
  let k=1;
  for(const s of FIT_SCALES){const p=planAt(spx/(SCENE_UPX*s),blocks,free);if(vh&&p.fp.H*spx/W<=vh*FIT_VIEW){k=s;break}}
  return planAt(spx/(SCENE_UPX*k),blocks,free);
@@ -342,6 +347,8 @@ function finishedNow(all,shown){
 }
 
 function build(){
+ if(!isSceneVisible()){SCENE_DIRTY=true;return}
+ SCENE_DIRTY=false;
  NIGHT=dayPhase()==='night';SEASON=seasonOf(new Date(),FORCE_SEASON);WAIT_CLOCKS=[];
  const byId=Object.fromEntries(S.agents.map(a=>[a.id,a]));
  const now=Date.now();

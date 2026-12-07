@@ -327,7 +327,7 @@ function poke(n){const a=CRIT[n];if(!a||(n==='mouse'&&a.hidden))return;
  drawCrit()}
 let lastT=0;
 function critLoop(t){requestAnimationFrame(critLoop);
- if(!G||!CRIT.dog){lastT=t;return}
+ if(!G||!CRIT.dog||document.hidden||(typeof isSceneVisible==='function'&&!isSceneVisible())){lastT=t;return}
  const k=lastT?Math.min(3,(t-lastT)/50):1;lastT=t;
  if(MOTION_OK)think(k);else[CRIT.dog,CRIT.cat,CRIT.mouse].forEach(a=>{if(a.sayT>0)a.sayT-=k});
  petFrame(k);

@@ -37,31 +37,47 @@ function waitTag(since){
  const ms=Math.max(0,Date.now()-since);
  return ms<MIN_MS?' (vừa tới lượt)':' (đã chờ '+durVi(ms)+')';
 }
+const setBadgeState=(elNode,cls)=>{if(elNode)elNode.className='badge bjump'+(cls?' '+cls:'')};
+function syncTabBadge(tabKey,text,tone){
+ const cnt=$('#cnt-'+tabKey),btn=$('#tab-'+tabKey);
+ if(cnt){cnt.hidden=!text;if(text)cnt.textContent=text}
+ if(btn){btn.classList.toggle('warn',tone==='warn');btn.classList.toggle('bad',tone==='bad')}
+}
 function renderBadges(){
  const d=S.features.filter(f=>f.status==='done').length,g=S.features.filter(f=>f.status==='delivered').length,bf=$('#bFeat');
- bf.textContent=(S.features.length-d-g)+' TÍNH NĂNG ĐANG MỞ · '+(g?g+' CHỜ MERGE · ':'')+d+' XONG';
- bf.title='Số tính năng trong workflow/F-*. Đang mở gồm cả đang làm rõ và chờ bạn nghiệm thu; chờ merge là đã giao, chờ gộp vào nhánh chính';
+ const openFeat=S.features.length-d-g;
+ bf.textContent=openFeat+' TÍNH NĂNG ĐANG MỞ · '+(g?g+' CHỜ MERGE · ':'')+d+' XONG';
+ bf.title='Số tính năng trong workflow/F-*. Đang mở gồm cả đang làm rõ và chờ bạn nghiệm thu; chờ merge là đã giao, chờ gộp vào nhánh chính. Bấm để mở tab File';
  // Master chạy trong phiên chat, không bao giờ "đang chạy" theo watch.sh: không tính vào đây
  const wk=S.agents.filter(a=>a.role!=='master'),br=$('#bRun');
- br.textContent=wk.filter(a=>a.running).length+'/'+wk.length+' CODER·TESTER CHẠY';
- br.title='Coder, Tester đang chạy (watch.sh đánh thức hoặc Master gọi) trên tổng số khai trong agents.txt. Master không tính vào đây';
+ const runN=wk.filter(a=>a.running).length;
+ br.textContent=runN+'/'+wk.length+' CODER·TESTER CHẠY';
+ br.title='Coder, Tester đang chạy (watch.sh đánh thức hoặc Master gọi) trên tổng số khai trong agents.txt. Master không tính vào đây. Bấm để mở tab Agent';
  const n=ownerWaits().total,bn=$('#bNeed');
- bn.textContent=n+' CHỜ BẠN';bn.className='badge'+(n?' warn':'');
+ bn.textContent=n+' CHỜ BẠN';setBadgeState(bn,n?'warn':'');
+ bn.title='Việc đang chờ bạn duyệt, nghiệm thu hoặc trả lời. Bấm để mở tab Cần bạn';
  document.title=(n?'('+n+') Chờ bạn · ':'')+'Văn phòng agent';
  const bt=$('#bTurn');
+ const bads=S.agents.map(a=>[a,turnFail(a)]).filter(x=>x[1]);
  if(bt){
-  const bads=S.agents.map(a=>[a,turnFail(a)]).filter(x=>x[1]);
   bt.hidden=!bads.length;
-  if(bads.length){bt.textContent=bads.length+' LƯỢT HỎNG';bt.className='badge off';
-   bt.title='Agent vừa hỏng lượt (.turn): '+bads.map(([a,tf])=>a.id+' ('+tf.reason+')').join(', ')}
+  if(bads.length){bt.textContent=bads.length+' LƯỢT HỎNG';setBadgeState(bt,'off');
+   bt.title='Agent vừa hỏng lượt (.turn): '+bads.map(([a,tf])=>a.id+' ('+tf.reason+')').join(', ')+'. Bấm để lọc trong tab Agent'}
  }
  const bs=$('#bSlot');
+ const slots=S.slots||[],orph=slots.filter(s=>s.orphan).length;
  if(bs){
-  const slots=S.slots||[],orph=slots.filter(s=>s.orphan).length;
   bs.hidden=!slots.length;
-  if(slots.length){bs.textContent=slots.length+' SLOT'+(orph?' · '+orph+' MỒ CÔI':'');bs.className='badge'+(orph?' warn':'');
-   bs.title='Khoá slot trong workflow/.run/slots/: '+(slots.length-orph)+' đang giữ'+(orph?', '+orph+' mồ côi':'')}
+  if(slots.length){bs.textContent=slots.length+' SLOT'+(orph?' · '+orph+' MỒ CÔI':'');setBadgeState(bs,orph?'warn':'');
+   bs.title='Khoá slot trong workflow/.run/slots/: '+(slots.length-orph)+' đang giữ'+(orph?', '+orph+' mồ côi':'')+'. Bấm để mở tab Vận hành'}
  }
+ const pausedN=S.agents.filter(a=>a.paused).length,anomN=(S.anomalies||[]).length;
+ const needAll=n+pausedN+anomN;
+ syncTabBadge('need',needAll?String(needAll):'',n||anomN?'bad':pausedN?'warn':'');
+ const mgrErr=bads.length+pausedN;
+ syncTabBadge('mgr',mgrErr?'!'+mgrErr:runN?String(runN):'',mgrErr?'bad':'');
+ syncTabBadge('files',S.features.length?String(openFeat||S.features.length):'','');
+ syncTabBadge('ops',slots.length?String(slots.length):'',orph?'warn':'');
  const w=S.watch||{state:'never'},bw=$('#bWatch');
  // Vòng quét lâu hơn 2 chu kỳ (máy bận, nhiều file): watch.sh vẫn chạy, chỉ đánh thức agent trễ hơn
  const slow=w.state==='running'&&w.slow;
@@ -92,6 +108,7 @@ function renderNeed(){
  const has=S.owner.length>0||ow.extra.length>0||anom.length>0||paused.length>0;
  const nb=$('#needBox');nb.classList.toggle('on',has);
  nb.hidden=S.hasWorkflow&&!has; // không có gì thì ẩn hẳn, huy hiệu "0 CHỜ BẠN" đã nói đủ
+ const ne=$('#needEmpty');if(ne)ne.hidden=!nb.hidden;
  const need=$('#need'),k=JSON.stringify([S.hasWorkflow,S.owner,ow.extra,ow.dup,anom,paused.map(a=>a.id),minuteNow()]);
  if(k===KEY_NEED||selIn(need))return;
  KEY_NEED=k;
@@ -111,17 +128,68 @@ function needItems(box,{anom,paused,ow}){
   b.append(el('p','muted','Trả lời trong phiên chat của '+m.id));
   box.append(b)});
 }
+const FILES_FLT={q:'',mode:'all'};
+function filterFeatureItems(features,flt){
+ const q=String(flt&&flt.q||'').trim().toLowerCase(),mode=(flt&&flt.mode)||'all';
+ return (features||[]).filter(f=>{
+  if(mode==='open'&&(f.status==='done'||f.status==='delivered'))return false;
+  if(mode==='delivered'&&f.status!=='delivered')return false;
+  if(mode==='done'&&f.status!=='done')return false;
+  if(q){
+   const hay=[f.id,f.title,f.stream,(f.repos||[]).join(' '),...(f.items||[]).map(i=>i.file+' '+i.title)].join(' ').toLowerCase();
+   if(!hay.includes(q))return false;
+  }
+  return true;
+ });
+}
+let FILES_BAR_UPD=null;
+function initFilesFilter(){
+ const bar=$('#filesFilter');if(!bar||bar.dataset.bound)return;bar.dataset.bound='1';
+ const inp=el('input');inp.type='search';inp.placeholder='Tìm tính năng hoặc file…';inp.value=FILES_FLT.q;inp.setAttribute('aria-label','Tìm tính năng hoặc file');
+ const modes=[['all','Tất cả'],['open','Đang mở'],['delivered','Chờ merge'],['done','Đã xong']];
+ const btns=modes.map(([k,lbl])=>{
+  const b=el('button','btn fchip'+(FILES_FLT.mode===k?' on':''),lbl);b.type='button';
+  b.onclick=()=>{FILES_FLT.mode=k;KEY_FILES='';if(FILES_BAR_UPD)FILES_BAR_UPD();renderFiles()};
+  return b;
+ });
+ const toggleAll=open=>{
+  const list=S?filterFeatureItems(S.features,FILES_FLT):[];
+  list.forEach(f=>OPEN.set('feat:'+f.dir,open));
+  KEY_FILES='';renderFiles();
+ };
+ const bOpenAll=el('button','btn fchip','Mở hết');bOpenAll.type='button';bOpenAll.onclick=()=>toggleAll(true);
+ const bCloseAll=el('button','btn fchip','Thu gọn hết');bCloseAll.type='button';bCloseAll.onclick=()=>toggleAll(false);
+ const cnt=el('span','filterCount');
+ inp.addEventListener('input',()=>{FILES_FLT.q=inp.value;KEY_FILES='';if(FILES_BAR_UPD)FILES_BAR_UPD();renderFiles()});
+ FILES_BAR_UPD=()=>{
+  inp.value=FILES_FLT.q;
+  btns.forEach((b,i)=>b.classList.toggle('on',modes[i][0]===FILES_FLT.mode));
+  const total=(S&&S.features||[]).length,matched=S?filterFeatureItems(S.features,FILES_FLT).length:0;
+  cnt.textContent=(FILES_FLT.q||FILES_FLT.mode!=='all')?matched+'/'+total+' tính năng':'';
+ };
+ bar.append(inp,...btns,bOpenAll,bCloseAll,cnt);
+}
+function ensureFeatureVisible(dir){
+ if(!S||!dir)return;
+ const vis=filterFeatureItems(S.features,FILES_FLT);
+ if(vis.some(f=>f.dir===dir))return;
+ FILES_FLT.q='';FILES_FLT.mode='all';
+ if(FILES_BAR_UPD)FILES_BAR_UPD();
+ KEY_FILES='';renderFiles();
+}
 function renderFiles(){
- const files=$('#files'),k=JSON.stringify(S.features);
+ initFilesFilter();
+ if(FILES_BAR_UPD)FILES_BAR_UPD();
+ const files=$('#files'),list=filterFeatureItems(S.features,FILES_FLT),k=JSON.stringify([S.features,FILES_FLT]);
  if(k===KEY_FILES||selIn(files))return;
  KEY_FILES=k;
  const fresh=el('div');
- S.features.forEach(f=>{const d=el('details'),fk='feat:'+f.dir;d.dataset.key='file:'+f.dir;d.dataset.dir=f.dir;
+ list.forEach(f=>{const d=el('details'),fk='feat:'+f.dir;d.dataset.key='file:'+f.dir;d.dataset.dir=f.dir;
   d.open=OPEN.get(fk)===true; // giữ nguyên khung bạn đang mở
   d.addEventListener('toggle',()=>OPEN.set(fk,d.open));
   const sm=el('summary');const sq=el('span','sq');sq.style.background=FEAT_COLOR.get(f.dir);sm.append(sq,f.id+' · '+f.title+' · '+stOf(f)+' ('+f.items.length+' file)'+homeNote(f));d.append(sm);
   const t=el('table');f.items.forEach(it=>{const tr=el('tr');const td=el('td');td.append(el('code',null,it.file));if(it.repo)td.append(el('span','repoTag',it.repo));tr.append(td,el('td',null,it.title),el('td',null,stOf(it)),el('td',null,'→ '+(it.to==='owner'?'bạn':it.to==='none'?'không ai':it.to)));t.append(tr)});d.append(t);fresh.append(d)});
- if(!S.features.length)fresh.append(el('p','muted','Chưa có.'));
+ if(!list.length)fresh.append(el('p','muted',S.features.length?'Không có tính năng nào khớp bộ lọc.':'Chưa có.'));
  keepSummaryFocus(files,()=>swapKids(files,fresh));
 }
 // ---------- Nhà chung nhiều repo: lọc văn phòng theo luồng việc hoặc repo ----------
@@ -154,6 +222,7 @@ document.addEventListener('change',e=>{
   try{const u=new URL(location.href);if(SCOPE)u.searchParams.set('scope',SCOPE);else u.searchParams.delete('scope');history.replaceState(history.state,'',u)}catch{}
   KEY_FILES='';KEY_NEED='';render()}
 });
+const isTabVisible=k=>{const p=$('#panel-'+k);return !p||!p.dataset||p.dataset.tab!==k||!p.hidden};
 function render(){
  renderScope();
  applyScope();
@@ -164,10 +233,10 @@ function render(){
  renderNeed();
  notifyUpdate();
  build();
- renderMore();
- renderMgr();
+ if(typeof isSceneVisible!=='function'||isSceneVisible())renderMore();
+ if(isTabVisible('mgr'))renderMgr();
  renderSlots();
- renderFiles();
+ if(isTabVisible('files'))renderFiles();
  if(openId)showDetail();
 }
 // Một dòng to nói rõ ai đang cầm lượt: chủ dự án (đỏ) hay agent nào (xanh), Master nào đang mở, watch.sh còn chạy không
@@ -179,78 +248,74 @@ function watchLine(active){
 }
 function masterLine(m){const old=Date.now()-m.at>STALE_NOW_MS;
  return 'MASTER '+m.id+': '+m.text+(old?' (không đổi từ '+whenOf(m.at)+', phiên có thể đã đóng)':' ('+hm(m.at)+')')}
-const MAX_TURN_LINES=3; // băng rôn xanh chỉ liệt kê vài lượt, còn lại gập lại (bàn trong văn phòng đã hiện đủ)
-// Băng rôn dựng vào khung tạm rồi chỉ thay khi khác bản đang hiện (swapKids): làm mới 3 giây không nháy, không giật trang
+// Một dòng báo nhanh (banner rút gọn): chỉ hiện khi có việc chờ bạn, tạm dừng, bất thường hoặc watch.sh lỗi/tắt
 function banner(){
  const b=$('#banner');
- // đang bôi đen lệnh trong băng rôn (để chép): giữ nguyên, lần làm mới sau sẽ vẽ lại
  if(selIn(b))return;
- // dựng lại băng rôn làm mất tiêu điểm trên "+N lượt khác": nhớ để trả lại
- const ae=document.activeElement,refocusSum=!!ae&&b.contains(ae)&&ae.tagName==='SUMMARY';
  const fresh=el('div'),mode=bannerLines(fresh);
- b.className='pix banner'+(mode?' '+mode:'');b.hidden=!mode;
+ b.className='pix banner'+(mode?' bannerCompact '+mode:'');b.hidden=!mode;
  if(mode==='owner'){
-  // bôi đen để chép lệnh thì không tính là bấm (không cuộn đi mất)
   b.setAttribute('role','button');b.tabIndex=0;b.onclick=()=>{if(!selIn(b))toNeed()};b.onkeydown=onActivate(toNeed);
  }else{
-  // băng rôn chỉ là nút khi bấm được (đỏ: tới mục Cần bạn); băng xanh chỉ để đọc. Đặt lại cùng giá trị mỗi lần làm mới
-  // không sao; chỉ đừng gỡ tabindex của băng đỏ (trình duyệt bỏ tiêu điểm, người dùng bàn phím bị đẩy về đầu trang)
   b.removeAttribute('role');b.removeAttribute('tabindex');b.onclick=null;b.onkeydown=null;
  }
  swapKids(b,fresh);
- if(refocusSum&&!b.contains(document.activeElement)){const sm=b.querySelector('summary');if(sm)sm.focus({preventScroll:true})}
 }
-// Một dòng băng rôn có mốc data-key (giữ chỗ cuộn khi băng rôn thêm, bớt dòng)
 const banLine=(key,cls,txt)=>{const p=el('p',cls,txt);p.dataset.key='ban:'+key;return p};
-// Ghi các dòng vào b; trả về kiểu băng rôn: 'owner' (đỏ, chờ bạn), 'flow' (xanh, ai đang cầm lượt), '' (ẩn)
+// Ghi thanh báo nhanh 1 dòng vào b; trả về 'owner' (đỏ/khẩn), 'flow' (cảnh báo phụ), hoặc '' (ẩn)
 function bannerLines(b){
+ if(!S)return '';
+ const tab=typeof ACTIVE_TAB==='string'?ACTIVE_TAB:'office';
+ if(tab==='office'&&typeof PREFS==='object'&&!PREFS.compactBanner)return '';
  const ms=S.masters||[],ow=ownerWaits(),act=S.features.filter(f=>f.status!=='done'&&f.status!=='delivered');
  const wl=watchLine(act.length>0||ms.length>0);
- const paused=S.agents.filter(a=>a.paused);
- const pausedLines=()=>paused.forEach(a=>b.append(banLine('p:'+a.id,'small alert','⏸ '+a.id+' tạm dừng: sh workflow/watch.sh --resume '+a.id)));
- const turns=[];act.forEach(f=>f.items.forEach(it=>{if(it.to&&it.to!=='none'&&it.to!=='owner')turns.push({f,it})}));
- const run=S.agents.filter(a=>a.running);
+ const paused=S.agents.filter(a=>a.paused),anom=S.anomalies||[];
+ // Trên tab Cần bạn: các mục chờ bạn/tạm dừng/bất thường đã hiện ngay bên dưới, chỉ hiện banner nếu watch.sh đang lỗi/dừng
+ if(tab==='need'){
+  if(!wl)return '';
+  b.append(banLine('watch','banText alert',wl));
+  return 'owner';
+ }
+ if(!ow.total&&!paused.length&&!anom.length&&!wl)return '';
+ const parts=[];
  if(ow.total){
-  b.append(banLine('head',null,'ĐANG CHỜ BẠN ('+ow.total+')'));
-  S.owner.forEach(o=>{const a=ownerAction(o);b.append(banLine('o:'+o.path,'small','▶ '+o.feature+' · '+a.act+waitTag(ownerSince(o))+(a.say?' → nói với Master: "'+a.say+'"':'')))});
-  ow.extra.forEach(m=>b.append(banLine('w:'+m.id,'small','▶ '+m.id+': '+m.text+waitTag(m.at)+' (trả lời trong phiên chat của '+m.id+')')));
-  // Master chờ bạn về tính năng đã có file ở trên: hiện một dòng để biết, không đếm thêm
-  ms.filter(m=>!m.waitOwner||ow.dup.includes(m)).forEach(m=>b.append(banLine('m:'+m.id,'small',masterLine(m))));
-  pausedLines();
-  if(wl)b.append(banLine('watch','small alert',wl));
-  return 'owner'}
- if(!turns.length&&!run.length&&!ms.length&&!wl&&!paused.length)return '';
- b.append(banLine('head',null,run.length?'ĐANG CHẠY: '+run.map(a=>a.id+(a.sub?' ('+a.sub+', Master gọi)':'')).join(' · '):ms.length?'MASTER ĐANG LÀM':'KHÔNG AI ĐANG CHẠY'));
- ms.forEach(m=>b.append(banLine('m:'+m.id,'small',masterLine(m))));
- const by={};turns.forEach(x=>{(by[x.it.to]=by[x.it.to]||[]).push(x.f.id+' '+x.it.file)});
- // Chỗ có vấn đề trước (không ai đánh thức được, rồi chờ đánh thức), agent đang chạy sau cùng
- const rank=a=>!a?0:a.running?2:1;
- const lines=Object.keys(by).map(id=>{const a=S.agents.find(z=>z.id===id);
-  const how=!a?'không có trong agents.txt, không ai đánh thức được':a.running?'đang làm':a.mode==='subagent'?'chờ Master gọi':((Object.hasOwn(MODE_WAIT,a.mode)&&MODE_WAIT[a.mode])||'chờ đánh thức').toLowerCase();
-  return{id,r:rank(a),t:'Lượt của '+id+' ('+how+'): '+by[id].join(', ')}}).sort((p,q)=>p.r-q.r);
- lines.slice(0,MAX_TURN_LINES).forEach(x=>b.append(banLine('t:'+x.id,'small',x.t)));
- if(lines.length>MAX_TURN_LINES){const d=el('details','small');d.dataset.key='ban:more';d.open=OPEN.get('banner:turns')===true;
-  d.addEventListener('toggle',()=>OPEN.set('banner:turns',d.open));
-  d.append(el('summary',null,'+'+(lines.length-MAX_TURN_LINES)+' lượt khác'));
-  lines.slice(MAX_TURN_LINES).forEach(x=>d.append(el('p',null,x.t)));b.append(d)}
- pausedLines();
- if(wl)b.append(banLine('watch','small alert',wl));
- return 'flow';
+  const previews=S.owner.slice(0,2).map(o=>o.feature+' ('+ownerAction(o).act+')')
+   .concat(ow.extra.slice(0,2).map(m=>m.id+': '+m.text)).slice(0,2);
+  parts.push('CHỜ BẠN ('+ow.total+')'+(previews.length?': '+previews.join(' · '):''));
+ }
+ if(paused.length)parts.push(paused.length+' agent tạm dừng');
+ if(anom.length)parts.push(anom.length+' bất thường');
+ if(wl)parts.push(wl);
+ b.append(banLine('summary','banText',parts.join(' · ')));
+ const btn=el('button','btn bad banAct','Xem Cần bạn →');btn.type='button';
+ btn.onclick=e=>{e.stopPropagation();toNeed()};
+ b.append(btn);
+ return 'owner';
 }
+let detailReturnEl=null;
 function closeDetail(){
- const id=openId,key=openKey;openId=null;openKey=null;KEY_DETAIL='';DETAIL.id=null;$('#detail').style.display='none';build();
- const g=findAg($('#office'),key,id);if(g)g.focus({preventScroll:true});
+ const id=openId,key=openKey,ret=detailReturnEl;openId=null;openKey=null;detailReturnEl=null;KEY_DETAIL='';DETAIL.id=null;$('#detail').style.display='none';
+ if(typeof isSceneVisible==='function'&&isSceneVisible()){
+  build();
+  const g=findAg($('#office'),key,id);if(g){g.focus({preventScroll:true});return}
+ }
+ if(ret&&document.body&&document.body.contains(ret)&&typeof ret.focus==='function'){ret.focus({preventScroll:true});return}
+ const tabBtn=$('#tab-'+(typeof ACTIVE_TAB==='string'?ACTIVE_TAB:'office'));
+ if(tabBtn&&typeof tabBtn.focus==='function')tabBtn.focus({preventScroll:true});
 }
-// Esc đóng bảng đang có tiêu điểm (chi tiết hay chú thích); tiêu điểm ở ngoài cả hai thì đóng chú thích trước, rồi chi tiết
+// Esc đóng bảng đang có tiêu điểm (cài đặt, chi tiết, chú thích hay cửa sổ nổi của mode overlay)
 document.addEventListener('keydown',e=>{
  if(e.key!=='Escape')return;
  // đang có pháo hoa ăn mừng: Esc lần này chỉ để tắt nó (partyKey ở 05-fun.js), không đóng bảng đang đọc
  if(PARTY_LABEL)return;
  const ae=document.activeElement;
+ const st=$('#settings');
+ if(st&&!st.hidden){setSettingsOpen(false,true);return}
  // đang gõ dở trong ô nhắn: Esc không đóng bảng, kẻo mất chữ
  if(openId&&$('#detail').contains(ae)){if(ae.tagName==='TEXTAREA'&&ae.value.trim())return;closeDetail()}
  else if(!$('#help').hidden)setHelpOpen(false,true);
  else if(openId)closeDetail();
+ else if(typeof PREFS==='object'&&PREFS.layout==='overlay'&&typeof ACTIVE_TAB==='string'&&ACTIVE_TAB!=='office')switchTab('office');
 });
 // Lý do tạm dừng (monitor.js đọc .run/<ID>.paused). Bản cũ của watch.sh chỉ ghi ngày giờ, lý do duy nhất khi ấy là
 // đánh thức quá nhiều lần
@@ -284,8 +349,55 @@ function nextAgentIdFor(role){
  for(let i=1;i<=99;i++){const id=role+'-'+String(i).padStart(2,'0');if(!used.has(id))return id}
  return role+'-new';
 }
+const MGR_FLT={q:'',mode:'all'};
+function filterMgrAgents(agents,flt){
+ const q=String(flt&&flt.q||'').trim().toLowerCase(),mode=(flt&&flt.mode)||'all';
+ return (agents||[]).filter(a=>{
+  if(mode==='run'&&!a.running)return false;
+  if(mode==='err'&&!a.paused&&!turnFail(a))return false;
+  if(mode==='master'&&a.role!=='master')return false;
+  if(mode==='coder'&&a.role!=='coder')return false;
+  if(mode==='other'&&a.role!=='reviewer'&&a.role!=='tester')return false;
+  if(q){
+   const hay=[a.id,a.role,a.mode,a.cliTool,a.note].join(' ').toLowerCase();
+   if(!hay.includes(q))return false;
+  }
+  return true;
+ });
+}
+let MGR_BAR_UPD=null;
+function initMgrFilter(){
+ const bar=$('#mgrFilter');if(!bar||bar.dataset.bound)return;bar.dataset.bound='1';
+ const inp=el('input');inp.type='search';inp.placeholder='Tìm ID, vai, công cụ…';inp.value=MGR_FLT.q;inp.setAttribute('aria-label','Tìm agent');
+ const modes=[['all','Tất cả'],['run','Đang chạy'],['err','Lỗi/Tạm dừng'],['master','Master'],['coder','Coder'],['other','Tester·Review']];
+ const btns=modes.map(([k,lbl])=>{
+  const b=el('button','btn fchip'+(MGR_FLT.mode===k?' on':''),lbl);b.type='button';
+  b.onclick=()=>{MGR_FLT.mode=k;KEY_MGR='';if(MGR_BAR_UPD)MGR_BAR_UPD();renderMgr()};
+  return b;
+ });
+ const cnt=el('span','filterCount');
+ inp.addEventListener('input',()=>{MGR_FLT.q=inp.value;KEY_MGR='';if(MGR_BAR_UPD)MGR_BAR_UPD();renderMgr()});
+ MGR_BAR_UPD=()=>{
+  inp.value=MGR_FLT.q;
+  btns.forEach((b,i)=>b.classList.toggle('on',modes[i][0]===MGR_FLT.mode));
+  const total=(S&&S.agents||[]).length,matched=S?filterMgrAgents(S.agents,MGR_FLT).length:0;
+  cnt.textContent=(MGR_FLT.q||MGR_FLT.mode!=='all')?matched+'/'+total+' agent':'';
+ };
+ bar.append(inp,...btns,cnt);
+}
 function initMgrForm(){
  const form=$('#mgrForm'),roleEl=$('#fRole'),modeEl=$('#fMode'),toolEl=$('#fTool'),idEl=$('#fId');
+ const addBtn=$('#mgrAddToggle');
+ if(addBtn&&!addBtn.dataset.bound){
+  addBtn.dataset.bound='1';
+  addBtn.addEventListener('click',()=>{
+   if(!form)return;
+   const open=form.hidden;
+   form.hidden=!open;
+   addBtn.setAttribute('aria-expanded',String(open));
+   if(open&&idEl)idEl.focus({preventScroll:true});
+  });
+ }
  if(!form||form.dataset.bound)return;form.dataset.bound='1';
  let idTouched=false;
  idEl.addEventListener('input',()=>{idTouched=true});
@@ -308,19 +420,23 @@ function initMgrForm(){
 }
 function renderMgr(){
  initMgrForm();
+ initMgrFilter();
+ if(MGR_BAR_UPD)MGR_BAR_UPD();
  const idEl=$('#fId'),roleEl=$('#fRole');
  if(idEl&&!idEl.value.trim()&&S)idEl.value=nextAgentIdFor(roleEl.value);
  const box=$('#mgrList');if(!box||!S)return;
- const hasTime=S.agents.some(a=>a.nowWait||turnFail(a));
- const k=JSON.stringify([S.agents.map(a=>[a.id,a.role,a.mode,a.cliTool,a.running,a.paused,a.pending.length,a.session,a.lastTurn,a.nowWait,a.nowAt]),hasTime?minuteNow():0]);
+ const list=filterMgrAgents(S.agents,MGR_FLT);
+ const hasTime=list.some(a=>a.nowWait||turnFail(a));
+ const k=JSON.stringify([list.map(a=>[a.id,a.role,a.mode,a.cliTool,a.running,a.paused,a.pending.length,a.session,a.lastTurn,a.nowWait,a.nowAt]),MGR_FLT,hasTime?minuteNow():0]);
  if(k===KEY_MGR||selIn(box)||isEditingIn(box))return;
  KEY_MGR=k;
  box.replaceChildren();
  if(!S.agents.length){box.append(el('p','muted','Chưa có agent nào trong workflow/agents.txt.'));return}
+ if(!list.length){box.append(el('p','muted','Không có agent nào khớp bộ lọc.'));return}
  const t=el('table');
- S.agents.forEach(a=>{
+ list.forEach(a=>{
   const tr=el('tr');
-  const tdId=el('td');const btnId=el('button','btn',a.id);btnId.type='button';btnId.onclick=()=>{openId=a.id;openKey=null;KEY_DETAIL='';showDetail();$('#detailTitle').focus({preventScroll:true})};
+  const tdId=el('td');const btnId=el('button','btn',a.id);btnId.type='button';btnId.onclick=()=>{detailReturnEl=btnId;openId=a.id;openKey=null;KEY_DETAIL='';showDetail();$('#detailTitle').focus({preventScroll:true})};
   tdId.append(btnId);
   const tdRole=el('td',null,a.role+' · '+a.mode+(a.cliTool?' ('+a.cliTool+')':''));
   const tdSt=el('td');
@@ -361,11 +477,16 @@ function renderMgr(){
 }
 // Khu "Slot đang giữ" (workflow/.run/slots/*): chỉ hiện khi có ít nhất một khoá slot
 function slotBaseName(p){if(!p)return '(không rõ)';const parts=String(p).replace(/[\\/]+$/,'').split(/[\\/]/);return parts[parts.length-1]||p}
+function syncOpsEmpty(){
+ const oe=$('#opsEmpty'),sb=$('#slotsBox'),pb=$('#perfBox');
+ if(oe&&sb&&pb)oe.hidden=!(sb.hidden&&pb.hidden);
+}
 function renderSlots(){
  const box=$('#slotsBox'),list=$('#slotsList');
  if(!box||!list||!S)return;
  const slots=S.slots||[];
  box.hidden=!slots.length;
+ syncOpsEmpty();
  if(!slots.length){KEY_SLOTS='';return}
  const k=JSON.stringify([slots,minuteNow()]);
  if(k===KEY_SLOTS||selIn(list))return;
@@ -408,11 +529,11 @@ function renderPerf(metricsData,learnData){
  const box=$('#perfBox'),body=$('#perfBody');
  if(!box||!body)return;
  const m=metricsData||PERF.metrics,l=learnData||PERF.learn;
- if(!m&&!l){box.hidden=true;return}
+ if(!m&&!l){box.hidden=true;syncOpsEmpty();return}
  const t=(m&&m.totals)||{},waits=(m&&m.waitByRole)||{},hasWait=Object.keys(waits).length>0;
  const hasLearn=l&&(l.totalBugs>0||Object.keys(l.lensCounts||{}).length>0);
- if(!(t.turns>0)&&!hasWait&&!hasLearn){box.hidden=true;KEY_PERF='';return}
- box.hidden=false;
+ if(!(t.turns>0)&&!hasWait&&!hasLearn){box.hidden=true;KEY_PERF='';syncOpsEmpty();return}
+ box.hidden=false;syncOpsEmpty();
  const k=JSON.stringify([m,l]);
  if(k===KEY_PERF||selIn(body))return;
  KEY_PERF=k;
@@ -958,7 +1079,7 @@ function reloadForNewUi(st){
 const VIEW_KEY='monitor.view';
 if(typeof history!=='undefined'&&'scrollRestoration' in history)history.scrollRestoration='manual';
 function saveView(full){
- const v={y:window.scrollY,a:window.scrollY>0?pageAnchors():[]};
+ const v={y:window.scrollY,a:window.scrollY>0?pageAnchors():[],tab:typeof ACTIVE_TAB==='string'?ACTIVE_TAB:'office'};
  if(full)Object.assign(v,{open:openId,key:openKey,help:!$('#help').hidden,dets:[...OPEN]});
  try{sessionStorage.setItem(VIEW_KEY,JSON.stringify(v))}catch(e){console.warn('Không ghi được chỗ đang xem (sessionStorage bị chặn):',e.message)}
 }
@@ -1023,6 +1144,7 @@ const HELP_GROUPS=[
  ['Cần bạn',[
   'Thẻ "Đã chờ bạn …": xanh dưới '+durVi(WAIT_OK_MS)+', vàng dưới '+durVi(WAIT_LONG_MS)+', đỏ lâu hơn. Tính từ lần cuối file chờ bạn (hay dòng "Chờ bạn:" của Master) được ghi',
   'Nút "Báo khi cần bạn": bật thì trình duyệt hiện thông báo mỗi khi có việc mới chờ bạn (trang monitor phải đang mở)',
+  'Menu 5 mục & Cài đặt (≡ CÀI ĐẶT): đổi giữa Tab ngang, Sidebar dọc (thu gọn được) và Cửa sổ nổi trên văn phòng. Phím tắt Alt+1…Alt+5 đổi mục nhanh, bấm vào huy hiệu trên đầu trang để nhảy thẳng tới mục tương ứng',
   'Giao diện monitor vừa được sửa: trang tự tải lại và giữ chỗ đang xem (đang gõ hay bôi đen thì đợi bạn xong)']]];
 function renderHelp(){
  const body=$('#helpBody');if(body.childElementCount)return; // nội dung cố định: dựng một lần
@@ -1031,7 +1153,7 @@ function renderHelp(){
 // moveFocus: mở thì đưa tiêu điểm vào tiêu đề bảng (trình đọc màn hình đọc ngay), đóng thì trả về nút ❔ nếu tiêu điểm đang trong bảng
 function setHelpOpen(open,moveFocus){
  const box=$('#help'),btn=$('#bHelp'),hadFocus=box.contains(document.activeElement);
- if(open)renderHelp();
+ if(open){renderHelp();if(typeof setSettingsOpen==='function')setSettingsOpen(false,false)}
  box.hidden=!open;btn.setAttribute('aria-expanded',String(open));
  if(!moveFocus)return;
  if(open)$('#helpTitle').focus({preventScroll:true});
@@ -1039,6 +1161,222 @@ function setHelpOpen(open,moveFocus){
 }
 $('#bHelp').addEventListener('click',()=>setHelpOpen($('#help').hidden,true));
 $('#helpClose').addEventListener('click',()=>setHelpOpen(false,true));
+
+/* ---------- Hệ thống Menu 5 tab & 3 chế độ bố cục + Bảng Cài đặt (#settings) ---------- */
+const VALID_TABS=['office','need','mgr','files','ops'];
+const VALID_LAYOUTS=['tabs','sidebar','overlay'];
+const PREF_KEYS={layout:'monitor.layout',navMini:'monitor.navMini',stickyNav:'monitor.stickyNav',compactBanner:'monitor.compactBanner',mgrFormOpen:'monitor.mgrFormOpen',tab:'monitor.tab'};
+const lsGet=(k,fb)=>{try{const v=localStorage.getItem(k);return v==null?fb:v}catch{return fb}};
+const lsSet=(k,v)=>{try{localStorage.setItem(k,String(v))}catch{}};
+const cleanLayout=v=>VALID_LAYOUTS.includes(v)?v:'tabs';
+const cleanTab=v=>VALID_TABS.includes(v)?v:'office';
+const PREFS=(()=>{
+ const qLayout=new URLSearchParams(location.search).get('layout');
+ return{
+  layout:cleanLayout(qLayout||lsGet(PREF_KEYS.layout,'tabs')),
+  navMini:lsGet(PREF_KEYS.navMini,'0')==='1',
+  stickyNav:lsGet(PREF_KEYS.stickyNav,'1')!=='0',
+  compactBanner:lsGet(PREF_KEYS.compactBanner,'1')!=='0',
+  mgrFormOpen:lsGet(PREF_KEYS.mgrFormOpen,'0')==='1',
+ };
+})();
+let ACTIVE_TAB=(()=>{
+ const qTab=new URLSearchParams(location.search).get('tab');
+ if(qTab&&VALID_TABS.includes(qTab))return qTab;
+ if(VIEW_BACK&&typeof VIEW_BACK.tab==='string'&&VALID_TABS.includes(VIEW_BACK.tab))return VIEW_BACK.tab;
+ return cleanTab(lsGet(PREF_KEYS.tab,'office'));
+})();
+function syncUrlParam(k,val){
+ try{
+  if(typeof history==='undefined'||typeof history.replaceState!=='function'||typeof URL==='undefined')return;
+  const u=new URL(location.href);
+  if(val)u.searchParams.set(k,val);else u.searchParams.delete(k);
+  history.replaceState(history.state,'',u);
+ }catch{}
+}
+function syncPanels(){
+ const isOv=PREFS.layout==='overlay';
+ VALID_TABS.forEach(k=>{
+  const p=$('#panel-'+k);
+  if(p)p.hidden=isOv?(k!=='office'&&k!==ACTIVE_TAB):(k!==ACTIVE_TAB);
+  const b=$('#tab-'+k);
+  if(b){
+   const on=k===ACTIVE_TAB;
+   b.classList.toggle('on',on);
+   b.setAttribute('aria-selected',String(on));
+   b.tabIndex=on?0:-1;
+  }
+ });
+ const bd=$('#ovBackdrop'),ovOpen=isOv&&ACTIVE_TAB!=='office';
+ if(bd)bd.hidden=!ovOpen;
+ if(document.body&&document.body.classList)document.body.classList.toggle('ov-open',ovOpen);
+}
+function applyLayoutPrefs(rebuildScene){
+ if(document.body){
+  if(document.body.dataset)document.body.dataset.layout=PREFS.layout;
+  document.body.classList.toggle('nav-mini',PREFS.layout==='sidebar'&&PREFS.navMini);
+  document.body.classList.toggle('sticky-nav',PREFS.stickyNav);
+ }
+ const nc=$('#navCollapse');
+ if(nc){
+  nc.setAttribute('aria-pressed',String(PREFS.navMini));
+  nc.textContent=PREFS.navMini?'▶':'◀ Thu gọn';
+ }
+ const mf=$('#mgrForm'),mt=$('#mgrAddToggle');
+ if(mf&&mt&&!mf.dataset.userToggled){
+  mf.hidden=!PREFS.mgrFormOpen;
+  mt.setAttribute('aria-expanded',String(PREFS.mgrFormOpen));
+ }
+ syncPanels();
+ if(typeof syncSettingsUi==='function')syncSettingsUi();
+ if(rebuildScene&&S){
+  if(typeof isSceneVisible==='function'&&isSceneVisible()){if(typeof build==='function')build();renderMore()}
+  else if(typeof SCENE_DIRTY!=='undefined')SCENE_DIRTY=true;
+ }
+}
+function setLayout(layout,saveUrl){
+ PREFS.layout=cleanLayout(layout);
+ lsSet(PREF_KEYS.layout,PREFS.layout);
+ if(saveUrl)syncUrlParam('layout',PREFS.layout==='tabs'?'':PREFS.layout);
+ applyLayoutPrefs(true);
+}
+function switchTab(tab,opts){
+ const next=cleanTab(tab),o=opts||{};
+ const target=(PREFS.layout==='overlay'&&o.toggle&&next===ACTIVE_TAB&&next!=='office')?'office':next;
+ ACTIVE_TAB=target;
+ lsSet(PREF_KEYS.tab,ACTIVE_TAB);
+ syncUrlParam('tab',ACTIVE_TAB==='office'?'':ACTIVE_TAB);
+ syncPanels();
+ if(S&&typeof banner==='function')banner();
+ if(ACTIVE_TAB==='office'&&typeof SCENE_DIRTY!=='undefined'&&SCENE_DIRTY&&S){if(typeof build==='function')build();renderMore()}
+ if(ACTIVE_TAB==='mgr'&&S)renderMgr();
+ if(ACTIVE_TAB==='files'&&S)renderFiles();
+ if(ACTIVE_TAB==='ops'&&typeof refreshPerf==='function')refreshPerf(false);
+ if(o.scroll!==false&&PREFS.layout!=='overlay'&&typeof window.scrollTo==='function')window.scrollTo(0,0);
+ if(o.focusPanel&&PREFS.layout==='overlay'&&ACTIVE_TAB!=='office'){
+  const h=$('#panel-'+ACTIVE_TAB+' .ovHead');
+  if(h){h.tabIndex=-1;h.focus({preventScroll:true})}
+ }
+}
+const LAYOUT_META=[
+ ['tabs','Tab ngang','Menu phía trên, Văn phòng rộng hết cỡ','p-tabs'],
+ ['sidebar','Sidebar dọc','Menu cột trái, thu gọn được','p-sidebar'],
+ ['overlay','Nổi trên phòng','Giữ Văn phòng làm nền, bảng mở nổi','p-overlay'],
+];
+let SETTINGS_SYNC=null;
+function syncSettingsUi(){if(SETTINGS_SYNC)SETTINGS_SYNC()}
+function renderSettings(){
+ const body=$('#settingsBody');
+ if(!body||body.childElementCount)return;
+ const s1=el('div','setSec');s1.append(el('h3',null,'Kiểu menu & bố cục'));
+ const grid=el('div','layoutGrid');
+ const layBtns=LAYOUT_META.map(([k,title,desc,prevCls])=>{
+  const b=el('button','layoutOpt');b.type='button';b.dataset.layout=k;
+  const pv=el('div','layoutPrev '+prevCls);pv.setAttribute('aria-hidden','true');
+  pv.append(el('i'),el('em'));
+  const st=el('strong',null,title),sp=el('span',null,desc);
+  b.append(pv,st,sp);
+  b.onclick=()=>setLayout(k,true);
+  grid.append(b);
+  return b;
+ });
+ s1.append(grid);
+ const s2=el('div','setSec');s2.append(el('h3',null,'Tùy chọn hiển thị'));
+ const mkChk=(labelText,getVal,onChange)=>{
+  const lbl=el('label','setOpt'),chk=document.createElement('input');chk.type='checkbox';
+  chk.checked=getVal();
+  chk.addEventListener('change',()=>onChange(chk.checked));
+  lbl.append(chk,document.createTextNode(' '+labelText));
+  s2.append(lbl);
+  return{chk,getVal};
+ };
+ const cSticky=mkChk('Ghim thanh menu khi cuộn (Tab ngang / Nổi)',()=>PREFS.stickyNav,v=>{PREFS.stickyNav=v;lsSet(PREF_KEYS.stickyNav,v?'1':'0');applyLayoutPrefs(false)});
+ const cBanner=mkChk('Hiện thanh báo nhanh 1 dòng ở tab Văn phòng',()=>PREFS.compactBanner,v=>{PREFS.compactBanner=v;lsSet(PREF_KEYS.compactBanner,v?'1':'0');if(S)banner()});
+ const cMgrForm=mkChk('Mở sẵn form "+ Thêm Agent"',()=>PREFS.mgrFormOpen,v=>{
+  PREFS.mgrFormOpen=v;lsSet(PREF_KEYS.mgrFormOpen,v?'1':'0');
+  const mf=$('#mgrForm');if(mf)delete mf.dataset.userToggled;
+  applyLayoutPrefs(false);
+ });
+ const s3=el('div','setSec');s3.append(el('h3',null,'Phím tắt nhanh'));
+ const ul=el('ul','setKeys');
+ [['Alt+1 … Alt+5','Đổi nhanh giữa 5 mục Menu'],['Mũi tên trái/phải','Di chuyển giữa các tab khi đang focus menu'],['Esc','Đóng bảng nổi / chi tiết / cài đặt']].forEach(([k,d])=>{
+  const li=el('li');li.append(el('kbd',null,k),document.createTextNode(' · '+d));ul.append(li);
+ });
+ s3.append(ul);
+ const foot=el('div','setFoot');
+ const bReset=el('button','btn','Khôi phục mặc định');bReset.type='button';
+ bReset.onclick=()=>{
+  PREFS.navMini=false;PREFS.stickyNav=true;PREFS.compactBanner=true;PREFS.mgrFormOpen=false;
+  lsSet(PREF_KEYS.navMini,'0');lsSet(PREF_KEYS.stickyNav,'1');lsSet(PREF_KEYS.compactBanner,'1');lsSet(PREF_KEYS.mgrFormOpen,'0');
+  const mf=$('#mgrForm');if(mf)delete mf.dataset.userToggled;
+  setLayout('tabs',true);
+  if(S)banner();
+ };
+ foot.append(bReset);
+ body.append(s1,s2,s3,foot);
+ SETTINGS_SYNC=()=>{
+  layBtns.forEach(b=>b.classList.toggle('on',b.dataset.layout===PREFS.layout));
+  cSticky.chk.checked=cSticky.getVal();
+  cBanner.chk.checked=cBanner.getVal();
+  cMgrForm.chk.checked=cMgrForm.getVal();
+ };
+ SETTINGS_SYNC();
+}
+function setSettingsOpen(open,moveFocus){
+ const box=$('#settings'),btn=$('#bSettings');
+ if(!box||!btn)return;
+ const hadFocus=box.contains(document.activeElement);
+ if(open){renderSettings();syncSettingsUi();setHelpOpen(false,false)}
+ box.hidden=!open;btn.setAttribute('aria-expanded',String(open));
+ if(!moveFocus)return;
+ if(open){const t=$('#settingsTitle');if(t)t.focus({preventScroll:true})}
+ else if(hadFocus)btn.focus({preventScroll:true});
+}
+function bindMenuEvents(){
+ const bs=$('#bSettings'),sc=$('#settingsClose');
+ if(bs&&!bs.dataset.bound){bs.dataset.bound='1';bs.addEventListener('click',()=>setSettingsOpen($('#settings').hidden,true))}
+ if(sc&&!sc.dataset.bound){sc.dataset.bound='1';sc.addEventListener('click',()=>setSettingsOpen(false,true))}
+ const nc=$('#navCollapse');
+ if(nc&&!nc.dataset.bound){nc.dataset.bound='1';nc.addEventListener('click',()=>{PREFS.navMini=!PREFS.navMini;lsSet(PREF_KEYS.navMini,PREFS.navMini?'1':'0');applyLayoutPrefs(true)})}
+ const bd=$('#ovBackdrop');
+ if(bd&&!bd.dataset.bound){bd.dataset.bound='1';bd.addEventListener('click',()=>switchTab('office'))}
+ document.querySelectorAll('[data-ov-close]').forEach(b=>{
+  if(!b.dataset.bound){b.dataset.bound='1';b.addEventListener('click',()=>switchTab('office'))}
+ });
+ const tabBtns=VALID_TABS.map(k=>$('#tab-'+k)).filter(Boolean);
+ tabBtns.forEach((b,i)=>{
+  if(b.dataset.bound)return;b.dataset.bound='1';
+  b.addEventListener('click',()=>switchTab(b.dataset.tab,{toggle:true,focusPanel:true}));
+  b.addEventListener('keydown',e=>{
+   const prev=e.key==='ArrowLeft'||(PREFS.layout==='sidebar'&&e.key==='ArrowUp');
+   const next=e.key==='ArrowRight'||(PREFS.layout==='sidebar'&&e.key==='ArrowDown');
+   if(!prev&&!next)return;
+   e.preventDefault();
+   const j=(i+(next?1:tabBtns.length-1))%tabBtns.length;
+   switchTab(tabBtns[j].dataset.tab);tabBtns[j].focus();
+  });
+ });
+ const jump=(id,fn)=>{const n=$(id);if(n&&!n.dataset.bound){n.dataset.bound='1';n.addEventListener('click',fn)}};
+ jump('#bFeat',()=>switchTab('files'));
+ jump('#bRun',()=>switchTab('mgr'));
+ jump('#bNeed',()=>switchTab('need'));
+ jump('#bTurn',()=>{MGR_FLT.mode='err';KEY_MGR='';if(S)renderMgr();switchTab('mgr')});
+ jump('#bSlot',()=>switchTab('ops'));
+ const mf=$('#mgrForm'),mt=$('#mgrAddToggle');
+ if(mt&&mf&&!mt.dataset.toggleMarked){
+  mt.dataset.toggleMarked='1';
+  mt.addEventListener('click',()=>{mf.dataset.userToggled='1'});
+ }
+}
+document.addEventListener('keydown',e=>{
+ if(!e.altKey||e.ctrlKey||e.metaKey||e.isComposing)return;
+ const ae=document.activeElement;
+ if(ae&&['INPUT','TEXTAREA','SELECT'].includes(ae.tagName))return;
+ const idx=Number(e.key)-1;
+ if(idx>=0&&idx<VALID_TABS.length){e.preventDefault();switchTab(VALID_TABS[idx],{focusPanel:true})}
+});
+bindMenuEvents();
+applyLayoutPrefs(false);
 
 // Người không có chỗ trong văn phòng lần vẽ này (cây nước và phòng chờ đều hết chỗ): ghi tên ngay dưới cảnh, như dòng cuối
 // của chú thích cũ. Lấy theo đúng các nhân vật #office vừa vẽ (data-id), không tính lại cách xếp chỗ của 03-office.js
