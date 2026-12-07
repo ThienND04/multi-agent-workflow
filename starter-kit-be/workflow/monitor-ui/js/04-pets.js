@@ -300,7 +300,7 @@ function mouseArt(fr,blush){
  return petPlace(11,9,petSprite('mouse|'+fr+(blush?'b':''),[fpart(MOUSE_TAIL[fr?1:0],0),fpart(MOUSE_BODY,0),fpart(MOUSE_FEET[fr?1:0],0),
   ...(blush?[fpart(MOUSE_BLUSH,0)]:[])],MOUSE_INK))}
 const critSayW=t=>t.length*4.4+8;
-function critSay(y,t){const w=critSayW(t);return RR(-w/2,y,w,11,3,'#ffffff',K(.9))+P('M-2 '+(y+10.4)+' l2 3 l2 -3z','#ffffff')+T(0,y+8,7,'#3b2a20',t)}
+function critSay(y,t){const w=critSayW(t);return RR(-w/2,y,w,11,3,PAL.paper,K(.9))+P('M-2 '+(y+10.4)+' l2 3 l2 -3z',PAL.paper)+T(0,y+8,7,PAL.ink,t)}
 function drawCrit(){
  const svg=$('#pets');if(!svg||!CRIT.dog)return;
  const t=performance.now();

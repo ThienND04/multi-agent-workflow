@@ -69,10 +69,10 @@ function wgLampSync(svg){
  const dim=WG.lampOff;if(!dim.size)return;
  // quầng sáng vẽ ở toạ độ tuyệt đối (đã cộng DX), chụp đèn nằm trong nhóm đã dời (getBBox trả toạ độ gốc): khớp cả hai
  const lamps=['lampL','lampR'].filter(k=>dim.has(k)).flatMap(k=>[WG_AT[k].x,wgAt(k).x]);
- try{svg.querySelectorAll('path[fill="url(#glow)"],path[fill="#ffe9b0"]').forEach(p=>{
+ try{svg.querySelectorAll('path[fill="url(#glow)"],path[fill="#ffe9b0"],path.lampShade').forEach(p=>{
   const b=p.getBBox(),cx=b.x+b.width/2;
   if(!lamps.some(x=>Math.abs(cx-x)<=WG_LAMP_MATCH_DX))return;
-  if(p.getAttribute('fill')==='url(#glow)')p.setAttribute('visibility','hidden');else p.setAttribute('fill',WG_LAMP_OFF)})}catch(e){}}
+  if(p.getAttribute('fill')==='url(#glow)')p.setAttribute('visibility','hidden');else p.setAttribute('fill',PAL.wall2)})}catch(e){}}
 function wgLampAct(key){
  const off=WG.lampOff.has(key);off?WG.lampOff.delete(key):WG.lampOff.add(key);
  const l=wgAt(key);wgSay(l.x,l.y-9,off?'Đèn bật 💡':'Đèn tắt 🌑');

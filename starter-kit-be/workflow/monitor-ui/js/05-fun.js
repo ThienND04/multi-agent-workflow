@@ -90,9 +90,9 @@ function funSay(x,y,text,ms){
  const box={x:bx,y,w,h:FUN_BUBBLE_H+FUN_BUBBLE_TAIL};
  if(FUN.says.some(b=>b.x<box.x+box.w&&box.x<b.x+b.w&&b.y<box.y+box.h&&box.y<b.y+b.h))return false;
  const g=document.createElementNS(SVGNS,'g');
- g.innerHTML=RR(bx,y,w,FUN_BUBBLE_H,3.5,'#ffffff',' stroke="'+OL+'" stroke-width="1.3"')
-  +'<path d="M'+(tx-2.5)+' '+(y+12.3)+' l2.5 4 l2.5 -4" fill="#ffffff" stroke="'+OL+'" stroke-width="1.3" stroke-linejoin="round"/>'
-  +T(bx+w/2,y+9.6,8.5,'#3b2a20',text);
+ g.innerHTML=RR(bx,y,w,FUN_BUBBLE_H,3.5,PAL.paper,' stroke="'+PAL.ol+'" stroke-width="1.3"')
+  +'<path d="M'+(tx-2.5)+' '+(y+12.3)+' l2.5 4 l2.5 -4" fill="'+PAL.paper+'" stroke="'+PAL.ol+'" stroke-width="1.3" stroke-linejoin="round"/>'
+  +T(bx+w/2,y+9.6,8.5,PAL.ink,text);
  $('#funSays').appendChild(g);box.g=g;FUN.says.push(box);
  funLater(ms,()=>funUnsay(box));
  return box}

@@ -591,3 +591,41 @@ test('monitor-ui: switchTab, 3 chế độ bố cục (tabs/sidebar/overlay), co
   app.run(`S.agents[2].paused=true; banner();`);
   assert.equal(app.el('#banner').hidden, false, 'có cảnh báo mới thì banner hiện lại');
 });
+
+test('monitor-ui: hệ thống 11 Theme đồng bộ bảng màu PAL động, COLORS và SCENE_DIRTY', () => {
+  const app = loadApp();
+  const ids = Array.from(app.run('VALID_THEMES'));
+  assert.deepEqual(ids, ['warm', 'gruvbox', 'everforest', 'catppuccin', 'nord', 'tokyonight', 'dracula', 'latte', 'matcha', 'cyber', 'hc']);
+  const metaOk = app.run(`THEME_LIST.every(t => t.swatches.length === 5 && t.pal && typeof t.scheme === 'string' && t.name)`);
+  assert.equal(metaOk, true, 'mỗi theme phải có đủ 5 swatch, pal, scheme và tên');
+  assert.equal(app.run(`cleanTheme('khong-ton-tai')`), 'warm');
+
+  // Chuyển sang Catppuccin khi đang ở tab mgr (Văn phòng ẩn) -> đổi dataset.theme, PAL, COLORS và đánh dấu SCENE_DIRTY
+  app.run(`
+    const owEl=$('#owner');$('#office').querySelector=s=>s==='#owner'?owEl:null;
+    ['office','need','mgr','files','ops'].forEach(k=>{const p=$('#panel-'+k);p.dataset.tab=k;});
+    S={project:'du-an',hasWorkflow:true,owner:[],masters:[],anomalies:[],watch:{state:'running',at:Date.now()},
+      agents:[{id:'master-01',role:'master',mode:'manual',cliTool:'',running:false,paused:false,pending:[],note:''}],
+      features:[{dir:'F-01-a',id:'F-01',title:'Auth OTP',status:'in_dev',stream:'',repos:[],master:'master-01',members:['master-01'],items:[]}]};
+    S._all=S.features;
+    SCENE_DIRTY=false;
+    setLayout('tabs', false);
+    switchTab('mgr');
+    setTheme('catppuccin', true);
+  `);
+  assert.equal(app.ctx.document.documentElement.dataset.theme, 'catppuccin');
+  assert.equal(app.ctx.localStorage.getItem('monitor.theme'), 'catppuccin');
+  assert.equal(app.run('PAL.wall0'), '#2b2c40');
+  assert.equal(app.run('PAL.plank1'), '#242536');
+  assert.equal(app.run('OL'), '#0c0c14');
+  assert.equal(app.run('COLORS[0]'), '#3366cc', 'theme tối phải chuyển bộ màu tính năng tối ưu nền tối');
+  assert.equal(app.run('SCENE_DIRTY'), true, 'tab Văn phòng đang ẩn nên chỉ đánh dấu SCENE_DIRTY');
+
+  // Đổi lại về warm -> khôi phục PAL_BASE và COLORS_BASE chuẩn mực
+  app.run(`setTheme('warm', true);`);
+  assert.equal(app.ctx.document.documentElement.dataset.theme, 'warm');
+  assert.equal(app.run('PAL.wall0'), '#e9d9b8');
+  assert.equal(app.run('PAL.lampShade'), '#ffe9b0');
+  assert.equal(app.run('OL'), '#2b1d16');
+  assert.equal(app.run('COLORS[0]'), '#2f6fe0');
+});

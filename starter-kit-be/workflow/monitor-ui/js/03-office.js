@@ -150,7 +150,7 @@ function station(f,id,a,x,w,top,isMaster,color){
  const pose=run?'type':asking?'hand':st.kind==='wait'?'wait':'idle';
  const bubbleTxt=asking?'?':st.txt,bubbleKind=asking?'wait':st.kind;
  let s=selBox(x-4,top+2,w+8,ROW_H-6);
- if(isMaster)s+=screen(x+12,Y-27,true,run,color,notes)+screen(x+w-44,Y-27,true,run,'#55d27a',false);
+ if(isMaster)s+=screen(x+12,Y-27,true,run,color,notes)+screen(x+w-44,Y-27,true,run,PAL.codeG,false);
  else s+=screen(cx-16,Y-27,!!(a&&st.on),run,color,notes);
  s+=desk(x,Y,w)+keyboard(cx,Y+2.5)+cup(x+w-13,Y-3,run);
  if(isMaster)s+=papers(x+4,Y-2);else s+=deskDeco(id,x+10,Y+6);
@@ -398,8 +398,8 @@ function build(){
  // chỗ của từng agent ở lần vẽ này: để so với lần trước và cho đi bộ
  const place=new Map();
  // ---- tường, sàn, đồ trang trí: chỉ để nhìn, trình đọc màn hình bỏ qua (số liệu đã có ở huy hiệu và băng rôn)
- let s=defs()+'<g aria-hidden="true">'+wall()+R(0,FLOOR_Y,W,H-FLOOR_Y,'url(#fl)')+R(0,FLOOR_Y,W,5,'rgba(60,30,10,.12)');
- if(need)s+=P('M298 118 l50 0 l16 28 l-82 0z','rgba(255,214,140,.25)');
+ let s=defs()+'<g aria-hidden="true">'+wall()+R(0,FLOOR_Y,W,H-FLOOR_Y,'url(#fl)')+R(0,FLOOR_Y,W,5,'rgba(0,0,0,.16)');
+ if(need)s+=P('M298 118 l50 0 l16 28 l-82 0z',PAL.lamp,' fill-opacity=".22"');
  // mùa lễ: Noel thay dây cờ bằng dây đèn nháy, chậu cây lớn bằng cây thông, tuyết ngoài cửa sổ; Tết có băng rôn treo trước
  // mép trên cửa sổ (thay dây cờ bên trái: dây cờ đi ngang đúng chỗ đó), đèn lồng, cây đào trên tường, cây mai ở góc nghỉ
  // (lounge). Đèn nháy, tuyết rơi chỉ khi được chuyển động
@@ -410,28 +410,28 @@ function build(){
  s+=aisle(AX,FLOOR_Y,AW,H-FLOOR_Y)+(noel?fairyLights(64,290,11,4,blink):(tet?'':bunting(64,290,11,4)))
   +right(noel?fairyLights(514,646,11,3,blink):bunting(514,646,11,3));
  s+=bookshelf(10,28,48,84)+cooler(66)+pantry(102)+sconce(134,30)+windowPane(152,18,80,46,noel,blink)+clock(CLOCK_X,CLOCK_Y,watch==='running')+door(DOOR_X,need>0)
-  +P('M'+(HOLE_X-5)+' 117.5 l0 -4 q5 -7 10 0 l0 4z','#2b1d16')+whiteboard()+wallFill(WALL_FILL_X0,WALL_FILL_X0+DX,noel,blink)
+  +P('M'+(HOLE_X-5)+' 117.5 l0 -4 q5 -7 10 0 l0 4z',PAL.ol)+whiteboard()+wallFill(WALL_FILL_X0,WALL_FILL_X0+DX,noel,blink)
   // wgPlant: bọc chậu cây để bấm thì lắc, nở hoa (07-widgets.js); nằm trong right() nên toạ độ hoa vẫn theo cảnh gốc 720
   +right(calendar(520,20)+poster(560,16)+sconce(604,30)+wgPlant(noel?pineTree(616,FLOOR_Y,blink):tet?blossomTree(616,FLOOR_Y,'dao'):plantBig(616,FLOOR_Y),616,FLOOR_Y));
  // vẽ sau cửa sổ: băng rôn che mép rèm, không bị rèm che chữ
  if(tet)s+=tetBanner(142,238,8)+lantern(244,12)+lantern(358,12)+right(lantern(554,12));
  // phòng chờ cột trái: thảm và một sofa mỗi hàng (kể cả hàng trống: chỗ cho người rảnh sau này)
- if(WR_ON){s+=rugBlock(WR_X0,TOP,WR_W,colBottom-TOP,WR_RUG);for(let r=0;r<colRows;r++)s+=sofa(WR_X0+WR_SOFA_DX,TOP+22+r*WR_PITCH+WR_HEAD_DY)}
+ if(WR_ON){s+=rugBlock(WR_X0,TOP,WR_W,colBottom-TOP,PAL.loungeRug);for(let r=0;r<colRows;r++)s+=sofa(WR_X0+WR_SOFA_DX,TOP+22+r*WR_PITCH+WR_HEAD_DY)}
  s+=lounge(laneB-4,DX);
- if(NIGHT)s+=R(0,0,W,H,'rgba(20,30,70,.18)')+E(134,34,26,20,'url(#glow)')+E(604+DX,34,26,20,'url(#glow)')+E(22,laneB-52,30,26,'url(#glow)');
+ if(NIGHT)s+=R(0,0,W,H,PAL.nightVeil)+E(134,34,26,20,'url(#glow)')+E(604+DX,34,26,20,'url(#glow)')+E(22,laneB-52,30,26,'url(#glow)');
  s+='</g>';
  if(need)s+=bubble(323,6,'!'+need,'bad');
  // ---- đồ vật bấm được (07-things.js): ngoài nhóm trang trí aria-hidden để phím Tab, trình đọc màn hình tới được.
  // Đồng hồ: vùng bấm phủ lên mặt đồng hồ đã vẽ ở trên (giữ nguyên lớp tối ban đêm)
  s+=clk('clock','',CLOCK_X-CLOCK_R-2,CLOCK_Y-CLOCK_R-2,2*CLOCK_R+4,2*CLOCK_R+4,'Đồng hồ: watch.sh quét lần cuối lúc nào (bấm để xem)');
  // ---- bảng trắng: các tính năng đang làm, rồi các tính năng đã giao, đã xong; bấm một tính năng thì mở danh sách file của nó
- s+=T(NOTE_X,26,8.5,'#3b2a20','CÁC TÍNH NĂNG');
+ s+=T(NOTE_X,26,8.5,PAL.boardInk,'CÁC TÍNH NĂNG');
  const board=featBlocks.map(b=>({f:b.f,color:b.color})).concat(delivered.map(f=>({f,color:DELIVERED_COLOR})),done.slice().reverse().map(f=>({f,color:DONE_COLOR})));
  board.slice(0,BOARD_LINES).forEach((b,i)=>{const y=BOARD_Y+i*BOARD_LINE_H;
   s+=clk('board',b.f.dir,BOARD_HIT_X,y-.5,BOARD_HIT_W,BOARD_LINE_H,b.f.id+' '+b.f.title+' · '+stOf(b.f)+': bấm để mở danh sách file',
-   RR(371,y+1,6,6,1.5,b.color)+T(381,y+7.5,7.5,'#3b2a20',cut(b.f.id+' '+b.f.title,Math.floor(122/(CW*7.5))),'start')+T(381,y+15,7.2,b.f.to==='owner'?'#b23030':'#6b5c4e',stOf(b.f),'start'))});
- if(board.length>BOARD_LINES)s+=T(502,99,7,'#6b5c4e','+'+(board.length-BOARD_LINES)+' nữa','end');
- if(!board.length)s+=T(NOTE_X,60,7.5,'#6b5c4e','(chưa có)');
+   RR(371,y+1,6,6,1.5,b.color)+T(381,y+7.5,7.5,PAL.boardInk,cut(b.f.id+' '+b.f.title,Math.floor(122/(CW*7.5))),'start')+T(381,y+15,7.2,b.f.to==='owner'?PAL.boardBad:PAL.boardInk2,stOf(b.f),'start'))});
+ if(board.length>BOARD_LINES)s+=T(502,99,7,PAL.boardInk2,'+'+(board.length-BOARD_LINES)+' nữa','end');
+ if(!board.length)s+=T(NOTE_X,60,7.5,PAL.boardInk2,'(chưa có)');
  // ---- cây nước: agent rảnh đứng uống nước; biển tên so le COOLER_ROWS hàng để không đè nhau
  // .fig: hình và bong bóng, ẩn khi người đó đang ở lớp #fun (đi chơi); khung chọn và biển tên luôn ở lại
  free.slice(0,COOLER_MAX).forEach((a,k)=>{const cx=COOLER_X+k*COOLER_STEP,y=COOLER_Y,st=stateOf(a,''),key='cooler/'+a.id;
@@ -443,9 +443,9 @@ function build(){
  loungers.forEach((a,k)=>{const sp=loungeSeatAt(k,laneB);place.set(a.id,{x:sp.x,y:sp.y,zone:'lounge'});s+=loungeSitter(a,sp,k)});
  // ---- bàn của bạn, lối đi thảm đỏ chạy thẳng xuống
  {const cx=OWNER_X,L=OWNER_LOOK;
-  let o=RR(cx-17,46,34,38,4,'#4a3b6b',K(1))+RR(cx-15,48,30,3,1.5,'#6a5a95');
+  let o=RR(cx-17,46,34,38,4,PAL.bossChair0,K(1))+RR(cx-15,48,30,3,1.5,PAL.bossChair1);
   o+=standFront(cx,58,L,'boss','#2f6fe0','')+desk(cx-36,86,72,true)+laptopBack(cx,89)+cup(cx+20,80,true)+plantSmall(cx-25,92);
-  o+=RR(cx-15,100,30,11,2,'#3b2a20',K(.6))+T(cx,108.5,8,'#f2c14e','BẠN')+bubble(cx,28,need?'!'+need:'z',need?'bad':'idle');
+  o+=RR(cx-15,100,30,11,2,PAL.wood0,K(.6))+T(cx,108.5,8,PAL.gold,'BẠN')+bubble(cx,28,need?'!'+need:'z',need?'bad':'idle');
   s+='<g id="owner" tabindex="0" role="button" aria-label="'+esc(need?'Bàn của bạn: '+need+' việc chờ bạn':'Bàn của bạn: không có việc chờ')+'" style="cursor:pointer"><title>'+(need?need+' việc chờ bạn: bấm để xem':'Không có việc chờ bạn')+'</title>'+o+'</g>'}
  // ---- các dãy bàn: mỗi ô (bx, bw) là một khối, khối gọn rộng nửa hàng
  rowsL.forEach(row=>row.cells.forEach(({b,x:bx,w:bw})=>{
@@ -465,7 +465,7 @@ function build(){
   if(b.master)seat(b.master,bx+8,100,rowTop(0),true);
   b.others.forEach((id,k)=>{const r=Math.floor(k/PER_ROW),c=k%PER_ROW;seat(id,bx+SEAT_DX+c*STEP,72,rowTop(r),false)});
  }));
- if(!blocks.length)s+=T((LX+BR)/2,TOP+44,9,'#3b2a20',done.length?'Không có tính năng nào đang làm':'Chưa có tính năng nào (workflow/F-*)');
+ if(!blocks.length)s+=T((LX+BR)/2,TOP+44,9,PAL.floorEmptyFg,done.length?'Không có tính năng nào đang làm':'Chưa có tính năng nào (workflow/F-*)');
  // ---- người đi bộ: agent vừa đổi chỗ (cây nước → bàn, bàn → cây nước). Vẽ ở lớp riêng #walk,
  // lần làm mới 3 giây (thay toàn bộ #office) không cắt ngang người đang đi
  const walkers=[];
@@ -479,7 +479,7 @@ function build(){
  // ---- watch.sh ngừng bất thường: tắt đèn. Lớp tối không nhận chuột để vẫn bấm được nhân vật bên dưới;
  // bong bóng đặt trên sàn trống dưới bảng trắng, không che cửa hay người ở cây nước
  if(watch==='dead'){const t='watch.sh ngừng bất thường',bw=t.length*8.5*CW+10;
-  s+='<g pointer-events="none">'+R(0,0,W,H,'rgba(10,10,30,.38)')+'<g class="bub bob">'+RR(NOTE_X-bw/2,DEAD_Y,bw,16,4,'#ffe6e3',K(1.5))+T(NOTE_X,DEAD_Y+11.5,8.5,'#b23030',t)+'</g></g>'}
+  s+='<g pointer-events="none">'+R(0,0,W,H,'rgba(10,10,30,.38)')+'<g class="bub bob">'+RR(NOTE_X-bw/2,DEAD_Y,bw,16,4,PAL.bubBadBg,K(1.5))+T(NOTE_X,DEAD_Y+11.5,8.5,PAL.bubBadFg,t)+'</g></g>'}
  const svg=$('#office');
  // thay cả SVG mỗi lần vẽ: nhớ ai (hay đồ vật nào) đang được chọn bằng bàn phím (đúng chỗ ngồi) để trả lại tiêu điểm, kẻo Tab
  // phải đi lại từ đầu trang
