@@ -24,7 +24,7 @@ ID của bạn có trong lời nhắn mở phiên, lời đánh thức của `wa
 - `to: owner`: chờ **chủ dự án** (watch.sh báo).
 - `to: none`: không ai phải làm gì.
 
-**Xong phần của mình thì đổi `to:` sang người kế tiếp**, theo bảng các bước trong file vai. Chưa đổi `to:` là chưa xong: người kế tiếp không được đánh thức.
+**Xong phần của mình thì đổi `to:` sang người kế tiếp**, theo bảng các bước trong file vai. Chưa đổi `to:` là chưa xong: người kế tiếp không được đánh thức. Khuyên dùng `sh workflow/agent.sh transition <file> <next_status> --by <ID>` để tự tính đúng cặp `(status, to)`, chạy cổng kiểm tĩnh 0-token (`preflight`) khi nộp việc và kích `watch.sh` chạy ngay lập tức.
 
 Được đánh thức thì **chỉ xử lý file có `to:` là ID của bạn**, không đụng việc người khác.
 

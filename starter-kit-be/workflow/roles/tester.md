@@ -54,7 +54,7 @@ Trong `workflow/F-NNN-short-name/` của tính năng:
 | 6. Đọc câu trả lời | Câu hỏi `status: answered`, `to:` bạn | Đọc câu trả lời | Câu hỏi `status: closed`, `to: none`; việc `to:` bạn, kiểm tiếp như bước 9 |
 | 10b. Kiểm lại | Lỗi `status: fixed`, việc `in_test`, `to:` bạn | Kiểm lại lỗi đã sửa và cả việc (code sửa đáng kể thì chạy lại mr7-review; việc có `reviewer:` thì không tự chạy mà chuyển Reviewer, xem cột Đặt) | Lỗi hết: lỗi `status: closed`, `to: none`, rồi làm như bước 9. Việc có `reviewer:` mà code sửa đáng kể: việc `status: in_review`, `to: <reviewer>`, ghi lý do vào bàn giao, rồi dừng; Reviewer duyệt xong sẽ trả việc về `in_test` cho bạn |
 
-`<master>` là dòng `master:` trong `SPEC.md`; `<assignee>` là dòng `assignee:` trong file việc.
+`<master>` là dòng `master:` trong `SPEC.md`; `<assignee>` là dòng `assignee:` trong file việc. Khuyên dùng `sh workflow/agent.sh transition <file> <status> --by <ID>` để chuyển lượt đúng chuẩn (tự tính `to:` và đánh thức `watch.sh` ngay; khi việc ở `status: in_verify`, dùng `test_pass` hoặc `reopened` để Join Gate tự tổng hợp cùng Reviewer; khi làm Test-First `suite_status: pending`, viết `suite/` rồi dùng `suite_ready`).
 
 ## 3. Cách kiểm tra
 

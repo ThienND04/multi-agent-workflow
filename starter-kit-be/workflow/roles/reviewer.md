@@ -49,7 +49,7 @@ Trong `workflow/F-NNN-short-name/` của tính năng:
 | 6. Đọc câu trả lời | Câu hỏi `status: answered`, `to:` bạn | Đọc câu trả lời | Câu hỏi `status: closed`, `to: none`; việc `to:` bạn, review tiếp như bước 9a |
 | 10b. Review lại | Lỗi `status: fixed`, việc `in_review`, `to:` bạn | Chỉ xét phần code mới từ lần review trước (mục 3, "Review lại") và kiểm từng lỗi đã sửa | Lỗi hết: lỗi `status: closed`, `to: none`, rồi làm như bước 9a. Chưa hết: lỗi `status: open`, `to: <assignee>`, việc `reopened`, `to: <assignee>` |
 
-`<master>` là dòng `master:` trong `SPEC.md`; `<assignee>` và `<tester>` là dòng `assignee:` và `tester:` trong file việc (làn nhanh: `<tester>` chính là Master).
+`<master>` là dòng `master:` trong `SPEC.md`; `<assignee>` và `<tester>` là dòng `assignee:` và `tester:` trong file việc (làn nhanh: `<tester>` chính là Master). Khuyên dùng `sh workflow/agent.sh transition <file> <status> --by <ID>` để chuyển lượt đúng chuẩn (tự tính `to:` và đánh thức `watch.sh` ngay; khi việc ở `status: in_verify`, dùng `review_pass` hoặc `reopened` để Join Gate tự tổng hợp cùng Tester).
 
 ## 3. Cách review
 

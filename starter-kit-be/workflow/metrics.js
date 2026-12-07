@@ -126,6 +126,20 @@ function finalizeBucket(b) {
   };
 }
 
+function featureDirsOf(workflowDir) {
+  const out = [];
+  for (const base of [workflowDir, path.join(workflowDir, 'archive')]) {
+    if (!fs.existsSync(base)) continue;
+    for (const name of fs.readdirSync(base).filter(n => /^F-\d+/.test(n)).sort()) {
+      const full = path.join(base, name);
+      try {
+        if (fs.statSync(full).isDirectory()) out.push({ name, full });
+      } catch {}
+    }
+  }
+  return out;
+}
+
 function computeQuality(workflowDir, runDir, filterFeature) {
   const reopenMap = readTaskReopenCounters(runDir);
   let totalTasks = 0;
@@ -133,36 +147,34 @@ function computeQuality(workflowDir, runDir, filterFeature) {
   let acceptanceCount = 0;
   const byMissedAt = { spec: 0, review: 0, test: 0, other: 0 };
 
-  if (fs.existsSync(workflowDir)) {
-    for (const dir of fs.readdirSync(workflowDir).filter(n => /^F-\d+/.test(n)).sort()) {
-      const fMatch = dir.match(/^(F-\d+)/);
-      const feature = fMatch ? fMatch[1] : dir;
-      if (filterFeature && feature !== filterFeature) continue;
+  for (const { name: dir, full: featureDir } of featureDirsOf(workflowDir)) {
+    const fMatch = dir.match(/^(F-\d+)/);
+    const feature = fMatch ? fMatch[1] : dir;
+    if (filterFeature && feature !== filterFeature) continue;
 
-      const tasksDir = path.join(workflowDir, dir, 'tasks');
-      if (fs.existsSync(tasksDir)) {
-        for (const f of fs.readdirSync(tasksDir).filter(n => n.endsWith('.md')).sort()) {
-          const fm = frontmatter(readText(path.join(tasksDir, f)));
-          if (fm.status === 'verified' || fm.status === 'done') {
-            totalTasks++;
-            const rel = `${dir}/tasks/${f}`;
-            const reopens = Math.max(Number(fm.reopen_count) || 0, reopenMap.get(rel) || 0);
-            if (reopens === 0) passedFirst++;
-          }
+    const tasksDir = path.join(featureDir, 'tasks');
+    if (fs.existsSync(tasksDir)) {
+      for (const f of fs.readdirSync(tasksDir).filter(n => n.endsWith('.md')).sort()) {
+        const fm = frontmatter(readText(path.join(tasksDir, f)));
+        if (fm.status === 'verified' || fm.status === 'done') {
+          totalTasks++;
+          const rel = `${dir}/tasks/${f}`;
+          const reopens = Math.max(Number(fm.reopen_count) || 0, reopenMap.get(rel) || 0);
+          if (reopens === 0) passedFirst++;
         }
       }
+    }
 
-      const bugsDir = path.join(workflowDir, dir, 'bugs');
-      if (fs.existsSync(bugsDir)) {
-        for (const f of fs.readdirSync(bugsDir).filter(n => n.endsWith('.md')).sort()) {
-          const fm = frontmatter(readText(path.join(bugsDir, f)));
-          if (fm.kind === 'acceptance') {
-            acceptanceCount++;
-            if (fm.missed_at === 'spec' || fm.missed_at === 'review' || fm.missed_at === 'test') {
-              byMissedAt[fm.missed_at]++;
-            } else if (fm.missed_at) {
-              byMissedAt.other++;
-            }
+    const bugsDir = path.join(featureDir, 'bugs');
+    if (fs.existsSync(bugsDir)) {
+      for (const f of fs.readdirSync(bugsDir).filter(n => n.endsWith('.md')).sort()) {
+        const fm = frontmatter(readText(path.join(bugsDir, f)));
+        if (fm.kind === 'acceptance') {
+          acceptanceCount++;
+          if (fm.missed_at === 'spec' || fm.missed_at === 'review' || fm.missed_at === 'test') {
+            byMissedAt[fm.missed_at]++;
+          } else if (fm.missed_at) {
+            byMissedAt.other++;
           }
         }
       }

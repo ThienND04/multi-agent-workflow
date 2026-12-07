@@ -246,9 +246,10 @@ test('P2-2 monitor-ui: renderPerf hiển thị #perfBox kèm chi phí, FPY, nút
 
 // ---------- P2-3: Phiên bản 2026.12.05.02 ----------
 
-test('P2-3 release: .kit-version là 2026.12.05.02 và update-kit cập nhật từ bản cũ lên đủ file mới', t => {
+test('P2-3 release: .kit-version là 2026.12.05.02 trở lên và update-kit cập nhật từ bản cũ lên đủ file mới', t => {
   const kitVer = fs.readFileSync(path.join(KIT_DIR, 'workflow', '.kit-version'), 'utf8').trim();
-  assert.equal(kitVer, '2026.12.05.02');
+  assert.match(kitVer, /^\d{4}\.\d{2}\.\d{2}\.\d{2}$/);
+  assert.ok(kitVer >= '2026.12.05.02');
 
   const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ag-be-p2-rel-')));
   t.after(() => fs.rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
@@ -265,6 +266,6 @@ test('P2-3 release: .kit-version là 2026.12.05.02 và update-kit cập nhật t
   fs.writeFileSync(path.join(repo, 'workflow', '.kit-version'), '2026.12.05.01\n');
   const up = run('sh', [path.join(KIT_DIR, 'update-kit.sh'), repo]);
   assert.equal(up.status, 0, up.stderr);
-  assert.equal(fs.readFileSync(path.join(repo, 'workflow', '.kit-version'), 'utf8').trim(), '2026.12.05.02');
+  assert.equal(fs.readFileSync(path.join(repo, 'workflow', '.kit-version'), 'utf8').trim(), kitVer);
   assert.match(up.stdout, /2026\.12\.05\.02/);
 });

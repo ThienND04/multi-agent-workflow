@@ -5,6 +5,48 @@ Mỗi mục có tiêu đề `## <phiên bản> <tên>` và phần **Việc cho d
 `sh update-kit.sh <thư mục dự án>` in các mục mới hơn `workflow/.kit-version` của dự án rồi ghi phiên bản mới.
 Phiên bản dạng `YYYY.MM.DD.NN`; mục mới đặt trên cùng và đổi `workflow/.kit-version` của kit cho khớp.
 
+## 2026.12.07.02 Tối ưu điều phối song song, định tuyến khoẻ & vòng học tự động (Đợt B + P2)
+
+- **Parallel Verification (`VERIFY_MODE=parallel`) & Test-First (`TEST_FIRST=1`) (`transition.js`, `agent.js`, `watch.sh`):**
+  - Thêm trạng thái `in_verify` + Join Gate (`review_status`, `test_status`): khi `VERIFY_MODE=parallel`, task `risk: low/med` có cả `reviewer:` và `tester:` được `watch.sh` đánh thức Reviewer và Tester chạy song song; Reviewer dùng `transition ... review_pass`, Tester dùng `transition ... test_pass` (hoặc `reopened`), Join Gate tự chốt `verified` hoặc gom về `reopened` một lượt.
+  - Khi `TEST_FIRST=1`, task `ready` tự gắn `suite_status: pending` để Tester viết trước `suite/` song song với Coder và xác nhận bằng `transition ... suite_ready`.
+- **Zero-Token Merge Dry-Run & Custom Preflight Rules (`preflight.js`, `agent.js`):**
+  - Lệnh mới `sh workflow/agent.sh merge-check <F-NNN> [--json]` dùng `git merge-tree --write-tree` (0-token, 0-worktree) phát hiện xung đột sớm giữa các nhánh việc; `preflight` cũng cảnh báo xung đột với nhánh anh em và hỗ trợ rule riêng của unit trong `workflow/stack/<unit>.preflight.json`.
+- **Health-Aware `routeTask`, Quota Failover & Mềm hoá `#team` (`agent.js`, `watch.sh`):**
+  - `routeTask()` ưu tiên agent khoẻ & rảnh (`agentHealthOf`), tránh agent đang `paused`/`auth`/`quota`, xét `failureRatePct` từ `metrics.js` và gợi ý `failover` sang CLI khác khi agent bị hỏng hoặc hết hạn mức dài; `inbox` cũng in gợi ý failover cho `dead:<agent>`.
+  - Thêm `TEAM_BORROW=1` cho phép mượn agent đang rảnh của đội khác (vẫn ưu tiên việc của Master chủ quản).
+- **Auto-Unblock `depends_on` & Closed Taxonomy / Graduate Lens (`transition.js`, `watch.sh`, `learn.js`):**
+  - Thêm `AUTO_UNBLOCK=1` (`transition.js --auto-unblock`) tự mở task `blocked` ở `mode: parallel` khi `depends_on` đã `verified`/`done` và hết câu hỏi mở.
+  - `learn.js` bổ sung `PATTERN_TAXONOMY` tự gom bug không ghi `pattern:` và đề xuất nâng cấp (`graduatable`) mẫu lặp sang rule máy `workflow/stack/<unit>.preflight.json`.
+
+**Việc cho dự án**
+- Chạy `sh <thư mục kit>/update-kit.sh <thư mục dự án>` để nhận bản cập nhật `transition.js`, `preflight.js`, `agent.js`, `watch.sh`, `learn.js`, `roles/`.
+- Tuỳ chọn thêm vào `workflow/project.conf` (mặc định an toàn giữ nguyên hành vi cũ):
+  - `VERIFY_MODE=parallel` (hoặc giữ `serial`)
+  - `TEST_FIRST=1` (mặc định `0`)
+  - `AUTO_UNBLOCK=1` (mặc định `0`)
+  - `TEAM_BORROW=1` (mặc định `0`)
+
+## 2026.12.07.01 Tối ưu vận hành Đợt A (Tier-0 Preflight, Transition CLI, Session-per-Task, Context Packer, Event-driven Watch)
+
+- **Cổng kiểm tĩnh Tier-0 0-token (`workflow/preflight.js`, `watch.sh`):**
+  - Lệnh mới `sh workflow/agent.sh preflight <task> [--json] [--apply-block]` kiểm tra trước khi đánh thức Reviewer/Tester: chặn cứng 4 lỗi rõ ràng 100% (worktree bẩn/chưa có commit, sửa file ngoài `files:` hoặc dính `workflow/`/`.slot.*.env`, dính `any`/`unknown` trong diff thêm, commit trailer cấm) và cảnh báo (DTO `z.string()` thiếu `.max()`, thiếu log test `.run-logs/`, thiếu `### Handoff` / `## Kiểm thật`). Task chưa có `branch:` tự động bỏ qua an toàn.
+  - `watch.sh` đọc `PREFLIGHT_MODE` (`block | warn | off`, mặc định `off` với dự án cũ chưa khai; `project.conf` mẫu đặt `block`): ở chế độ `block`, task lỗi được trả thẳng về `reopened, to: <assignee>` kèm khối `### Preflight FAIL` mà không đốt token đánh thức Reviewer/Tester.
+- **Lệnh chuyển trạng thái chuẩn (`workflow/transition.js`):**
+  - Lệnh mới `sh workflow/agent.sh transition <file> <next_status> [--by <ID>] [--source <nguồn>] [--note "<ghi chú>"] [--no-preflight] [--json]` kiểm quyền theo vai, tự tính cặp `(status, to)` kế tiếp, kiểm `--source` cho câu hỏi (tự tăng `hops` cho `kind: clarify`), chạy `preflight` khi chuyển sang `in_review`/`in_test` và đánh thức `watch.sh` ngay.
+- **Tách session theo từng việc (`SESSION_PER_TASK=1`) & Context Packer (`agent.js`):**
+  - `agent.js` lưu `byTask` trong `.run/sessions/<ID>.json` (tách song song với `byRepo`): làm tiếp cùng task (`F-001:T-01` hoặc bug thuộc task đó) thì resume giữ prompt cache; chuyển sang task khác tự mở phiên sạch để tránh context rot (`SESSION_PER_TASK=0` để tắt).
+  - Mở rộng `buildHandoffBrief()` (tăng trần lên 8000 ký tự) thành Context Packer 0-token theo vai: trích mục `can_doc:` từ `SPEC.md`, chi tiết bug đang mở cho Coder, `git diff --stat` + lens `stack/<unit>.md` cho Reviewer, và `## Nhận xét code` / `## Kiểm thật` cho Tester.
+- **Event-driven `watch.sh` & Archive (`watch.sh`, `learn.js`, `metrics.js`):**
+  - `agent.js` (cuối lượt worker) và `transition.js` gửi `SIGUSR1` + `.run/watch.kick` để đánh thức `watch.sh` quét ngay (< 1 giây) thay vì chờ hết chu kỳ `--interval`.
+  - `lint_sig()` và `lint_slots()` bỏ qua thư mục `F-*` có `SPEC.md` `status: done`; `learn.js` và `metrics.js` hỗ trợ quét cả `workflow/archive/F-*`.
+
+**Việc cho dự án**
+- Chạy `sh <thư mục kit>/update-kit.sh <thư mục dự án>` để nhận `preflight.js`, `transition.js` cùng bản cập nhật `agent.js`, `watch.sh`, `learn.js`, `metrics.js`, `roles/`.
+- Tuỳ chọn thêm vào `workflow/project.conf` để bật cổng kiểm tĩnh và tách session theo việc (dự án cũ chưa khai `PREFLIGHT_MODE` mặc định `off`, `SESSION_PER_TASK` mặc định `1`):
+  - `PREFLIGHT_MODE=block`
+  - `SESSION_PER_TASK=1`
+
 ## 2026.12.05.02 Nâng cao độ thông minh & phối hợp đội agent (Telemetry, Handoff, Ping-pong, Learn, Routing, Clarify, Monitor Hiệu năng)
 
 - **Telemetry & Observability (`agent.js`, `watch.sh`, `workflow/metrics.js`, `telegram.js`):**

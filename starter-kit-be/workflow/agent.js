@@ -52,7 +52,8 @@ const DEFAULT_SESSION_IDLE_MIN = 60;
 const DEFAULT_SESSION_IDLE_CTX = 60000;
 const DEFAULT_SESSION_MAX_TURNS = 8;
 const DEFAULT_SESSION_IDLE_TURNS = 3;
-const HANDOFF_BRIEF_MAX_CHARS = 2500;
+const DEFAULT_SESSION_PER_TASK = 1;
+const HANDOFF_BRIEF_MAX_CHARS = 8000;
 const DEFAULT_MAX_REOPENS = 3;
 const DEFAULT_MAX_BUG_ROUNDS = 2;
 const METRICS_MAX_BYTES = 5 * 1024 * 1024;
@@ -97,7 +98,7 @@ function resolveRoot() {
     });
     const first = out.split(/\r?\n/).find(l => l.startsWith('worktree '));
     if (first) return first.slice('worktree '.length).trim();
-  } catch {}
+  } catch { }
   try {
     return cp.execFileSync('git', ['-C', __dirname, 'rev-parse', '--show-toplevel'], {
       stdio: ['ignore', 'pipe', 'ignore'],
@@ -178,7 +179,7 @@ let pidContextCache = null;
 function pidContext() {
   if (pidContextCache) return pidContextCache;
   let ns = '';
-  try { ns = fs.readlinkSync('/proc/self/ns/pid'); } catch {}
+  try { ns = fs.readlinkSync('/proc/self/ns/pid'); } catch { }
   pidContextCache = { ns, boot: readText('/proc/sys/kernel/random/boot_id').trim() };
   return pidContextCache;
 }
@@ -204,7 +205,7 @@ function readPidRecord(id) {
     const m = tok.match(/^(ns|boot)=(.+)$/);
     if (m) rec[m[1]] = m[2];
   }
-  try { rec.mtimeMs = fs.statSync(file).mtimeMs; } catch {}
+  try { rec.mtimeMs = fs.statSync(file).mtimeMs; } catch { }
   return rec;
 }
 
@@ -231,7 +232,7 @@ function isAgentRunning(id) {
   if (!rec) return false;
   if (isRecordAlive(rec, PID_STALE_MS)) return true;
   // Dọn file .pid cũ nếu tiến trình đã tắt đột ngột.
-  try { fs.unlinkSync(path.join(RUN_DIR, `${id}.pid`)); } catch {}
+  try { fs.unlinkSync(path.join(RUN_DIR, `${id}.pid`)); } catch { }
   return false;
 }
 
@@ -385,6 +386,8 @@ function frontmatter(text) {
 function scanWaitingFiles(agentId) {
   if (!fs.existsSync(WORKFLOW_DIR)) return [];
   const results = [];
+  const agent = fs.existsSync(AGENTS_FILE) ? readAgents().find(a => a.id === agentId) : null;
+  const agentRole = agent ? agent.role : '';
   const entries = fs.readdirSync(WORKFLOW_DIR).filter(n => /^F-\d+/.test(n)).sort();
   for (const dir of entries) {
     const featureDir = path.join(WORKFLOW_DIR, dir);
@@ -404,7 +407,19 @@ function scanWaitingFiles(agentId) {
     for (const filePath of candidates) {
       if (!fs.existsSync(filePath)) continue;
       const fm = frontmatter(readText(filePath));
-      if ((fm.to || 'none') === agentId) {
+      let match = (fm.to || 'none') === agentId;
+      if (!match && /\/tasks\/[^/]+\.md$/.test(filePath.replace(/\\/g, '/'))) {
+        if (agentRole === 'reviewer' && fm.status === 'in_verify' && fm.reviewer === agentId && (fm.review_status || 'pending') === 'pending') {
+          match = true;
+        } else if (agentRole === 'tester') {
+          if (fm.status === 'in_verify' && fm.tester === agentId && (fm.test_status || 'pending') === 'pending') {
+            match = true;
+          } else if (['ready', 'in_progress'].includes(fm.status) && fm.tester === agentId && fm.suite_status === 'pending') {
+            match = true;
+          }
+        }
+      }
+      if (match) {
         results.push(toWorkflowRel(filePath));
       }
     }
@@ -428,7 +443,7 @@ function appendChat(id, entry) {
       const lines = readText(file).split('\n').filter(Boolean);
       fs.writeFileSync(file, `${lines.slice(-CHAT_KEEP_LINES).join('\n')}\n`, 'utf8');
     }
-  } catch {}
+  } catch { }
 }
 
 // "Đại ca (Telegram)" → 'telegram'; "Đại ca (monitor)" → 'monitor'. Không phải Đại ca thì '' (Master gọi, watch.sh)
@@ -519,6 +534,57 @@ function riskOfTask(taskFm, specFm) {
   return 'med';
 }
 
+function agentHealthOf(agent) {
+  if (!agent || !agent.id) {
+    return { id: '', role: '', healthy: false, running: false, paused: false, toolFail: null, rank: 2, reason: '' };
+  }
+  const pausedFile = path.join(RUN_DIR, `${agent.id}.paused`);
+  const paused = fs.existsSync(pausedFile);
+  const toolFail = toolFailureOf(agent.id);
+  const running = isAgentRunning(agent.id);
+  const healthy = !paused && !toolFail;
+  const rank = healthy ? (running ? 1 : 0) : 2;
+  let reason = '';
+  if (toolFail) reason = `${toolFail.reason}: ${failureHint(toolFail.reason, toolFail.retry_after)}`;
+  else if (paused) reason = readText(pausedFile).trim() || 'đang tạm dừng';
+  return { id: agent.id, role: agent.role, healthy, running, paused, toolFail, rank, reason };
+}
+
+function readAgentFailureRates() {
+  try {
+    const rep = require('./metrics.js').computeMetrics(WORKFLOW_DIR, { days: 14 });
+    return rep && rep.byAgent ? rep.byAgent : {};
+  } catch {
+    return {};
+  }
+}
+
+function findFailoverAgent(fromId, roleOverride = '', eligibleIds = null) {
+  if (!fs.existsSync(AGENTS_FILE)) return null;
+  const agents = readAgents();
+  const fromAgent = agents.find(a => a.id === fromId);
+  const targetRole = roleOverride || (fromAgent ? fromAgent.role : '');
+  if (!targetRole) return null;
+  const fromCli = fromAgent ? firstCliOf(fromAgent.cmdLine) : '';
+  const meta = readAgentMeta();
+  const costOf = a => (meta.get(a.id) ? meta.get(a.id).cost : 2);
+
+  const cands = agents
+    .filter(a => a.id !== fromId && a.role === targetRole && (!eligibleIds || eligibleIds.has(a.id)))
+    .map(a => ({ agent: a, health: agentHealthOf(a), cli: firstCliOf(a.cmdLine) }))
+    .filter(x => x.health.healthy);
+  if (!cands.length) return null;
+
+  cands.sort((a, b) => {
+    const diffCliA = fromCli && a.cli !== fromCli ? 0 : 1;
+    const diffCliB = fromCli && b.cli !== fromCli ? 0 : 1;
+    if (diffCliA !== diffCliB) return diffCliA - diffCliB;
+    if (a.health.rank !== b.health.rank) return a.health.rank - b.health.rank;
+    return costOf(a.agent) - costOf(b.agent);
+  });
+  return cands[0].agent;
+}
+
 function routeTask(taskArg) {
   const rel = normalizeWorkflowRel(taskArg);
   const abs = path.join(WORKFLOW_DIR, rel);
@@ -534,33 +600,41 @@ function routeTask(taskArg) {
   const teams = readTeams();
   const meta = readAgentMeta();
   const counters = readLoopCounters();
+  const failRates = readAgentFailureRates();
+  const healthMap = new Map(agents.map(a => [a.id, agentHealthOf(a)]));
 
   const eligible = role => agents.filter(a => {
     if (a.role !== role) return false;
     const head = teams.get(a.id);
     return !master || !head || head === master;
   });
+  const healthRank = a => (healthMap.get(a.id) ? healthMap.get(a.id).rank : 0);
+  const failRateOf = a => (failRates[a.id] && typeof failRates[a.id].failureRatePct === 'number' ? failRates[a.id].failureRatePct : 0);
   const teamRank = a => (master && teams.get(a.id) === master ? 0 : 1);
   const costOf = a => (meta.get(a.id) ? meta.get(a.id).cost : 2);
   const tierOf = a => (meta.get(a.id) ? meta.get(a.id).tier : '');
 
   const coders = eligible('coder').slice().sort((a, b) => {
+    if (healthRank(a) !== healthRank(b)) return healthRank(a) - healthRank(b);
     const pref = risk === 'high' ? 'strong' : 'fast';
     const ta = tierOf(a) === pref ? 0 : 1;
     const tb = tierOf(b) === pref ? 0 : 1;
     if (ta !== tb) return ta - tb;
     if (teamRank(a) !== teamRank(b)) return teamRank(a) - teamRank(b);
-    return costOf(a) - costOf(b);
+    if (costOf(a) !== costOf(b)) return costOf(a) - costOf(b);
+    return failRateOf(a) - failRateOf(b);
   });
   const pickedCoder = coders[0] || null;
   const coderModel = pickedCoder ? modelLabelOfAgent(pickedCoder, meta) : '';
 
   const pickDifferentModel = role => eligible(role).slice().sort((a, b) => {
+    if (healthRank(a) !== healthRank(b)) return healthRank(a) - healthRank(b);
     const da = coderModel && modelLabelOfAgent(a, meta) === coderModel ? 1 : 0;
     const db = coderModel && modelLabelOfAgent(b, meta) === coderModel ? 1 : 0;
     if (da !== db) return da - db;
     if (teamRank(a) !== teamRank(b)) return teamRank(a) - teamRank(b);
-    return costOf(a) - costOf(b);
+    if (costOf(a) !== costOf(b)) return costOf(a) - costOf(b);
+    return failRateOf(a) - failRateOf(b);
   })[0] || null;
 
   const pickedReviewer = pickDifferentModel('reviewer');
@@ -572,13 +646,39 @@ function routeTask(taskArg) {
   const curMeta = meta.get(curAssignee);
   let escalate = null;
   if (reopens >= 2 && curMeta && curMeta.tier === 'fast') {
-    const strongCoder = eligible('coder').find(a => tierOf(a) === 'strong' && a.id !== curAssignee);
+    const strongCoder = eligible('coder').find(a => tierOf(a) === 'strong' && a.id !== curAssignee && healthMap.get(a.id)?.healthy);
     if (strongCoder) {
       escalate = {
         from: curAssignee,
         to: strongCoder.id,
         reason: `việc đã mở lại ${reopens} lần trên bậc fast`,
       };
+    }
+  }
+
+  let failover = null;
+  const curHealth = healthMap.get(curAssignee);
+  const longQuota = Boolean(
+    curHealth && curHealth.toolFail && curHealth.toolFail.reason === 'quota' &&
+    Number(curHealth.toolFail.retry_after) - nowEpochSec() >= 900
+  );
+  if (curHealth && (!curHealth.healthy || longQuota)) {
+    const eligibleCoderIds = new Set(eligible('coder').map(a => a.id));
+    const fb = findFailoverAgent(curAssignee, 'coder', eligibleCoderIds) || findFailoverAgent(curAssignee, 'coder');
+    if (fb) {
+      failover = {
+        from: curAssignee,
+        to: fb.id,
+        reason: curHealth.reason || 'đang tạm dừng hoặc hết hạn mức',
+      };
+    }
+  }
+
+  const healthSummary = {};
+  for (const a of [pickedCoder, pickedReviewer, pickedTester]) {
+    if (a && a.id && healthMap.has(a.id)) {
+      const h = healthMap.get(a.id);
+      healthSummary[a.id] = { healthy: h.healthy, running: h.running, paused: h.paused };
     }
   }
 
@@ -595,6 +695,8 @@ function routeTask(taskArg) {
     tester: pickedTester ? pickedTester.id : null,
     testerModel: pickedTester && pickedTester.cmdLine ? modelLabelOfAgent(pickedTester, meta) : null,
     escalate,
+    failover,
+    health: healthSummary,
   };
 }
 
@@ -620,6 +722,9 @@ function cmdRoute(argv) {
   if (res.escalate) {
     console.log(`! Đề xuất nâng bậc model: ${res.escalate.from} -> ${res.escalate.to} (${res.escalate.reason})`);
   }
+  if (res.failover) {
+    console.log(`! Đề xuất failover: ${res.failover.from} -> ${res.failover.to} (${res.failover.reason})`);
+  }
 }
 
 // Master cầm tính năng chứa file (dòng master: trong SPEC.md của thư mục F-…); '' nếu chưa ghi
@@ -629,29 +734,53 @@ function featureMasterOf(rel, cache) {
   return cache.get(dir);
 }
 
+function isAgentIdleForTeam(agentId, headMaster, cache) {
+  if (isAgentRunning(agentId)) return false;
+  const waiting = scanWaitingFiles(agentId);
+  return !waiting.some(f => featureMasterOf(f, cache) === headMaster);
+}
+
 // Luật đội: Coder, Tester, Reviewer trong đội của một Master chỉ làm việc của tính năng Master đó cầm. Người chung
 // (không thuộc đội nào) mỗi lượt chỉ làm cho một Master, luân phiên, để một phiên CLI không lẫn hai tính năng.
-// Trả { files, held }: held là file của đội khác bị giữ lại (vẫn to: agent, lint báo cho Master và Đại ca).
-// File truyền tường minh (--task, --files) mà thuộc đội khác thì từ chối hẳn: Master đang giao nhầm người.
-// rotate = false (Đại ca nhắn thẳng qua Telegram, monitor mà không chỉ file): người chung được thấy mọi việc đang chờ,
-// lời nhắn có thể nói về việc của bất kỳ Master nào; không tính là lượt của ai.
+// Khi TEAM_BORROW=1, nếu thành viên đang rảnh (không có việc của Master chủ quản), cho phép mượn cho Master khác.
 function applyTeamRules(agent, files, isExplicit, rotate) {
   if (agent.role === 'master' || !files.length) return { files, held: [] };
   const cache = new Map();
   const head = readTeams().get(agent.id);
   if (!head) return { files: rotate ? narrowToOneMaster(agent.id, files, cache) : files, held: [] };
-  const held = files.filter(f => {
+
+  const borrowEnabled = confNumber('TEAM_BORROW', 0) === 1;
+  const ownFiles = [];
+  const foreignFiles = [];
+  for (const f of files) {
     const owner = featureMasterOf(f, cache);
-    return owner && owner !== head;
-  });
-  if (held.length && isExplicit) {
+    if (owner && owner !== head) foreignFiles.push(f);
+    else ownFiles.push(f);
+  }
+
+  if (borrowEnabled) {
+    if (ownFiles.length) {
+      if (isExplicit && foreignFiles.length && !isAgentIdleForTeam(agent.id, head, cache)) {
+        fail(
+          `${agent.id} đang bận hoặc có việc của đội ${head}, chưa mượn được cho: ${foreignFiles.join(', ')}.`,
+          EXIT_TEAM
+        );
+      }
+      return { files: ownFiles, held: [] };
+    }
+    if (foreignFiles.length && isAgentIdleForTeam(agent.id, head, cache)) {
+      return { files: rotate ? narrowToOneMaster(agent.id, foreignFiles, cache) : foreignFiles, held: [] };
+    }
+  }
+
+  if (foreignFiles.length && isExplicit) {
     fail(
-      `${agent.id} thuộc đội ${head}, không nhận việc của tính năng do Master khác cầm: ${held.join(', ')}. ` +
-        `Giao người trong đội của Master đó, hay nhờ Đại ca chuyển ${agent.id} sang đội khác (dòng #team trong workflow/agents.txt).`,
+      `${agent.id} thuộc đội ${head}, không nhận việc của tính năng do Master khác cầm: ${foreignFiles.join(', ')}. ` +
+      `Giao người trong đội của Master đó, hay nhờ Đại ca chuyển ${agent.id} sang đội khác (dòng #team trong workflow/agents.txt).`,
       EXIT_TEAM
     );
   }
-  return { files: files.filter(f => !held.includes(f)), held };
+  return { files: ownFiles, held: foreignFiles };
 }
 
 // Người chung có việc của nhiều Master: lượt này làm cho Master đứng sau Master lượt trước (.run/<ID>.lastm, watch.sh
@@ -744,6 +873,7 @@ function upsertSessionHistory(history, entry) {
     createdAt: (prev && prev.createdAt) || entry.createdAt || nowIsoLocal(),
     lastUsedAt: entry.lastUsedAt || (prev && prev.lastUsedAt) || nowIsoLocal(),
     lastTask: entry.lastTask || (prev && prev.lastTask) || '',
+    taskKey: entry.taskKey || (prev && prev.taskKey) || '',
     repo: entry.repo || (prev && prev.repo) || '',
     turnCount: typeof entry.turnCount === 'number' ? entry.turnCount : ((prev && prev.turnCount) || 0),
   };
@@ -763,10 +893,28 @@ function saveSession(id, patch) {
       createdAt: next.createdAt || current.createdAt,
       lastUsedAt: next.lastUsedAt || nowIsoLocal(),
       lastTask: next.lastTask,
+      taskKey: patch.taskKey || '',
       repo: patch.repo,
       turnCount: typeof patch.sessionTurnCount === 'number' ? patch.sessionTurnCount : undefined,
       lastCtxTokens: patch.lastCtxTokens,
     });
+    if (patch.taskKey) {
+      const prevByTask = current.byTask && typeof current.byTask === 'object' ? current.byTask : {};
+      const mergedByTask = {
+        ...prevByTask,
+        [patch.taskKey]: {
+          sessionId: next.sessionId,
+          tool: next.tool || '',
+          lastUsedAt: nowIsoLocal(),
+          repo: patch.repo || '',
+        },
+      };
+      const sortedTasks = Object.entries(mergedByTask)
+        .sort((a, b) => Date.parse((b[1] && b[1].lastUsedAt) || '') - Date.parse((a[1] && a[1].lastUsedAt) || ''))
+        .slice(0, MAX_SESSION_HISTORY);
+      next.byTask = Object.fromEntries(sortedTasks);
+      next.lastTaskKey = patch.taskKey;
+    }
     // Nhớ session theo repo để lần sau quay lại đúng repo thì dùng lại đúng session đó.
     if (patch.repo) {
       // Lượt nhà chung đầu tiên của bản cài một repo: giữ phiên đang làm dở (và việc của nó) để sau còn gắn đúng repo
@@ -784,6 +932,7 @@ function saveSession(id, patch) {
   }
   delete next.sessionTurnCount;
   delete next.repo;
+  delete next.taskKey;
   writeJsonAtomic(sessionFilePath(id), next);
   return next;
 }
@@ -803,7 +952,7 @@ function acquireAgentLock(id) {
         process.removeListener('exit', release);
         const holder = readJson(lockPath);
         if (holder && holder.pid === process.pid && (holder.ns || '') === ns) {
-          try { fs.unlinkSync(lockPath); } catch {}
+          try { fs.unlinkSync(lockPath); } catch { }
         }
       };
       process.on('exit', release);
@@ -812,13 +961,13 @@ function acquireAgentLock(id) {
       if (err && err.code !== 'EEXIST') throw err;
       const existing = readJson(lockPath);
       let lockMtime = 0;
-      try { lockMtime = fs.statSync(lockPath).mtimeMs; } catch {}
+      try { lockMtime = fs.statSync(lockPath).mtimeMs; } catch { }
       const lockRec = existing && { pid: existing.pid, ns: existing.ns || '', boot: existing.boot || '', mtimeMs: lockMtime };
       if (lockRec && isRecordAlive(lockRec, LOCK_STALE_MS)) {
         fail(`Agent '${id}' đang có tiến trình khởi chạy khác giữ khoá (pid ${existing.pid}).`, EXIT_STATE);
       }
       // Khoá mồ côi do tiến trình trước chết ngang: dọn rồi thử lại một lần.
-      try { fs.unlinkSync(lockPath); } catch {}
+      try { fs.unlinkSync(lockPath); } catch { }
     }
   }
   fail(`Không lấy được khoá cho '${id}'.`, EXIT_STATE);
@@ -972,6 +1121,16 @@ function buildPrompt({ id, role, files, msg, isResume, from, repo, handoffBrief,
     lines.push(`Chỉ xử lý những file được giao. File trong workflow/ luôn đọc và sửa ở thư mục gốc (${ROOT}/workflow/), không sửa bản trong worktree. Xong phần của mình thì đổi to: sang người kế tiếp. Trả lời ngắn (<15 dòng).`);
   }
   if (repo && repo !== '*') lines.push(`Repo của lượt này: ${repo} (${path.join(ROOT, repo)}).`);
+  if (role === 'tester' || role === 'reviewer') {
+    const fms = files.map(f => ({ rel: f, fm: frontmatter(readText(path.join(WORKFLOW_DIR, f))) }));
+    if (role === 'tester' && fms.some(x => ['ready', 'in_progress'].includes(x.fm.status) && x.fm.suite_status === 'pending')) {
+      lines.push(`[Test-First] Viết trước ca kiểm thử API vào workflow/<thư mục tính năng>/suite/<unit>/ từ SPEC.md (chưa kiểm code của Coder). Xong chạy: sh workflow/agent.sh transition <file> suite_ready --by ${id}`);
+    }
+    if (fms.some(x => x.fm.status === 'in_verify')) {
+      const passCmd = role === 'reviewer' ? 'review_pass' : 'test_pass';
+      lines.push(`Việc đang xác minh song song (in_verify): xong phần của bạn hãy chạy sh workflow/agent.sh transition <file> ${passCmd} --by ${id} (hoặc reopened --by ${id} nếu có lỗi) để Join Gate tự tổng hợp.`);
+    }
+  }
   if (!isResume && handoffBrief) {
     lines.push('');
     lines.push(handoffBrief);
@@ -992,7 +1151,7 @@ function notifyOwner(message) {
   if (!fs.existsSync(notifyScript)) return;
   try {
     cp.spawnSync('sh', [notifyScript, message], { cwd: ROOT, stdio: 'ignore', timeout: 10000 });
-  } catch {}
+  } catch { }
 }
 
 // ---------- Lượt hỏng: .run/<ID>.turn (watch.sh đọc để chạy lại một lần hay tạm dừng agent) ----------
@@ -1060,7 +1219,7 @@ function writeTurnFile(id, { exit, reason, retryAfter, files }) {
   const tmp = `${file}.${process.pid}.tmp`;
   fs.writeFileSync(tmp, `at=${nowEpochSec()} exit=${exit} reason=${reason} retry_after=${retryAfter || 0} files=${files}\n`, 'utf8');
   fs.renameSync(tmp, file);
-  try { fs.unlinkSync(path.join(RUN_DIR, `${id}.stopping`)); } catch {}
+  try { fs.unlinkSync(path.join(RUN_DIR, `${id}.stopping`)); } catch { }
 }
 
 // Lượt gần nhất của agent: { at, exit, reason, retry_after, files } (chuỗi), null nếu chưa có
@@ -1149,6 +1308,78 @@ function rotationReasonOf(sessionState) {
   });
 }
 
+// Khóa việc chuẩn hoá cho SESSION_PER_TASK (ví dụ "F-001:T-01" hoặc "api::F-001:T-01").
+// Trả '' nếu lượt chạy gom nhiều việc khác nhau (hoặc chỉ có --msg không gắn file việc).
+function taskKeyOfFiles(files, repo = '') {
+  if (!Array.isArray(files) || !files.length) return '';
+  const keys = new Set();
+  for (const rel of files) {
+    const fMatch = String(rel || '').match(/^(F-\d+)/);
+    if (!fMatch) continue;
+    const abs = path.join(WORKFLOW_DIR, rel);
+    const fm = frontmatter(readText(abs));
+    let taskId = '';
+    const tm = String(rel).match(/\/tasks\/([^/]+)\.md$/);
+    if (tm) taskId = fm.id || tm[1];
+    else if (/\/(bugs|questions)\//.test(rel)) taskId = fm.task || '';
+    if (taskId) keys.add(`${fMatch[1]}:${taskId}`);
+  }
+  if (keys.size !== 1) return '';
+  const only = [...keys][0];
+  return repo && repo !== '*' ? `${repo}::${only}` : only;
+}
+
+function sessionForTask(state, repo, taskKey, role, enabled = true) {
+  if (!enabled || role === 'master' || !taskKey) {
+    return sessionForRepo(state, repo);
+  }
+  if (!state || state.forceNew) return state;
+  if (state.noRotateOnce && state.sessionId && state.noRotateOnce === state.sessionId) {
+    return { ...state, sessionId: state.sessionId };
+  }
+  const byTask = state.byTask && typeof state.byTask === 'object' ? state.byTask : null;
+  if (byTask && byTask[taskKey] && byTask[taskKey].sessionId) {
+    return { ...state, sessionId: byTask[taskKey].sessionId };
+  }
+  // Nâng cấp mượt từ bản chưa có byTask hoặc chuyển từ 1 repo sang nhà chung (legacySessionOf):
+  const legacy = HOME_MODE && repo && repo !== '*' ? legacySessionOf(state) : null;
+  if (legacy) {
+    const legacyRepo = repoOfLastTask(state.legacySessionId ? state.legacyTask : state.lastTask);
+    if (!legacyRepo || legacyRepo === repo) {
+      return { ...state, sessionId: legacy };
+    }
+  } else if (!byTask && state.sessionId && !HOME_MODE) {
+    const plain = taskKey.includes('::') ? taskKey.split('::')[1] : taskKey;
+    const [feat, tid] = plain.split(':');
+    const last = String(state.lastTask || '');
+    if (!last || (feat && tid && last.includes(feat) && last.includes(tid))) {
+      return { ...state, sessionId: state.sessionId };
+    }
+  }
+  const prevSid = (repo && state.byRepo && state.byRepo[repo] && state.byRepo[repo].sessionId) || state.sessionId || '';
+  return {
+    ...state,
+    sessionId: null,
+    _taskRotatedFrom: prevSid,
+    _taskRotatedReason: prevSid ? `đổi sang việc ${taskKey} (phiên trước: ${state.lastTaskKey || state.lastTask || 'khác'})` : '',
+  };
+}
+
+function kickWatch(runDir = RUN_DIR) {
+  try {
+    const pidText = readText(path.join(runDir, 'watch.pid')).trim();
+    const pid = Number(pidText.split(/\s+/)[0]);
+    if (!Number.isInteger(pid) || pid <= 0) return false;
+    fs.writeFileSync(path.join(runDir, 'watch.kick'), `${nowEpochSec()}\n`, 'utf8');
+    if (process.platform !== 'win32') {
+      process.kill(pid, 'SIGUSR1');
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 // Nhắc mềm khi phiên sắp chạm ngưỡng xoay để agent tự tóm tắt ### Handoff trước khi mở phiên mới ở lượt sau
 function nearRotationHint(sessionState, limits = sessionLimits()) {
   if (!sessionState || !sessionState.sessionId) return '';
@@ -1199,12 +1430,92 @@ function findWorktreeForBranch(branch, repo) {
         curPath = '';
       }
     }
-  } catch {}
+  } catch { }
   return '';
 }
 
-// Dựng bản tóm tắt ngữ cảnh (0 token) khi mở phiên mới: Handoff gần nhất, bug/câu hỏi mở và trạng thái git của worktree
-function buildHandoffBrief(files, repo = '') {
+function extractSectionText(text, headingRegex, maxChars = 1200) {
+  if (!text) return '';
+  const lines = text.split(/\r?\n/);
+  let startIdx = -1;
+  let startLevel = 2;
+  for (let i = 0; i < lines.length; i++) {
+    const m = lines[i].match(/^(#{1,6})\s+(.+)$/);
+    if (m && headingRegex.test(m[2].trim())) {
+      startIdx = i + 1;
+      startLevel = m[1].length;
+      break;
+    }
+  }
+  if (startIdx === -1) return '';
+  const body = [];
+  for (let i = startIdx; i < lines.length; i++) {
+    const m = lines[i].match(/^(#{1,6})\s+/);
+    if (m && m[1].length <= startLevel) break;
+    body.push(lines[i]);
+  }
+  const joined = body.join('\n').trim();
+  if (!joined) return '';
+  return joined.length > maxChars ? `${joined.slice(0, maxChars - 1)}…` : joined;
+}
+
+function extractCanDocText(featureDir, rawCanDoc, maxTotalChars = 1200) {
+  const s = String(rawCanDoc || '').trim();
+  if (!s || s === '[]') return '';
+  const items = (s.startsWith('[') && s.endsWith(']') ? s.slice(1, -1) : s)
+    .split(/[\s,]+/)
+    .map(x => x.trim().replace(/^(["'])(.*)\1$/, '$2'))
+    .filter(Boolean);
+  const specText = readText(path.join(featureDir, 'SPEC.md'));
+  if (!specText) return '';
+  const chunks = [];
+  let used = 0;
+  for (const item of items) {
+    const m = item.match(/^SPEC\.md#(.+)$/i);
+    if (!m) continue;
+    const secId = m[1].replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const secText = extractSectionText(specText, new RegExp(`^${secId}(?:[.\\s:\\-]|$)`), Math.max(200, maxTotalChars - used));
+    if (!secText) continue;
+    const block = `  + [${item}]:\n    ${secText.split('\n').join('\n    ')}`;
+    chunks.push(block);
+    used += block.length;
+    if (used >= maxTotalChars) break;
+  }
+  return chunks.join('\n');
+}
+
+function inferUnitFromTaskText(text) {
+  const m = String(text || '').match(/(?:^|\n)\s*(?:[-*]\s*)?(?:\*\*)?Unit(?:\*\*)?\s*:\s*([^\n]+)/i);
+  if (!m) return '';
+  const first = m[1].split(',')[0].replace(/[`*]/g, '').trim();
+  return first.split(/\s+/)[0] || '';
+}
+
+function resolveBaseBranchForBrief(taskContent, repo) {
+  const m = taskContent.match(/(?:^|\n)\s*(?:[-*]\s*)?(?:\*\*)?Nhánh gốc(?:\*\*)?\s*:\s*([`'"]?)([^\s`'"]+)\1/);
+  if (m && m[2]) return m[2].trim();
+  if (HOME_MODE && repo) {
+    for (const raw of readText(path.join(WORKFLOW_DIR, 'repos.conf')).split(/\r?\n/)) {
+      const line = raw.trim();
+      if (!line || line.startsWith('#')) continue;
+      const cols = line.split(/\s+/);
+      if (cols[0] === repo && cols[1]) return cols[1];
+    }
+  }
+  return readProjectConf('WORK_BRANCH') || readProjectConf('BASE_BRANCH') || 'main';
+}
+
+function stripFrontmatterBody(text) {
+  const lines = String(text || '').split(/\r?\n/);
+  if (!/^---/.test(lines[0] || '')) return String(text || '').trim();
+  for (let i = 1; i < lines.length; i++) {
+    if (/^---/.test(lines[i])) return lines.slice(i + 1).join('\n').trim();
+  }
+  return String(text || '').trim();
+}
+
+// Dựng bản tóm tắt ngữ cảnh (0 token) khi mở phiên mới: Handoff gần nhất, bug/câu hỏi mở, git worktree và gói ngữ cảnh theo vai
+function buildHandoffBrief(files, repo = '', role = '') {
   if (!Array.isArray(files) || !files.length) return '';
   const parts = [];
   for (const rel of files) {
@@ -1221,27 +1532,99 @@ function buildHandoffBrief(files, repo = '') {
     }
     if (/\/tasks\//.test(rel) && fm.id) {
       const featureDir = path.dirname(path.dirname(abs));
+      const canDocText = extractCanDocText(featureDir, fm.can_doc, 1200);
+      if (canDocText) {
+        itemLines.push(canDocText);
+        hasDetail = true;
+      }
+
+      const openBugs = [];
       for (const [sub, allowed] of [['bugs', new Set(['open', 'disputed'])], ['questions', new Set(['open', 'answered'])]]) {
         const subDir = path.join(featureDir, sub);
         if (!fs.existsSync(subDir)) continue;
         for (const f of fs.readdirSync(subDir).filter(n => n.endsWith('.md')).sort()) {
-          const sfm = frontmatter(readText(path.join(subDir, f)));
+          const bugContent = readText(path.join(subDir, f));
+          const sfm = frontmatter(bugContent);
           if (sfm.task === fm.id && allowed.has(sfm.status)) {
             itemLines.push(`  + ${sub === 'bugs' ? 'Lỗi' : 'Câu hỏi'} ${sfm.id || f} (${sfm.status}): ${sfm.title || ''}`.trimEnd());
             hasDetail = true;
+            if (sub === 'bugs') openBugs.push({ id: sfm.id || f, body: stripFrontmatterBody(bugContent) });
           }
         }
       }
+
+      if (role === 'coder' && openBugs.length) {
+        for (const b of openBugs.slice(0, 3)) {
+          if (!b.body) continue;
+          const bodySnippet = b.body.length > 600 ? `${b.body.slice(0, 599)}…` : b.body;
+          itemLines.push(`  + Chi tiết lỗi ${b.id}:\n    ${bodySnippet.split('\n').join('\n    ')}`);
+          hasDetail = true;
+        }
+      }
+
+      const effRepo = repoOfFile(rel) || repo;
+      if (role === 'reviewer') {
+        const unit = inferUnitFromTaskText(content);
+        if (unit) {
+          const stackText = readText(path.join(WORKFLOW_DIR, 'stack', `${unit}.md`));
+          if (stackText) {
+            const lensB = extractSectionText(stackText, /^b\.\s*/i, 750);
+            const lensE = extractSectionText(stackText, /^e\.\s*/i, 750);
+            const combinedLens = [lensB ? `[b. Lens]\n${lensB}` : '', lensE ? `[e. Luật Đại ca]\n${lensE}` : ''].filter(Boolean).join('\n');
+            if (combinedLens) {
+              itemLines.push(`  + Quy chuẩn unit '${unit}':\n    ${combinedLens.split('\n').join('\n    ')}`);
+              hasDetail = true;
+            }
+          }
+        }
+        if (fm.branch) {
+          const gitRoot = HOME_MODE && effRepo && effRepo !== '*' ? path.join(ROOT, effRepo) : ROOT;
+          const base = resolveBaseBranchForBrief(content, effRepo);
+          try {
+            const statOut = cp.execFileSync('git', ['-C', gitRoot, 'diff', '--stat', `${base}...${fm.branch}`], {
+              stdio: ['ignore', 'pipe', 'ignore'],
+              encoding: 'utf8',
+              timeout: 3000,
+            }).trim();
+            if (statOut) {
+              const statLines = statOut.split('\n').slice(0, 30).join('\n    ');
+              itemLines.push(`  + Diff stat (${base}...${fm.branch}):\n    ${statLines}`);
+              hasDetail = true;
+            }
+          } catch { }
+        }
+      }
+
+      if (role === 'tester') {
+        const reviewSec = extractSectionText(content, /^Nhận xét code\b/i, 800);
+        if (reviewSec && !/^\(Reviewer;/.test(reviewSec)) {
+          itemLines.push(`  + Nhận xét code:\n    ${reviewSec.split('\n').join('\n    ')}`);
+          hasDetail = true;
+        }
+        const checkSec = extractSectionText(content, /^Kiểm thật\b/i, 800);
+        if (checkSec && !/^\(Coder, Tester điền/.test(checkSec)) {
+          itemLines.push(`  + Kiểm thật:\n    ${checkSec.split('\n').join('\n    ')}`);
+          hasDetail = true;
+        }
+      }
+
       if (fm.branch) {
-        const wt = findWorktreeForBranch(fm.branch, repoOfFile(rel) || repo);
+        const wt = findWorktreeForBranch(fm.branch, effRepo);
         if (wt) {
           try {
             const logOut = cp.execFileSync('git', ['-C', wt, 'log', '-n', '5', '--oneline'], { stdio: ['ignore', 'pipe', 'ignore'], encoding: 'utf8', timeout: 3000 }).trim();
             const stOut = cp.execFileSync('git', ['-C', wt, 'status', '--short'], { stdio: ['ignore', 'pipe', 'ignore'], encoding: 'utf8', timeout: 3000 }).trim();
             if (logOut) { itemLines.push(`  + Commit gần nhất (${fm.branch}):\n    ${logOut.split('\n').join('\n    ')}`); hasDetail = true; }
             if (stOut) { itemLines.push(`  + Thay đổi chưa commit:\n    ${stOut.split('\n').slice(0, 10).join('\n    ')}`); hasDetail = true; }
-          } catch {}
+          } catch { }
         }
+      }
+    } else if (/\/bugs\//.test(rel) && role === 'coder') {
+      const bugBody = stripFrontmatterBody(content);
+      if (bugBody) {
+        const snippet = bugBody.length > 600 ? `${bugBody.slice(0, 599)}…` : bugBody;
+        itemLines.push(`  + Chi tiết lỗi:\n    ${snippet.split('\n').join('\n    ')}`);
+        hasDetail = true;
       }
     }
     if (hasDetail) parts.push(itemLines.join('\n'));
@@ -1255,10 +1638,10 @@ function appendMetrics(entry) {
   try {
     ensureDirs();
     if (fs.existsSync(METRICS_FILE) && fs.statSync(METRICS_FILE).size > METRICS_MAX_BYTES) {
-      try { fs.renameSync(METRICS_FILE, `${METRICS_FILE}.1`); } catch {}
+      try { fs.renameSync(METRICS_FILE, `${METRICS_FILE}.1`); } catch { }
     }
     fs.appendFileSync(METRICS_FILE, `${JSON.stringify(entry)}\n`, 'utf8');
-  } catch {}
+  } catch { }
 }
 
 function modelArgOf(args) {
@@ -1391,8 +1774,8 @@ function tokenBreakdownOf(usage) {
 // handlers: { onSessionId, onText, onResult, onUsage(cỡ ngữ cảnh của lần gọi model mới nhất), onErrorText }
 function createStreamParser(tool, handlers, logStream) {
   const { onSessionId, onText, onResult } = handlers;
-  const onUsage = handlers.onUsage || (() => {});
-  const onErrorText = handlers.onErrorText || (() => {});
+  const onUsage = handlers.onUsage || (() => { });
+  const onErrorText = handlers.onErrorText || (() => { });
   let buffer = '';
   let lastWasDelta = false;
   // Tin assistant có usage thì lấy số của tin cuối; usage của sự kiện result là tổng cả lượt (lớn hơn ngữ cảnh thật)
@@ -1578,7 +1961,7 @@ function createStreamParser(tool, handlers, logStream) {
   // giữ lại để phân loại lượt hỏng
   const handleRaw = raw => {
     let obj = null;
-    try { obj = JSON.parse(raw); } catch {}
+    try { obj = JSON.parse(raw); } catch { }
     if (!obj || typeof obj !== 'object') {
       onErrorText(raw);
       writeLine(raw);
@@ -1630,7 +2013,7 @@ async function executeWorker(payload) {
   writePidFile(id, process.pid);
   if (jobLabel) fs.writeFileSync(jobFile, `${jobLabel}\n`, 'utf8');
   // Dấu dừng còn sót từ lượt trước bị giết ngang (SIGKILL): lượt này hỏng thì không được tính là bị dừng
-  try { fs.unlinkSync(path.join(RUN_DIR, `${id}.stopping`)); } catch {}
+  try { fs.unlinkSync(path.join(RUN_DIR, `${id}.stopping`)); } catch { }
 
   const logStream = fs.createWriteStream(logPath, { flags: 'a', encoding: 'utf8' });
   logStream.write(`[bắt đầu ${startIso}, id=${id}, tool=${tool}, mode=${isResume ? 'resume' : 'new'}, session=${assignedSessionId || '(chờ init)'}]\n`);
@@ -1693,7 +2076,7 @@ async function executeWorker(payload) {
   // Chỉ đổi mtime: .pid đã bị stop hay watch.sh xoá thì không tạo lại.
   const pidBeat = setInterval(() => {
     const t = new Date();
-    try { fs.utimesSync(pidFile, t, t); } catch {}
+    try { fs.utimesSync(pidFile, t, t); } catch { }
   }, PID_BEAT_MS);
   pidBeat.unref();
 
@@ -1703,15 +2086,15 @@ async function executeWorker(payload) {
     killTimer = setTimeout(() => {
       timedOut = true;
       logStream.write(`\n[hết giờ: chạy quá ${timeoutMin} phút nên dừng tiến trình]\n`);
-      try { child.kill('SIGTERM'); } catch {}
+      try { child.kill('SIGTERM'); } catch { }
       forceKillTimer = setTimeout(() => {
-        try { child.kill('SIGKILL'); } catch {}
+        try { child.kill('SIGKILL'); } catch { }
       }, STOP_GRACE_MS);
     }, timeoutMin * 60 * 1000);
   }
 
   const forwardSignal = () => {
-    try { child.kill('SIGTERM'); } catch {}
+    try { child.kill('SIGTERM'); } catch { }
   };
   process.on('SIGTERM', forwardSignal);
   process.on('SIGINT', forwardSignal);
@@ -1796,6 +2179,7 @@ async function executeWorker(payload) {
     lastPid: null,
     // Không bắt được session ID (CLI lỗi trước khi in): không gắn phiên cũ của repo khác vào repo này.
     repo: finalSessionId ? repo : '',
+    taskKey: finalSessionId ? (payload.taskKey || '') : '',
   });
 
   const histSummary = `${startHist} ${endHist} ${jobLabel || '-'} exit=${finalCode}${finalSessionId ? ` session=${finalSessionId.slice(0, 8)}` : ''}\n`;
@@ -1831,8 +2215,9 @@ async function executeWorker(payload) {
   } catch (err) {
     console.error(`[agent.js] Không ghi được .run/${id}.turn: ${err.message}`);
   }
-  try { fs.unlinkSync(pidFile); } catch {}
-  try { fs.unlinkSync(jobFile); } catch {}
+  try { fs.unlinkSync(pidFile); } catch { }
+  try { fs.unlinkSync(jobFile); } catch { }
+  kickWatch();
 
   const logRel = path.relative(ROOT, logPath);
   if (timedOut) {
@@ -1938,11 +2323,15 @@ function preparePayload(opts) {
   // Không xác định được repo (lời nhắn không kèm việc, file không ghi repo:): dùng ô phiên riêng '*', không lấy nhầm
   // phiên của repo làm gần nhất
   const repo = HOME_MODE && agent.role !== 'master' ? (opts.repo || repoOfFiles(waitingFiles) || '*') : '';
-  const sessionState = sessionForRepo(loadSession(agent.id), repo);
+  const taskKey = taskKeyOfFiles(waitingFiles, repo);
+  const perTaskEnabled = confNumber('SESSION_PER_TASK', DEFAULT_SESSION_PER_TASK) !== 0;
+  const sessionState = sessionForTask(loadSession(agent.id), repo, taskKey, agent.role, perTaskEnabled);
   // --new, `agent.sh new` đã ép phiên mới thì không cần xét; `agent.sh use` vừa chọn phiên thì rotationReasonOf bỏ qua
-  const rotateReason = opts.newSession ? '' : rotationReasonOf(sessionState);
+  const rotateReason = opts.newSession
+    ? ''
+    : ((sessionState && sessionState._taskRotatedReason) || rotationReasonOf(sessionState));
   const willResume = Boolean(!opts.newSession && !rotateReason && sessionState && !sessionState.forceNew && sessionState.sessionId);
-  const handoffBrief = willResume ? '' : buildHandoffBrief(waitingFiles, repo);
+  const handoffBrief = willResume ? '' : buildHandoffBrief(waitingFiles, repo, agent.role);
   const softHint = willResume ? nearRotationHint(sessionState, sessionLimits()) : '';
   const prompt = buildPrompt({
     id: agent.id,
@@ -1982,8 +2371,9 @@ function preparePayload(opts) {
     timeoutMin: opts.timeoutMin,
     logPath,
     repo,
+    taskKey,
     rotateReason,
-    rotatedFrom: rotateReason ? sessionState.sessionId : '',
+    rotatedFrom: (sessionState && sessionState._taskRotatedFrom) || (rotateReason && sessionState ? sessionState.sessionId : ''),
   };
 }
 
@@ -2076,13 +2466,13 @@ async function waitWorkerStarted(worker, payloadFile, logPath) {
 
 // Worker không khởi động được: dọn .pid (nếu còn là của nó), payload, rồi báo rõ cách chạy lại
 function abortWake(payload, worker, payloadFile) {
-  try { process.kill(worker.pid, 'SIGKILL'); } catch {}
+  try { process.kill(worker.pid, 'SIGKILL'); } catch { }
   const rec = readPidRecord(payload.id);
   if (rec && rec.pid === worker.pid) {
-    try { fs.unlinkSync(path.join(RUN_DIR, `${payload.id}.pid`)); } catch {}
+    try { fs.unlinkSync(path.join(RUN_DIR, `${payload.id}.pid`)); } catch { }
   }
-  try { fs.unlinkSync(payloadFile); } catch {}
-  try { fs.unlinkSync(path.join(RUN_DIR, `${payload.id}.job`)); } catch {}
+  try { fs.unlinkSync(payloadFile); } catch { }
+  try { fs.unlinkSync(path.join(RUN_DIR, `${payload.id}.job`)); } catch { }
   appendChat(payload.id, { from: 'system', kind: 'reply', exit: EXIT_ENV, text: 'Không đánh thức được: worker không khởi động (có thể do chạy trong sandbox).' });
   fail(`${payload.id}: worker không khởi động được, có thể do chạy trong sandbox: ${SANDBOX_HINT}.`, EXIT_ENV);
 }
@@ -2117,7 +2507,7 @@ async function cmdWake(argv) {
   });
   // Ghi tạm PID của supervisor trước khi nhả khoá để chặn đánh thức trùng trong lúc tiến trình con đang khởi động.
   if (worker.pid) writePidFile(payload.id, worker.pid);
-  worker.on('error', () => {});
+  worker.on('error', () => { });
   worker.unref();
   release();
 
@@ -2176,7 +2566,7 @@ async function cmdWorker(argv) {
     fail(`Thiếu payload file cho _worker: ${payloadFile}`, EXIT_ENV);
   }
   const payload = readJson(payloadFile);
-  try { fs.unlinkSync(payloadFile); } catch {}
+  try { fs.unlinkSync(payloadFile); } catch { }
   if (!payload) fail('Payload file hỏng.', EXIT_ENV);
   const res = await executeWorker(payload);
   process.exit(res.exitCode);
@@ -2194,6 +2584,8 @@ function cmdNew(argv) {
     ...prev,
     sessionId: null,
     byRepo: {},
+    byTask: {},
+    lastTaskKey: '',
     legacySessionId: null,
     legacyTask: '',
     forceNew: true,
@@ -2254,7 +2646,7 @@ function cmdStop(argv) {
   }
   const pid = rec && !isForeignRecord(rec) ? rec.pid : null;
   if (!pid || !isPidAlive(pid)) {
-    try { fs.unlinkSync(path.join(RUN_DIR, `${id}.pid`)); } catch {}
+    try { fs.unlinkSync(path.join(RUN_DIR, `${id}.pid`)); } catch { }
     console.log(`${id} hiện không chạy.`);
     return;
   }
@@ -2263,7 +2655,7 @@ function cmdStop(argv) {
   try {
     process.kill(pid, 'SIGTERM');
   } catch (err) {
-    try { fs.unlinkSync(path.join(RUN_DIR, `${id}.stopping`)); } catch {}
+    try { fs.unlinkSync(path.join(RUN_DIR, `${id}.stopping`)); } catch { }
     fail(`Không gửi được SIGTERM tới ${id} (pid ${pid}): ${err.message}`, EXIT_ENV);
   }
   const deadline = Date.now() + STOP_GRACE_MS;
@@ -2271,10 +2663,10 @@ function cmdStop(argv) {
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
   }
   if (isPidAlive(pid)) {
-    try { process.kill(pid, 'SIGKILL'); } catch {}
+    try { process.kill(pid, 'SIGKILL'); } catch { }
   }
-  try { fs.unlinkSync(path.join(RUN_DIR, `${id}.pid`)); } catch {}
-  try { fs.unlinkSync(path.join(RUN_DIR, `${id}.job`)); } catch {}
+  try { fs.unlinkSync(path.join(RUN_DIR, `${id}.pid`)); } catch { }
+  try { fs.unlinkSync(path.join(RUN_DIR, `${id}.job`)); } catch { }
   console.log(`Đã dừng ${id} (pid ${pid}). Session ID vẫn được giữ lại để resume nếu cần.`);
 }
 
@@ -2491,7 +2883,12 @@ function heldByTeams(id, files, teams) {
 function withAgents(id, files, teams) {
   const owned = new Set(files.filter(f => f.rel.endsWith('/SPEC.md') && f.fm.master === id).map(f => f.dir));
   const held = new Set(heldByTeams(id, files, teams).map(f => f.rel));
-  return files.filter(f => owned.has(f.dir) && !held.has(f.rel) && !['none', 'owner', id].includes(f.fm.to || 'none'));
+  return files.filter(f => {
+    if (!owned.has(f.dir) || held.has(f.rel)) return false;
+    if (!['none', 'owner', id].includes(f.fm.to || 'none')) return true;
+    return /\/tasks\//.test(f.rel) && f.fm.status === 'in_verify' &&
+      ((f.fm.review_status || 'pending') === 'pending' || (f.fm.test_status || 'pending') === 'pending');
+  });
 }
 
 // Việc của Master nằm ở agent hỏng công cụ (lượt cuối hỏng vì đăng nhập, quyền, hạn mức; watch.sh tạm dừng nó): không
@@ -2585,7 +2982,7 @@ function readKnownInbox(inboxFile) {
     const m = line.match(/^(\S+)\s+(\S*)$/);
     if (!m) continue;
     let changedAt = Infinity;
-    try { changedAt = fs.statSync(path.join(WORKFLOW_DIR, m[1])).mtimeMs; } catch {}
+    try { changedAt = fs.statSync(path.join(WORKFLOW_DIR, m[1])).mtimeMs; } catch { }
     if (changedAt <= reportedAt) known.set(m[1], m[2]);
   }
   return known;
@@ -2610,7 +3007,9 @@ function printInboxPrompt(id, alerts, known) {
     } else if (st.startsWith('dead:')) {
       const who = st.slice('dead:'.length);
       const turn = readTurn(who) || {};
-      console.log(`- ${rel}: ${who} dừng vì lỗi công cụ (${turn.reason || '?'}: ${failureHint(turn.reason, turn.retry_after)}), watch.sh tạm dừng nó; giao lại người khác hay nhờ Đại ca sửa công cụ rồi chạy sh workflow/watch.sh --resume ${who} (${seen})`);
+      const fb = findFailoverAgent(who);
+      const fbNote = fb ? ` — gợi ý failover sang ${fb.id}` : '';
+      console.log(`- ${rel}: ${who} dừng vì lỗi công cụ (${turn.reason || '?'}: ${failureHint(turn.reason, turn.retry_after)}), watch.sh tạm dừng nó; giao lại người khác hay nhờ Đại ca sửa công cụ rồi chạy sh workflow/watch.sh --resume ${who}${fbNote} (${seen})`);
     } else if (st.startsWith('pingpong:')) {
       const reason = st.slice('pingpong:'.length);
       console.log(`- ${rel}: ngắt vòng lặp sửa lỗi (${reason}), watch.sh tạm dừng đánh thức Coder; kiểm tra lại SPEC/đổi model/tách việc rồi chạy sh workflow/watch.sh --reset-loop ${rel} (hoặc wake --force) (${seen})`);
@@ -2633,7 +3032,7 @@ async function takeAsks(id) {
   const asks = readText(taking).split('\n').filter(Boolean).map(line => {
     try { return JSON.parse(line); } catch { return null; }
   }).filter(a => a && typeof a.text === 'string' && a.text.trim());
-  try { fs.unlinkSync(taking); } catch {}
+  try { fs.unlinkSync(taking); } catch { }
   return asks;
 }
 
@@ -2680,7 +3079,7 @@ async function cmdInbox(argv) {
   const beat = () => fs.writeFileSync(listenFile, `${nowEpochSec()} ${process.pid}\n`, 'utf8');
   const stopListening = () => {
     const h = readListen(listenFile);
-    if (h && h.pid === process.pid) { try { fs.unlinkSync(listenFile); } catch {} }
+    if (h && h.pid === process.pid) { try { fs.unlinkSync(listenFile); } catch { } }
   };
   process.on('exit', stopListening);
   for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(sig, () => process.exit(EXIT_STATE));
@@ -2818,6 +3217,12 @@ Các lệnh:
       Dừng tiến trình đang chạy của agent (giữ nguyên session ID).
   route <file việc> [--json]
       Gợi ý assignee, reviewer, tester và Cách review theo risk + #meta trong agents.txt.
+  preflight <file việc> [--json] [--apply-block]
+      Kiểm tĩnh Tier-0 (0-token): sạch worktree, phạm vi files:, kiểu lỏng, commit trailer.
+  transition <file> <next_status> [--by <ID>] [--source <nguồn>] [--note "<ghi chú>"] [--no-preflight] [--json]
+      Chuyển trạng thái chuẩn, tự tính to:, hỗ trợ in_verify Join Gate / suite_ready / --auto-unblock và đánh thức watch.sh ngay.
+  merge-check <F-NNN> [--json]
+      Kiểm xung đột sớm giữa các nhánh việc của tính năng bằng git merge-tree (0-token, 0-worktree).
   learn [--unit <u>] [--propose <u>] [--lint] [--json]
       Tổng hợp vòng học từ bugs/, phát hiện mẫu lỗi lặp và ứng viên lens.
   metrics [--days <n>] [--feature <F-NNN>] [--short] [--json]
@@ -2842,16 +3247,12 @@ async function main() {
   else if (cmd === 'inbox') await cmdInbox(rest);
   else if (cmd === 'say') cmdSay(rest);
   else if (cmd === 'route') cmdRoute(rest);
+  else if (cmd === 'preflight') require('./preflight.js').runPreflightCli(rest, WORKFLOW_DIR);
+  else if (cmd === 'merge-check') require('./preflight.js').runMergeCheckCli(rest, WORKFLOW_DIR);
+  else if (cmd === 'transition') require('./transition.js').runTransitionCli(rest, WORKFLOW_DIR);
   else if (cmd === 'learn') require('./learn.js').runLearnCli(rest, WORKFLOW_DIR);
   else if (cmd === 'metrics') require('./metrics.js').runMetricsCli(rest, WORKFLOW_DIR);
   else fail(`Lệnh không hợp lệ: '${cmd}'. Chạy 'sh workflow/agent.sh --help' để xem cách dùng.`);
-}
-
-// Chạy như lệnh (agent.sh, worker tách nền); require từ test thì chỉ lấy các hàm thuần để kiểm riêng
-if (require.main === module) {
-  main().catch(err => {
-    fail(err && err.message ? err.message : String(err), EXIT_ENV);
-  });
 }
 
 module.exports = {
@@ -2867,4 +3268,15 @@ module.exports = {
   clarifyExhaustedInfo,
   ctxTokensOf,
   failPatterns,
+  taskKeyOfFiles,
+  sessionForTask,
+  kickWatch,
+  agentHealthOf,
 };
+
+// Chạy như lệnh (agent.sh, worker tách nền); require từ test thì chỉ lấy các hàm thuần để kiểm riêng
+if (require.main === module) {
+  main().catch(err => {
+    fail(err && err.message ? err.message : String(err), EXIT_ENV);
+  });
+}

@@ -8,6 +8,33 @@ const path = require('node:path');
 
 const LENS_CAP = 10;
 
+const PATTERN_TAXONOMY = [
+  'loose-type',
+  'missing-max',
+  'missing-test',
+  'wrong-status-code',
+  'n-plus-1',
+  'auth-gap',
+  'inline-rule',
+  'spec-gap',
+  'scope-creep',
+  'other',
+];
+
+const GRADUATABLE_PATTERNS = new Set(['loose-type', 'missing-max', 'scope-creep']);
+
+const TAXONOMY_RULES = [
+  ['loose-type', /\b(?:any|unknown)\b|interface\s*\{\s*\}|kiểu lỏng/i],
+  ['missing-max', /\bmax\b|giới hạn độ dài|độ dài tối đa|z\.string\(\)/i],
+  ['wrong-status-code', /\b(?:400|401|403|404|409|422|500)\b|status\s*code|mã trạng thái|mã lỗi/i],
+  ['n-plus-1', /n\+1|n\s+plus\s+1|truy vấn lặp/i],
+  ['auth-gap', /phân quyền|xác thực|unauthorized|forbidden|rbac|\bguard\b|\bjwt\b/i],
+  ['missing-test', /thiếu test|weak.?test|chưa có test/i],
+  ['inline-rule', /\binline\b|dùng một lần/i],
+  ['scope-creep', /ngoài phạm vi|ngoài files:|scope/i],
+  ['spec-gap', /thiếu spec|lệch spec|sai yêu cầu|mơ hồ/i],
+];
+
 function readText(filePath) {
   try {
     return fs.readFileSync(filePath, 'utf8');
@@ -46,7 +73,11 @@ function inferUnitFromTask(featureDir, taskId) {
 
 function normalizePattern(rawPattern, title) {
   if (rawPattern && rawPattern.trim()) return rawPattern.trim().toLowerCase();
-  const norm = String(title || '')
+  const rawTitle = String(title || '');
+  for (const [tag, rx] of TAXONOMY_RULES) {
+    if (rx.test(rawTitle)) return tag;
+  }
+  const norm = rawTitle
     .toLowerCase()
     .replace(/[^\p{L}\p{N}\s_-]/gu, ' ')
     .replace(/\s+/g, ' ')
@@ -76,47 +107,58 @@ function readStackLenses(workflowDir) {
   return out;
 }
 
+function featureDirsOf(workflowDir) {
+  const out = [];
+  for (const base of [workflowDir, path.join(workflowDir, 'archive')]) {
+    if (!fs.existsSync(base)) continue;
+    for (const name of fs.readdirSync(base).filter(n => /^F-\d+/.test(n)).sort()) {
+      const full = path.join(base, name);
+      try {
+        if (fs.statSync(full).isDirectory()) out.push({ name, full });
+      } catch {}
+    }
+  }
+  return out;
+}
+
 function analyzeLearning(workflowDir, opts = {}) {
   const filterUnit = opts.unit ? String(opts.unit).trim() : '';
   const stackLenses = readStackLenses(workflowDir);
   const bugs = [];
 
-  if (fs.existsSync(workflowDir)) {
-    for (const dir of fs.readdirSync(workflowDir).filter(n => /^F-\d+/.test(n)).sort()) {
-      const featureDir = path.join(workflowDir, dir);
-      const bugsDir = path.join(featureDir, 'bugs');
-      if (!fs.existsSync(bugsDir)) continue;
-      const fMatch = dir.match(/^(F-\d+)/);
-      const feature = fMatch ? fMatch[1] : dir;
+  for (const { name: dir, full: featureDir } of featureDirsOf(workflowDir)) {
+    const bugsDir = path.join(featureDir, 'bugs');
+    if (!fs.existsSync(bugsDir)) continue;
+    const fMatch = dir.match(/^(F-\d+)/);
+    const feature = fMatch ? fMatch[1] : dir;
 
-      for (const f of fs.readdirSync(bugsDir).filter(n => n.endsWith('.md')).sort()) {
-        const content = readText(path.join(bugsDir, f));
-        const fm = frontmatter(content);
-        const bugId = fm.id || f.slice(0, -3);
-        const unit = (fm.unit || '').trim() || inferUnitFromTask(featureDir, fm.task) || 'chung';
-        if (filterUnit && unit !== filterUnit) continue;
+    for (const f of fs.readdirSync(bugsDir).filter(n => n.endsWith('.md')).sort()) {
+      const content = readText(path.join(bugsDir, f));
+      const fm = frontmatter(content);
+      const bugId = fm.id || f.slice(0, -3);
+      const unit = (fm.unit || '').trim() || inferUnitFromTask(featureDir, fm.task) || 'chung';
+      if (filterUnit && unit !== filterUnit) continue;
 
-        const kind = (fm.kind || 'bug').trim() || 'bug';
-        const missedAt = (fm.missed_at || '').trim();
-        const pattern = normalizePattern(fm.pattern, fm.title);
-        const ref = `${feature} ${bugId}`;
-        const lensInfo = stackLenses[unit];
-        const covered = Boolean(lensInfo && lensInfo.coveredRefs.has(ref));
+      const kind = (fm.kind || 'bug').trim() || 'bug';
+      const missedAt = (fm.missed_at || '').trim();
+      const pattern = normalizePattern(fm.pattern, fm.title);
+      const ref = `${feature} ${bugId}`;
+      const lensInfo = stackLenses[unit];
+      const covered = Boolean(lensInfo && lensInfo.coveredRefs.has(ref));
 
-        bugs.push({
-          ref,
-          feature,
-          id: bugId,
-          title: fm.title || '',
-          task: fm.task || '',
-          unit,
-          kind,
-          missedAt,
-          status: fm.status || '',
-          pattern,
-          covered,
-        });
-      }
+      bugs.push({
+        ref,
+        feature,
+        id: bugId,
+        title: fm.title || '',
+        task: fm.task || '',
+        unit,
+        kind,
+        missedAt,
+        status: fm.status || '',
+        pattern,
+        covered,
+      });
     }
   }
 
@@ -153,6 +195,8 @@ function analyzeLearning(workflowDir, opts = {}) {
     .filter(p => p.count >= 2)
     .sort((a, b) => b.count - a.count || a.unit.localeCompare(b.unit));
 
+  const graduatable = repeatedPatterns.filter(p => GRADUATABLE_PATTERNS.has(p.pattern));
+
   const repeatedSet = new Set(repeatedPatterns.map(p => `${p.unit}::${p.pattern}`));
   const candidates = bugs.filter(b => !b.covered && (b.kind === 'acceptance' || repeatedSet.has(`${b.unit}::${b.pattern}`)));
 
@@ -169,6 +213,7 @@ function analyzeLearning(workflowDir, opts = {}) {
     byMissedAt,
     byUnit,
     repeatedPatterns,
+    graduatable,
     candidates,
     lensCounts,
   };
@@ -180,6 +225,7 @@ function formatLearnPropose(report, unit) {
   const lc = report.lensCounts[target] || { count: 0, cap: LENS_CAP, atCap: false };
   const cands = report.candidates.filter(c => c.unit === target);
   const reps = report.repeatedPatterns.filter(r => r.unit === target);
+  const grads = (report.graduatable || []).filter(g => g.unit === target);
 
   const lines = [`=== Đề xuất vòng học lens cho unit '${target}' (hiện ${lc.count}/${lc.cap} dòng lens nghiệm thu) ===`];
   if (lc.atCap) lines.push(`! Unit '${target}' đã chạm trần ${lc.cap} dòng: cần gộp hoặc bỏ dòng cũ khi thêm dòng mới.`);
@@ -193,6 +239,12 @@ function formatLearnPropose(report, unit) {
       lines.push(`- [${r.count}x] ${r.pattern} (${r.refs.join(', ')})`);
     }
   }
+  if (grads.length) {
+    lines.push(`Ứng viên nâng cấp thành rule máy Tier-0 (workflow/stack/${target}.preflight.json):`);
+    for (const g of grads.slice(0, 4)) {
+      lines.push(`- ${g.pattern} (${g.count}x: ${g.refs.join(', ')}) -> đưa vào ${target}.preflight.json thay vì tốn trần 10 dòng lens`);
+    }
+  }
   if (cands.length) {
     lines.push('Lỗi chưa đưa vào lens:');
     for (const c of cands.slice(0, 12)) {
@@ -200,7 +252,7 @@ function formatLearnPropose(report, unit) {
     }
   }
   lines.push('Gợi ý bước 12: Master chọn tối đa 0-2 dòng lens súc tích (nguồn `F-NNN B-xx`) trình Đại ca duyệt.');
-  return lines.slice(0, 24).join('\n');
+  return lines.slice(0, 30).join('\n');
 }
 
 function formatLearnLint(report) {
@@ -280,4 +332,13 @@ if (require.main === module) {
   runLearnCli(process.argv.slice(2), __dirname);
 }
 
-module.exports = { analyzeLearning, formatLearnText, formatLearnPropose, formatLearnLint, runLearnCli };
+module.exports = {
+  PATTERN_TAXONOMY,
+  GRADUATABLE_PATTERNS,
+  normalizePattern,
+  analyzeLearning,
+  formatLearnText,
+  formatLearnPropose,
+  formatLearnLint,
+  runLearnCli,
+};

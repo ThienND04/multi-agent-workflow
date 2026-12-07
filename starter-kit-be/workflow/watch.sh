@@ -116,6 +116,18 @@ MAX_REOPENS=$(conf_get MAX_REOPENS)
 case "$MAX_REOPENS" in ''|*[!0-9]*) MAX_REOPENS=3 ;; esac
 MAX_BUG_ROUNDS=$(conf_get MAX_BUG_ROUNDS)
 case "$MAX_BUG_ROUNDS" in ''|*[!0-9]*) MAX_BUG_ROUNDS=2 ;; esac
+# Cổng kiểm tĩnh Tier-0 trước khi đánh thức Reviewer/Tester: block | warn | off (mặc định off để giữ tương thích dự án cũ)
+PREFLIGHT_MODE=$(conf_get PREFLIGHT_MODE | tr '[:upper:]' '[:lower:]')
+case "$PREFLIGHT_MODE" in block|warn|off) ;; *) PREFLIGHT_MODE=off ;; esac
+# Kiểm song song Reviewer || Tester (in_verify): serial (mặc định) | parallel
+VERIFY_MODE=$(conf_get VERIFY_MODE | tr '[:upper:]' '[:lower:]')
+case "$VERIFY_MODE" in serial|parallel) ;; *) VERIFY_MODE=serial ;; esac
+# Tự mở khoá task blocked khi depends_on đã verified/done (mode parallel): 1 bật | 0 tắt
+AUTO_UNBLOCK=$(conf_get AUTO_UNBLOCK)
+case "$AUTO_UNBLOCK" in 1) ;; *) AUTO_UNBLOCK=0 ;; esac
+# Mềm hoá #team: 1 cho phép mượn agent rảnh của đội khác | 0 khoá cứng theo đội
+TEAM_BORROW=$(conf_get TEAM_BORROW)
+case "$TEAM_BORROW" in 1) ;; *) TEAM_BORROW=0 ;; esac
 # Dòng "Chờ bạn" của Master phải để yên chừng này giây mới tính: Master ghi tạm lúc chuyển bước thì không báo nhầm
 NOW_WAIT_SECS=60
 # Hết hạn mức mà công cụ không nói giờ hồi: chờ chừng này giây
@@ -252,7 +264,21 @@ narrow_files() {
     printf '%s %s\n' "${_nf_m:--}" "$_nf_f"
   done)
   if [ -n "$_nf_head" ]; then
-    NARROWED=$(printf '%s\n' "$_nf_all" | awk -v h="$_nf_head" 'NF && ($1 == "-" || $1 == h) { print $2 }')
+    _nf_own=$(printf '%s\n' "$_nf_all" | awk -v h="$_nf_head" 'NF && ($1 == "-" || $1 == h) { print $2 }')
+    if [ "$TEAM_BORROW" = 1 ] && [ -z "$_nf_own" ] && ! running "$1"; then
+      _nf_masters=$(printf '%s\n' "$_nf_all" | awk 'NF && $1 != "-" { print $1 }' | LC_ALL=C sort -u)
+      if [ "$(printf '%s\n' "$_nf_masters" | grep -c .)" -le 1 ]; then
+        NARROWED=$2
+        PICK=$_nf_masters
+      else
+        _nf_last=$(cat "$RUN/$1.lastm" 2>/dev/null)
+        PICK=$(printf '%s\n' "$_nf_masters" | awk -v l="$_nf_last" '$0 > l { print; exit }')
+        [ -n "$PICK" ] || PICK=$(printf '%s\n' "$_nf_masters" | head -n 1)
+        NARROWED=$(printf '%s\n' "$_nf_all" | awk -v p="$PICK" 'NF && ($1 == "-" || $1 == p) { print $2 }')
+      fi
+      return 0
+    fi
+    NARROWED=$_nf_own
     return 0
   fi
   # LC_ALL=C: thứ tự byte, khớp phép so ">" của awk dưới và sort() của agent.js
@@ -958,7 +984,11 @@ lint_team_value() {
   esac
   _ltv_head=$(team_of "$3" "$TEAMS_KV")
   if [ -n "$_ltv_head" ] && [ "$_ltv_head" != "$sm" ]; then
-    echo "\`$1\`: $2: $3 thuộc đội $_ltv_head, tính năng do $sm cầm (giao người trong đội $sm hay người chung, hoặc nhờ Đại ca chuyển $3 sang đội $sm trong agents.txt); watch.sh không đánh thức $3 cho việc này"
+    if [ "$TEAM_BORROW" = 1 ]; then
+      echo "~ \`$1\`: $2: $3 thuộc đội $_ltv_head, mượn tạm cho tính năng của $sm (TEAM_BORROW=1)"
+    else
+      echo "\`$1\`: $2: $3 thuộc đội $_ltv_head, tính năng do $sm cầm (giao người trong đội $sm hay người chung, hoặc nhờ Đại ca chuyển $3 sang đội $sm trong agents.txt); watch.sh không đánh thức $3 cho việc này"
+    fi
   fi
 }
 
@@ -1051,6 +1081,10 @@ lint_all() {
       case "$sst" in draft|done) continue ;; esac
       case "$rel" in
         */tasks/*)
+          if [ "$st" = "in_verify" ]; then
+            [ -n "$(fm "$f" reviewer)" ] || echo "\`$rel\`: status: in_verify nhưng thiếu reviewer:"
+            [ -n "$(fm "$f" tester)" ] || echo "\`$rel\`: status: in_verify nhưng thiếu tester:"
+          fi
           if [ "$to" = "none" ]; then
             case "$st" in
               review|reviewed|ready|in_progress|in_review|in_test|reopened)
@@ -1190,10 +1224,14 @@ lint_learn() {
 }
 
 lint_slots() {
-  for f in "$W"/F-*/tasks/*.md; do
-    [ -f "$f" ] || continue
-    case "$(fm "$f" status)" in ready|in_progress|in_review|in_test|reopened) ;; *) continue ;; esac
-    grep -oE 'Slot( Tester)?:[`* ]*[0-9]+' "$f" | grep -oE '[0-9]+$' | sort -u | sed "s#\$# ${f#$W/}#"
+  for _lsl_fd in "$W"/F-*/; do
+    [ -d "$_lsl_fd" ] || continue
+    [ -f "${_lsl_fd}SPEC.md" ] && [ "$(fm "${_lsl_fd}SPEC.md" status)" = "done" ] && continue
+    for f in "${_lsl_fd}"tasks/*.md; do
+      [ -f "$f" ] || continue
+      case "$(fm "$f" status)" in ready|in_progress|in_review|in_test|reopened) ;; *) continue ;; esac
+      grep -oE 'Slot( Tester)?:[`* ]*[0-9]+' "$f" | grep -oE '[0-9]+$' | sort -u | sed "s#\$# ${f#$W/}#"
+    done
   done | awk '
     { seen[$1] = seen[$1] (seen[$1] == "" ? "" : ", ") "`" $2 "`"; n[$1]++ }
     END { for (s in n) if (n[s] > 1) print "slot " s " đang dùng ở nhiều việc chưa xong: " seen[s] }'
@@ -1469,12 +1507,22 @@ LAST_LINT=0; LAST_LINT_SIG=""; LINT_EVERY=300
 lint_sig() {
   if [ "$HOME_MODE" = 1 ]; then _ls_repos=$(repo_names 2>/dev/null); else _ls_repos=". $(unit_sub_repos)"; fi
   {
-    for f in "$W"/F-*/*.md "$W"/F-*/*/*.md "$RUN"/*.now "$RUN"/*.hist "$RUN"/*.paused "$RUN"/counters.tsv "$RUN"/slots/*/holder \
+    for _ls_fd in "$W"/F-*/; do
+      [ -d "$_ls_fd" ] || continue
+      if [ -f "${_ls_fd}SPEC.md" ] && [ "$(fm "${_ls_fd}SPEC.md" status)" = "done" ]; then
+        printf '%s done\n' "$_ls_fd"
+        continue
+      fi
+      for f in "${_ls_fd}"*.md "${_ls_fd}"*/*.md; do
+        [ -f "$f" ] && { printf '%s\n' "$f"; cat "$f" 2>/dev/null; }
+      done
+    done
+    for f in "$RUN"/*.now "$RUN"/*.hist "$RUN"/*.paused "$RUN"/counters.tsv "$RUN"/slots/*/holder \
              "$AGENTS" "$W/project.conf" "$REPOS" "$W/DECISIONS.kit-new.md" \
              "$W"/stack/*.sh "$W"/streams/*.conf "$W/hooks/pre-push" "$W/hooks/install.sh"; do
       [ -f "$f" ] && printf '%s\n' "$f"
     done
-    cat "$W"/F-*/*.md "$W"/F-*/*/*.md "$RUN"/*.now "$RUN"/*.hist "$RUN"/*.paused "$RUN"/counters.tsv "$RUN"/slots/*/holder \
+    cat "$RUN"/*.now "$RUN"/*.hist "$RUN"/*.paused "$RUN"/counters.tsv "$RUN"/slots/*/holder \
         "$AGENTS" "$W/project.conf" "$REPOS" \
         "$W"/stack/*.sh "$W"/streams/*.conf "$W/hooks/pre-push" "$W/hooks/install.sh" 2>/dev/null
     for _ls_n in $_ls_repos; do
@@ -1489,7 +1537,37 @@ lint_sig() {
   } | cksum
 }
 
+# extra_parallel_files <id> <role>: tìm thêm việc fan-out (in_verify) và Test-First (suite_status: pending)
+extra_parallel_files() {
+  for _ep_fd in "$W"/F-*/; do
+    [ -d "$_ep_fd" ] || continue
+    _ep_sst=""
+    [ -f "${_ep_fd}SPEC.md" ] && _ep_sst=$(fm "${_ep_fd}SPEC.md" status)
+    [ "$_ep_sst" = "done" ] || [ "$_ep_sst" = "draft" ] && continue
+    for _ep_f in "${_ep_fd}"tasks/*.md; do
+      [ -f "$_ep_f" ] || continue
+      _ep_st=$(fm "$_ep_f" status)
+      if [ "$2" = "reviewer" ] && [ "$_ep_st" = "in_verify" ]; then
+        if [ "$(fm "$_ep_f" reviewer)" = "$1" ]; then
+          _ep_rs=$(fm "$_ep_f" review_status)
+          [ "${_ep_rs:-pending}" = "pending" ] && echo "${_ep_f#$W/}"
+        fi
+      elif [ "$2" = "tester" ]; then
+        if [ "$_ep_st" = "in_verify" ] && [ "$(fm "$_ep_f" tester)" = "$1" ]; then
+          _ep_ts=$(fm "$_ep_f" test_status)
+          [ "${_ep_ts:-pending}" = "pending" ] && echo "${_ep_f#$W/}"
+        elif { [ "$_ep_st" = "ready" ] || [ "$_ep_st" = "in_progress" ]; } && [ "$(fm "$_ep_f" tester)" = "$1" ] && [ "$(fm "$_ep_f" suite_status)" = "pending" ]; then
+          echo "${_ep_f#$W/}"
+        fi
+      fi
+    done
+  done
+}
+
 tick() {
+  if [ "$AUTO_UNBLOCK" = 1 ] && [ -f "$W/transition.js" ] && command -v node >/dev/null 2>&1; then
+    node "$W/transition.js" --auto-unblock >/dev/null 2>&1 || true
+  fi
   data=$(scan)
   record_transitions "$data"
   # Đội và Master của từng tính năng: đọc một lần mỗi vòng, tra trong vòng lặp bằng case
@@ -1504,6 +1582,12 @@ tick() {
     # Dọn dấu "đang chạy" của tiến trình đã chết (ví dụ cửa sổ bị đóng bằng nút X)
     [ -f "$RUN/$id.pid" ] && ! running "$id" && rm -f "$RUN/$id.pid"
     files=$(echo "$data" | awk -F'|' -v a="$id" '$1==a {print $3}')
+    if [ "$role" = "reviewer" ] || [ "$role" = "tester" ]; then
+      _ep_extra=$(extra_parallel_files "$id" "$role")
+      if [ -n "$_ep_extra" ]; then
+        files=$(printf '%s\n%s\n' "$files" "$_ep_extra" | awk 'NF && !seen[$0]++')
+      fi
+    fi
     [ -n "$files" ] || { rm -f "$RUN/$id.sig" "$RUN/$id.queued" "$RUN/$id.served" "$RUN/$id.retried"; continue; }
     [ "$mode" = "auto" ] && running "$id" && continue
     # Chữ ký tính trên MỌI file đang chờ agent, trước khi lọc theo đội: người chung luân phiên Master nên danh sách đã
@@ -1537,6 +1621,36 @@ tick() {
           esac
           printf '%s\n' "$_cf_f"
         done)
+      fi
+      # Cổng kiểm tĩnh Tier-0 trước khi đánh thức Reviewer/Tester
+      if [ -n "$files" ] && { [ "$role" = "reviewer" ] || [ "$role" = "tester" ]; } && \
+         { [ "$mode" = "auto" ] || [ "$mode" = "window" ]; } && \
+         [ "$PREFLIGHT_MODE" != "off" ] && [ -f "$W/preflight.js" ] && command -v node >/dev/null 2>&1; then
+        _pf_kept=""
+        for _pf_f in $files; do
+          [ -n "$_pf_f" ] || continue
+          case "$_pf_f" in
+            */tasks/*)
+              _pf_st=$(fm "$W/$_pf_f" status)
+              if [ "$_pf_st" = "in_review" ] || [ "$_pf_st" = "in_test" ] || [ "$_pf_st" = "in_verify" ]; then
+                if [ "$PREFLIGHT_MODE" = "block" ]; then
+                  node "$W/preflight.js" "$_pf_f" --apply-block >/dev/null 2>&1
+                  _pf_rc=$?
+                  if [ "$_pf_rc" = 3 ]; then
+                    say "Preflight CHẶN $_pf_f: trả về reopened cho Coder, không đánh thức $id."
+                    : > "$RUN/watch.kick"
+                    continue
+                  fi
+                else
+                  node "$W/preflight.js" "$_pf_f" >/dev/null 2>&1 || say "Preflight CẢNH BÁO $_pf_f (chế độ warn, vẫn đánh thức $id)."
+                fi
+              fi
+              ;;
+          esac
+          _pf_kept="${_pf_kept}${_pf_kept:+
+}$_pf_f"
+        done
+        files=$_pf_kept
       fi
       [ -n "$files" ] || { rm -f "$RUN/$id.sig" "$RUN/$id.queued" "$RUN/$id.served" "$RUN/$id.retried"; continue; }
     fi
@@ -1806,10 +1920,12 @@ fetch_repo() {
 }
 
 STOP_REASON=""
+_slp_pid=""
 on_exit() {
+  [ -n "${_slp_pid:-}" ] && { kill "$_slp_pid" 2>/dev/null || true; }
   [ -n "$MON_PID" ] && { monitor_stop || kill "$MON_PID" 2>/dev/null; }
   tg_stop
-  rm -f "$RUN/watch.beat" "$RUN/watch.pid"
+  rm -f "$RUN/watch.beat" "$RUN/watch.pid" "$RUN/watch.kick"
   echo "$(date +%s) ${STOP_REASON:-thoát}" > "$RUN/watch.stopped"
 }
 
@@ -1868,6 +1984,8 @@ trap on_exit EXIT
 trap 'STOP_REASON="Ctrl+C"; exit 130' INT
 trap 'STOP_REASON="lệnh --stop"; exit 143' TERM
 trap 'STOP_REASON="terminal bị đóng"; exit 129' HUP
+KICKED=0
+trap 'KICKED=1' USR1
 SRC_SIG=$(cksum < "$W/watch.sh")
 IN_LOOP=1
 beat
@@ -1875,6 +1993,8 @@ say "Bắt đầu theo dõi $W, quét mỗi $INTERVAL giây. Dừng: Ctrl+C, ho�
 monitor_start
 tg_start
 while true; do
+  KICKED=0
+  rm -f "$RUN/watch.kick"
   t0=$(date +%s)
   fetch_if_due
   beat
@@ -1889,7 +2009,7 @@ while true; do
     sleep 1
     if [ "$(cksum < "$W/watch.sh" 2>/dev/null)" = "$s" ] && sh -n "$W/watch.sh" 2>/dev/null; then
       say "watch.sh đã được cập nhật, nạp lại bản mới."
-      trap - EXIT INT TERM HUP
+      trap - EXIT INT TERM HUP USR1
       [ -n "$MON_PID" ] && { monitor_stop || kill "$MON_PID" 2>/dev/null; sleep 1; }
       tg_stop
       rm -f "$RUN/watch.pid"
@@ -1897,6 +2017,14 @@ while true; do
       exec sh "$W/watch.sh" $PASS_ARGS
     fi
   fi
-  # sleep chạy nền rồi wait: Ctrl+C hay --stop được xử lý ngay, không phải chờ hết chu kỳ
-  sleep "$INTERVAL" & wait $!
+  if [ "$KICKED" = 1 ] || [ -f "$RUN/watch.kick" ]; then
+    continue
+  fi
+  # sleep chạy nền rồi wait: Ctrl+C, --stop hay SIGUSR1 (từ agent.js/transition.js) đánh thức ngay lập tức
+  sleep "$INTERVAL" &
+  _slp_pid=$!
+  wait "$_slp_pid" 2>/dev/null || true
+  kill "$_slp_pid" 2>/dev/null || true
+  wait "$_slp_pid" 2>/dev/null || true
+  _slp_pid=""
 done
